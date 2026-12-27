@@ -1,0 +1,198 @@
+#include "native/orbit.hpp"
+#include "native/prompts.hpp"
+#include <cassert>
+#include <fstream>
+#include <vector>
+
+using namespace cttr::input;
+int main(int argc,char** argv) {
+    std::vector<unsigned char> ram(0x860000);
+    auto place=[&](unsigned at,const char* text) {
+        std::memset(ram.data()+at,0,80);
+        std::memcpy(ram.data()+at,text,std::strlen(text));
+    };
+    Level state;
+    place(0x79d2f0,"art/levels/onfoot_midway/track_english.p3d");
+    assert(state.read(ram.data())==Mode::foot);
+    place(0x79d2f0,"");
+    place(0x79b770,"art/levels/adventure1/track_english.p3d");
+    assert(state.read(ram.data())==Mode::race);
+    place(0x79b770,"art/levels/solar_arena/track_english.p3d");
+    assert(state.read(ram.data())==Mode::race);
+    place(0x79b770,"art/levels/solar_arena/track_other.p3d");
+    assert(state.read(ram.data())==Mode::menus);
+    place(0x79b770,"art/levels/onfoot_adventure/track_english.p3d");
+    for(int i=0;i<12;++i) state.read(ram.data());
+    assert(state.read(ram.data())==Mode::foot);
+
+    Mouse mouse;
+    auto sample=[&](int f){mouse.sample(f,2.4,.28,3);};
+    mouse.move(4,0);
+    mouse.move(6,0);
+    sample(1);
+    assert(mouse.x==68 && mouse.y==128);
+    sample(2);
+    assert(mouse.x==68);
+    sample(3);
+    assert(mouse.x==128 && mouse.y==128);
+    mouse.move(50,-50);
+    sample(4);
+    assert(mouse.x+mouse.y==256 && mouse.x>0);
+    mouse.move(-20,10);
+    mouse.reset();
+    sample(5);
+    assert(mouse.x==128 && mouse.y==128);
+    mouse.move(10000,0);
+    sample(10);
+    assert(mouse.x==0);
+    sample(1); // earlier savestate
+    assert(mouse.x==128);
+
+    using namespace cttr::prompts;
+    constexpr unsigned at=0x710000,widget=0x700000;
+    auto word=[&](unsigned addr,unsigned value){std::memcpy(&ram[addr],&value,4);};
+    constexpr unsigned roster=0x620000,ai=0x630000,player=0x640000;
+    constexpr unsigned clash=0x650000,role=0x660000;
+    word(0x50d8f0,roster); word(roster+0x190,2);
+    word(roster+0x10,ai); word(roster+0x14,player);
+    word(ai,0x53ad10); word(player,0x53ad10); word(player+0x18,1);
+    word(player+0xf4,clash); word(player+0x14,role);
+    for(unsigned phase:{4u,6u,7u}) {
+        word(clash+0x48,phase);
+        word(role+0x24,1); assert(playerRaceState(ram.data()).gunner);
+        word(role+0x24,0); assert(!playerRaceState(ram.data()).gunner);
+    }
+    word(role+0x24,1); word(clash+0x48,0); assert(!playerRaceState(ram.data()).gunner);
+    constexpr unsigned car=0x670000,turret=0x680000;
+    word(clash+0x48,4); word(player+0x1c,car); word(car+0x20c,turret);
+    word(turret+0x24,player); word(turret+0x28,car);
+    TurretMouse aim;
+    gunnerActive=true;
+    aim.move(10,-6,2.4,0);
+    aim.move(15,-4,2.4,0);
+    unsigned dx=0,dy=0;
+    aim.apply(ram.data(),turret+0x1000,dx,false);
+    assert(dx==0 && !aim.pitchTest(ram.data(),turret+0x1000,0));
+    assert(aim.pitchTest(ram.data(),turret,0));
+    aim.apply(ram.data(),turret,dx,false);
+    aim.apply(ram.data(),turret,dy,true);
+    assert(std::abs(std::bit_cast<float>(dx)-.060f)<1e-6f);
+    assert(std::abs(std::bit_cast<float>(dy)-.024f)<1e-6f);
+    assert(!aim.pitchTest(ram.data(),turret,0));
+    assert(!aim.yaw && !aim.pitch);
+    aim.move(25,-10,2.4,3);
+    aim.apply(ram.data(),turret,dx,false);
+    aim.apply(ram.data(),turret,dy,true);
+    assert(std::abs(std::bit_cast<float>(dx))<1e-6f);
+    assert(std::abs(std::bit_cast<float>(dy))<1e-6f);
+    aim.move(1,1,2.4,0);
+    aim.release();
+    assert(!aim.yaw && !aim.pitch);
+    gunnerActive=false;
+    word(player+0xf4,0xfffffff0); assert(!playerRaceState(ram.data()).gunner);
+    word(widget,0x574de0); word(widget+0x8c,at);
+    auto check=[&](std::u16string src,std::u16string expected) {
+        size_t bytes=(src.size()+1)*2;
+        std::memcpy(&ram[at],src.c_str(),bytes);
+        ram[at+bytes]=99;
+        draw.begin(ram.data(),widget);
+        assert(!std::memcmp(&ram[at],expected.c_str(),(expected.size()+1)*2));
+        draw.end(ram.data());
+        assert(!std::memcmp(&ram[at],src.c_str(),bytes) && ram[at+bytes]==99);
+    };
+    publish({"Space","Left Ctrl","E","Left Mouse"});
+    check(u"Press \xb9 to Jump.",u"Space to Jump.");
+    check(u"Press \xbc to Spin Attack.",u"LMB to Spin Attack.");
+    check(u"Press \xbb to talk.",u"Press E to talk.");
+    check(u"Press \xb9, \xba to do a Body Slam.",u"Space, Ctrl do a Body Slam.");
+    check(u"\xb9 SELECT",u"Space OK");
+    check(u"\xb9",u"\xb9");
+    assert(hint==1);
+    using namespace cttr::pause;
+    assert(hit(640,206,1280,720,16.f/9)==0);
+    assert(hit(1280,494,2560,720,16.f/9)==6);
+    assert(hit(129,206,1280,720,16.f/9)<0);
+    for(auto name:{u"PAUSE",u"Continue",u"Restart",u"MISSIONS",u"SOUND",u"SAVE GAME",u"PREFERENCES",u"Main Menu"})
+        observe(name,name==std::u16string_view(u"Continue")?0xffffcc00u:
+            name==std::u16string_view(u"Restart")?0xff362134u:0xffaa70aau);
+    cttr::pause::tick();
+    assert(page==0x7d1);
+    Pointer pointer;
+    pointer.click(1,page,0);
+    assert(pointer.sample(page,0)==Action::none);
+    pointer.click(3,page,0);
+    assert(pointer.sample(page,0)==Action::down);
+    assert(pointer.sample(page,3)==Action::none);
+    assert(pointer.sample(0x7d3,7)==Action::down);
+    assert(pointer.sample(0x7d4,14)==Action::confirm);
+    assert(pointer.sample(0x7d4,18)==Action::none);
+    pointer.click(4,page,20);
+    assert(pointer.sample(0,21)==Action::none);
+    assert(pointer.sample(page,22)==Action::none);
+    if(argc==2) {
+        // Check the actual US widget layout and the restoration of every
+        // edited byte against a throwaway Midway replay.
+        std::vector<unsigned char> captured(0x2000000);
+        std::ifstream dump(argv[1],std::ios::binary);
+        assert(dump.read(reinterpret_cast<char*>(captured.data()),captured.size()));
+        auto before=captured;
+        unsigned widgets=0;
+        for(unsigned addr=0x700000;addr<=0x1ffff00;addr+=4) {
+            unsigned type=0;
+            std::memcpy(&type,&captured[addr],4);
+            if(type!=0x574de0) continue;
+            draw.begin(captured.data(),addr);
+            if(draw.bytes) ++widgets;
+            draw.end(captured.data());
+        }
+        assert(widgets && before==captured);
+        std::printf("%u loaded prompts substituted and restored\n",widgets);
+    }
+    publish({});
+    check(u"Press \xbc to Spin Attack.",u"Press \xbc to Spin Attack.");
+
+    current=Mode::foot;
+    Orbit camera;
+    word(widget,0x557dc0);
+    auto f=[](float v){return std::bit_cast<unsigned>(v);};
+    auto get=[&](unsigned off){float v;std::memcpy(&v,&ram[widget+off],4);return v;};
+    word(widget+0x1dc,f(0));word(widget+0x1d8,f(1.2f));
+    unsigned radius=f(12);
+    camera.follow=false; camera.distance=125; camera.fov=10;
+    camera.move(1,1,2.4,3);
+    camera.apply(ram.data(),widget,radius);
+    assert(radius==f(15) && std::abs(get(0x1dc)+.0024f)<1e-6f);
+    assert(std::abs(std::bit_cast<float>(camera.lens(f(1)))-1.174533f)<1e-5f);
+    assert(std::abs(std::bit_cast<float>(camera.damping(widget,f(.217f)))-.065f)<1e-6f);
+    assert(camera.damping(widget,f(.03f))==f(.03f));
+    for(int i=0;i<4;++i) camera.tick();
+    float eased=std::bit_cast<float>(camera.damping(widget,f(.217f)));
+    assert(eased>.065f && eased<.217f);
+    word(widget+0x1dc,f(.25f));
+    camera.apply(ram.data(),widget,radius);
+    assert(std::abs(get(0x1dc)+.0024f)<1e-6f);
+    camera.release();
+    word(widget+0x1dc,f(.25f));
+    camera.apply(ram.data(),widget,radius);
+    assert(get(0x1dc)==.25f);
+    word(widget+0x1d8,f(1.2f));
+    camera.distance=100;
+    for(int i=0;i<16;++i) {
+        camera.move(25,0,2.4,0);
+        camera.apply(ram.data(),widget,radius);
+        if(i>=7) assert(std::abs(get(0x1d8)-.90f)<1e-5f);
+    }
+    camera.release();
+    word(widget+0x1d8,f(1.2f));
+    camera.move(25,10,2.4,0);
+    camera.apply(ram.data(),widget,radius);
+    assert(std::abs(get(0x1d8)-1.224f)<1e-5f);
+    camera.release();
+    word(widget+0x1d8,f(1.2f));
+    camera.move(1,0,2.4,0);
+    camera.apply(ram.data(),widget,radius);
+    const float nudged=get(0x1d8);
+    assert(nudged>1.199f && nudged<=1.2f);
+    for(int i=0;i<12;++i) camera.apply(ram.data(),widget,radius);
+    assert(get(0x1d8)==nudged);
+}

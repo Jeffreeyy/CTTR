@@ -1,0 +1,33 @@
+CTTR
+
+Open CTTR and select your own US Crash Tag Team Racing ISO (SLUS-21191).
+On Linux, drop the ISO on the selection window. You can also pass the path
+as the first argument or put CTTR.iso beside the executable or app bundle.
+The player remembers a valid selection. Keep the image on your computer.
+Use --choose to switch images. Other regions are unsupported.
+
+This download requires your own US game disc image. The interpreter build
+can run more slowly than a locally built accelerated copy. Build guide
+https://github.com/Jeffreeyy/CTTR/blob/main/docs/BUILDING.md
+
+F1 or Guide opens the player menu. F3 releases or captures the mouse.
+F5 creates a quick save and F8 loads the newest one.
+The game saves to cttr.ps2 in your own profile.
+
+Windows    %APPDATA%\CTTR\Player
+macOS      ~/Library/Application Support/CTTR/Player
+Linux      $XDG_DATA_HOME/CTTR/Player or ~/.local/share/CTTR/Player
+
+Set CTTR_USER_DIR to use a different profile. To bring over previous saves,
+close both players, back up your cards and copy your existing cttr.ps2 into
+the new profile before first play. Never share a card between running games.
+
+The first Enhanced launch builds a track cache from your own disc.
+Windows uses Direct3D 12. Hardware Linux builds require a Vulkan-capable
+driver. macOS uses the Metal compute renderer. Set PS2_GS=software for the
+slower software fallback. Enhanced effects currently require Direct3D or
+Vulkan. This is a work in progress.
+
+For diagnostics use --check-iso --disc "path/to/your.iso" to check the US
+boot executable without opening the game. This does not verify every asset.
+See licenses/ORIGINS.md for source credits.

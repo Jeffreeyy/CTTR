@@ -1,0 +1,73 @@
+#pragma once
+#include <atomic>
+#include <cmath>
+#include <algorithm>
+#include <cstdint>
+#include <string_view>
+
+namespace cttr::pause {
+// EE thread. Publish only a complete, recognized page. A different page
+// (including confirmation dialogs) must never inherit an outstanding click.
+inline std::atomic<unsigned> page{};
+inline unsigned seen=0,available=0,selection=0,age=0;
+inline void tick() {
+    if (seen==255 && selection && (available & (1u<<(selection-1)))) {
+        page=(available<<4)|selection;
+        age=3;
+    } else if (age && !--age) page=0;
+    seen=available=selection=0;
+}
+inline void observe(std::u16string_view name,unsigned color) {
+    constexpr std::u16string_view rows[]={u"Continue",u"Restart",u"MISSIONS",u"SOUND",
+        u"SAVE GAME",u"PREFERENCES",u"Main Menu",u"Return to Park"};
+    if (name==u"PAUSE") {seen|=128;return;}
+    if (name.size()>14) return;
+    for (unsigned i=0;i<8;i++) if (name==rows[i]) {
+        unsigned row=std::min(i,6u);
+        seen|=1u<<row;
+        if (color==0xffffcc00u) selection=row+1;
+        if (color==0xffffcc00u || color==0xffaa70aau) available|=1u<<row;
+        break;
+    }
+}
+// SDL thread. Map through letterboxing and the original UI's 4:3 canvas.
+inline int hit(int x,int y,int w,int h,float aspect) {
+    if (h<=0 || w<=0 || aspect<=0) return -1;
+    float height=std::min(float(h),float(w)/aspect);
+    if (std::abs(x-w*.5f)>height*.325f) return -1;
+    float at=((y-h*.5f)/height+.245f)*15.f;
+    return at>=0 && at<7 ? int(at) : -1;
+}
+enum class Action { none, up, down, confirm };
+struct Pointer {
+    int target=-1,from=-1;
+    unsigned allowed=0;
+    std::uint64_t since=0;
+    Action pulse{};
+    void cancel() {target=-1; pulse=Action::none;}
+    void click(int row,unsigned state,std::uint64_t now) {
+        cancel();
+        if (row<0 || row>=7 || !((state>>4)&(1u<<row))) return;
+        target=row;
+        allowed=state>>4;
+        from=-1;
+        since=now;
+    }
+    Action sample(unsigned state,std::uint64_t now) {
+        const int row=int(state&15)-1;
+        if (target<0 || row<0 || (state>>4)!=allowed || now<since || now-since>22) {
+            cancel();return Action::none;
+        }
+        if (pulse!=Action::none) {
+            if (now-since<3) return pulse;
+            if (pulse==Action::confirm) {cancel();return Action::none;}
+            if (now-since<6 || row==from) return Action::none;
+            if ((row-from)*(target-row)<0) {cancel();return Action::none;}
+        }
+        since=now;
+        from=row;
+        pulse=row==target?Action::confirm:row<target?Action::down:Action::up;
+        return pulse;
+    }
+};
+}

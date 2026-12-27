@@ -1,0 +1,166 @@
+#pragma once
+#include <algorithm>
+#include <atomic>
+#include <bit>
+#include <cstdio>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string_view>
+
+namespace cttr::input {
+enum class Mode { menus, foot, race };
+inline std::atomic<Mode> current{Mode::menus};
+
+inline Mode levelMode(std::string_view name) {
+    if (name.starts_with("onfoot_")) return Mode::foot;
+    for (auto theme:{"adventure","dino","egypt","fairy","solar"}) {
+        if (!name.starts_with(theme)) continue;
+        auto id=name.substr(std::strlen(theme));
+        if (id=="1" || id=="2" || id=="3" || id=="_arena") return Mode::race;
+    }
+    return Mode::menus;
+}
+
+// SLUS_211.91 keeps the active archive's track entry in the level directory.
+// Only the EE thread reads guest data. Publish a value, never a guest address.
+inline Mode classify(const unsigned char* text) {
+    constexpr std::string_view prefix="art/levels/", tail="/track_english.p3d";
+    if (std::memcmp(text,prefix.data(),prefix.size())) return Mode::menus;
+    std::string_view name(reinterpret_cast<const char*>(text)+prefix.size(),52);
+    const auto slash=name.find('/');
+    if (slash==name.npos || !name.substr(slash).starts_with(tail)) return Mode::menus;
+    name=name.substr(0,slash);
+    return levelMode(name);
+}
+struct Level {
+    unsigned offset=0,wait=0;
+    Mode read(const unsigned char* ram) {
+        if (offset) {
+            Mode m=classify(ram+offset);
+            if (m!=Mode::menus) return m;
+            offset=0;
+        }
+        if (wait) { --wait; return Mode::menus; }
+        constexpr unsigned start=0x700000,end=0x850000;
+        for (auto p=ram+start;p<ram+end;++p) {
+            p=static_cast<const unsigned char*>(std::memchr(p,'a',ram+end-p));
+            if (!p) break;
+            Mode m=classify(p);
+            if (m!=Mode::menus) { offset=unsigned(p-ram); return m; }
+        }
+        wait=11;
+        return Mode::menus;
+    }
+};
+// SLUS_211.91 RequirementIsGunner (0x132410). Like the guest's
+// player lookup at 0x14bd28, skip AI entries before testing player one.
+inline std::atomic<bool> gunnerActive{false};
+struct RaceState {
+    unsigned phase=0;
+    bool gunner=false;
+};
+inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0) {
+    auto word=[&](unsigned at) {
+        unsigned value;
+        std::memcpy(&value,ram+at,4);
+        return value;
+    };
+    auto valid=[](unsigned p){return p>=0x600000 && p<=0x1fffe00 && !(p&3);};
+    const unsigned roster=word(0x50d8f0);
+    if (!valid(roster)) return {};
+    const unsigned count=word(roster+0x190);
+    if (count>0x180/4) return {};
+    for (unsigned i=0;i<count;++i) {
+        const unsigned racer=word(roster+0x10+4*i);
+        if (!valid(racer) || word(racer)!=0x53ad10) return {};
+        if (!word(racer+0x18)) continue;
+        if (turret) {
+            const unsigned car=word(racer+0x1c);
+            if (!valid(turret) || !valid(car) || car>0x1fffdf0 || word(car+0x20c)!=turret ||
+                word(turret+0x24)!=racer || word(turret+0x28)!=car) return {};
+        }
+        const unsigned clash=word(racer+0xf4), role=word(racer+0x14);
+        if (!valid(clash) || !valid(role)) return {};
+        const unsigned state=word(clash+0x48);
+        return {state,(state==4 || state==6 || state==7) && word(role+0x24)!=0};
+    }
+    return {};
+}
+// Mouse counts are angular displacement. Consume them on the EE thread
+// after the game has accelerated the pad axes, before yaw wrap/pitch clamp.
+struct TurretMouse {
+    std::atomic<float> yaw{},pitch{};
+    void release() { yaw=0; pitch=0; }
+    void move(double x,double y,double speed,int inverted) {
+        const float k=float(speed)*.001f;
+        yaw.fetch_add(float(x)*k*(inverted&1?-1:1));
+        pitch.fetch_add(float(y)*k*(inverted&2?1:-1));
+    }
+    bool owns(const unsigned char* ram,unsigned base) const {
+        return base && gunnerActive.load() && playerRaceState(ram,base).gunner;
+    }
+    // The guest skips the entire pitch update with a neutral controller.
+    // Open that branch only. Its later stick read still sees the real axis.
+    unsigned pitchTest(const unsigned char* ram,unsigned base,unsigned pad) const {
+        return pitch.load() && owns(ram,base) ? std::bit_cast<unsigned>(1.f) : pad;
+    }
+    void apply(unsigned char* ram,unsigned base,unsigned& delta,bool vertical) {
+        auto& pending=vertical?pitch:yaw;
+        if (!pending.load() || !owns(ram,base)) return;
+        const float angle=pending.exchange(0);
+        delta=std::bit_cast<unsigned>(std::bit_cast<float>(delta)+angle);
+        // Keep the idle recenter timer from fighting active mouse movement.
+        std::memset(ram+base+0xfc,0,4);
+        static const bool trace=std::getenv("CTTR_ORBIT_TRACE")!=nullptr;
+        if (trace) std::fprintf(stderr,"[turret] %s=%.6f\n",vertical?"pitch":"yaw",angle);
+    }
+};
+inline TurretMouse turretMouse;
+inline void update(const unsigned char* ram) {
+    static const bool enabled=[]{
+        const char* dir=std::getenv("CTTR_PC_CONTROLS");
+        return (dir && *dir) || std::getenv("CTTR_VIEW")!=nullptr;
+    }();
+    if (!enabled) return;
+    static Level level;
+    const Mode mode=level.read(ram);
+    const bool gunner=mode==Mode::race && playerRaceState(ram).gunner;
+    if (!gunner) turretMouse.release();
+    gunnerActive.store(gunner,std::memory_order_relaxed);
+    current.store(mode,std::memory_order_relaxed);
+}
+
+// Integrate relative motion in original game updates. SDL can poll several
+// times per refresh and the platform camera samples only every other refresh.
+struct Mouse {
+    double dx=0,dy=0;
+    std::uint64_t last=0;
+    bool started=false;
+    std::uint8_t x=128,y=128;
+    void reset(){*this={};}
+    void move(int horizontal,int vertical) {
+        dx=std::clamp(dx+horizontal,-4096.,4096.);
+        dy=std::clamp(dy+vertical,-4096.,4096.);
+    }
+    void sample(std::uint64_t frame,double speed,double dead,int invert) {
+        if (started && frame<last) reset();
+        if (started && frame-last<2) return;
+        // Start a two-refresh hold on the first movement, including short flicks.
+        if (dx==0 && dy==0) {x=y=128; started=false; return;}
+        started=true;
+        last=frame;
+        const double r=std::hypot(dx,dy);
+        const double radius=std::min(128.,128.*dead+speed*r);
+        auto axis=[&](double value,int bit) {
+            double displacement=radius*value/r;
+            if (invert&bit) displacement=-displacement;
+            return std::uint8_t(std::clamp(std::lround(128.+displacement),0L,255L));
+        };
+        x=axis(dx,1);
+        y=axis(dy,2);
+        dx=dy=0;
+    }
+};
+}

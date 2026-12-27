@@ -1,0 +1,39 @@
+name: Standalone player checks
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libasound2-dev libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libwayland-dev libxkbcommon-dev
+      - name: Build and test without an ISO
+        run: |
+          cmake -S player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 3
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix "$PWD/out"
+      - name: Check installed Linux player
+        if: runner.os == 'Linux'
+        run: |
+          python3 player/tests/launch.py out/CTTR
+          python3 -c 'import ctypes; ctypes.CDLL("./out/lib/libshaderc_shared.so.1")'
+      - name: Check installed macOS player
+        if: runner.os == 'macOS'
+        run: python3 player/tests/launch.py out/CTTR.app/Contents/MacOS/CTTR
