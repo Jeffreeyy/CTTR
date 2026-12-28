@@ -10,7 +10,7 @@ param(
     [ValidateSet('pcsx2','classic','native')][string]$Renderer = 'pcsx2',
     [ValidateSet('auto','vulkan','d3d12')][string]$Api = 'auto',
     [ValidateRange(1,8)][int]$Scale = 1,
-    [ValidatePattern('^[0-9]{4}x[0-9]{3,4}$')][string]$Resolution,
+    [ValidatePattern('^[0-9]{3,4}x[0-9]{3,4}$')][string]$Resolution,
     [ValidateRange(50,100)][int]$HudPercent = 100,
     [ValidateSet(0,2,4,8,16)][int]$Anisotropy = 0,
     [string]$Adapter = '',
@@ -95,10 +95,9 @@ if ($TexturePack) {
 if ($GpuLighting) { $WorldLighting = $true }
 if ($Resolution) {
     $width,$height = [int[]]($Resolution -split 'x')
-    if ($width -lt 1280 -or $width -gt 5120 -or $height -lt 720 -or $height -gt 2160 -or
-        $width*3 -lt $height*4 -or $width -gt $height*4) { throw 'Unsupported resolution or aspect ratio.' }
+    if ($width -lt 240 -or $width -gt 8192 -or $height -lt 240 -or $height -gt 8192) { throw 'Each render dimension must be between 240 and 8192 pixels.' }
     $Resolution = "${width}x${height}"
-    $Scale = [Math]::Max($Scale, [int][Math]::Ceiling([Math]::Max($width/640, $height/448)))
+    $Scale = [Math]::Min(8, [Math]::Max($Scale, [int][Math]::Ceiling([Math]::Max($width/640, $height/448))))
 }
 if ($ControllerFile) {
     $ControllerFile = (Resolve-Path -LiteralPath $ControllerFile -ErrorAction Stop).ProviderPath
@@ -155,7 +154,7 @@ try {
         $env:CTTR_CASTERS = $null
         $env:CTTR_PACK = $TexturePack
         $env:CTTR_DUMP = [int]$DumpTextures.IsPresent
-        $env:CTTR_VIEW = $Resolution
+        $env:CTTR_VIEW = if ($Resolution) { $Resolution } else { '1280x720' }
         $env:CTTR_HUD = "$HudPercent"
         $env:CTTR_PROBE = if ($TraceDraws) { '1' } else { $null }
         $env:PS2_GS_API = $Api.ToLowerInvariant()

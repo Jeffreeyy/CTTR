@@ -232,6 +232,10 @@ Command Menu::side() const {
 }
 
 bool Menu::select_at(int x, int y) {
+    if (mouse_scale_x_!=1 || mouse_scale_y_!=1) {
+        x=int((x-panel_x_+.5f)*mouse_scale_x_);
+        y=int((y-panel_y_+.5f)*mouse_scale_y_);
+    }
     click_step_=x<entry_x_+entry_w_/2 ? -1 : 1;
     if (page_ == Page::keys) {
         if (capturing_ || entry_h_ <= 0 || x < entry_x_ || x >= entry_x_ + entry_w_) return false;
@@ -321,7 +325,20 @@ void Menu::draw_keys(int window_width, int window_height, const Values &values, 
 
 void Menu::draw_note(int window_width, int window_height, const std::string &text, Picture &out) {
     const int pad = 5;
-    const int units_w = 2 * pad + static_cast<int>(text.size()) * 6, units_h = 2 * pad + 8;
+    const auto columns = std::size_t(std::max(1,(window_width*9/10-2*pad)/6));
+    std::vector<std::string> lines;
+    for (std::size_t start=0; start<text.size();) {
+        std::size_t end=std::min(text.size(),start+columns);
+        if (end<text.size()) {
+            const auto space=text.rfind(' ',end);
+            if (space!=std::string::npos && space>start) end=space;
+        }
+        lines.push_back(text.substr(start,end-start));
+        start=end;
+        while (start<text.size() && text[start]==' ') ++start;
+    }
+    const int units_w = 2 * pad + int(std::min(text.size(),columns)) * 6;
+    const int units_h = 2 * pad + 8 + std::max(0,int(lines.size())-1)*10;
     const int s = std::clamp(std::min(window_height / 240, window_width * 9 / 10 / units_w), 1, 6);
     out.width = units_w * s;
     out.height = units_h * s;
@@ -334,7 +351,8 @@ void Menu::draw_note(int window_width, int window_height, const std::string &tex
     c.fill(0, out.height - frame, out.width, frame, kFrame);
     c.fill(0, 0, frame, out.height, kFrame);
     c.fill(out.width - frame, 0, frame, out.height, kFrame);
-    c.text(pad * s, pad * s, s, text, kTitle);
+    for (int i=0;i<int(lines.size());++i)
+        c.text(pad * s, (pad+10*i)*s, s, lines[i], kTitle);
 }
 
 }  // namespace quickmenu

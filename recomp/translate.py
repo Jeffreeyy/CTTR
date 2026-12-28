@@ -26,9 +26,12 @@ HOOKS = {
     0x2C6540: (0xC6010034, 'cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),
     0x2D919C: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D919Cu,c.r[18].w[0],c.f[21]);'),
     0x2D91C0: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D91C0u,c.r[18].w[0],c.f[21]);'),
+    0x2D9AC8: (0x46000346, 'c.f[13]=cttr::cameraAspect(c.f[0]);'),
     0x2DABB0: (0x46000306, 'c.f[12]=cttr::input::orbit.lens(c.f[0]);'),
+    0x2F25E0: (0xC60E0010, 'c.f[14]=ld32(c.r[16].w[0]+16);cttr::frontLens(g_ram,c.f[13],c.f[14],c.f[15]);'),
     0x30C508: (0xC621005C, 'cttr::prompts::draw.begin(g_ram,c.r[17].w[0]);{original}'),
     0x30C704: (0xC7B50058, 'cttr::prompts::draw.end(g_ram);{original}'),
+    0x458CE0: (0x2442FFFF, 'cttr::movie::playback(c.r[2].w[0],c.r[3].w[0]);{original}'),
 }
 
 

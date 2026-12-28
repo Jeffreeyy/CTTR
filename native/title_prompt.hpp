@@ -21,11 +21,18 @@ inline void publish(const std::string& key) {
     std::lock_guard lock(guard);
     requested=text;
 }
+inline constexpr unsigned widget=0xebe2d0, at=0xea5294;
+inline unsigned widgetWord(const std::uint8_t* ram,unsigned offset) {
+    std::uint32_t x;
+    std::memcpy(&x,ram+widget+offset,4);
+    return x;
+}
+inline bool loaded(const std::uint8_t* ram) {
+    return widgetWord(ram,0)==0x574de0 && widgetWord(ram,8)==0x0fbc32ec &&
+           widgetWord(ram,12)==0x7149c225 && widgetWord(ram,0x8c)==at;
+}
 inline void update(std::uint8_t* ram) {
-    constexpr unsigned widget=0xebe2d0, at=0xea5294;
-    auto word=[ram](unsigned addr){ std::uint32_t x; std::memcpy(&x,ram+addr,4); return x; };
-    if (word(widget)!=0x574de0 || word(widget+8)!=0x0fbc32ec || word(widget+12)!=0x7149c225 ||
-        word(widget+0x8c)!=at || !(word(widget+0x6c)&0x10000)) return;
+    if (!loaded(ram) || !(widgetWord(ram,0x6c)&0x10000)) return;
     static Text last{};
     static constexpr char16_t original[]=u"Press  START  button";
     static_assert(sizeof(original)==sizeof(Text));

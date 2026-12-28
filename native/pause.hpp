@@ -33,7 +33,7 @@ inline void observe(std::u16string_view name,unsigned color) {
 // SDL thread. Map through letterboxing and the original UI's 4:3 canvas.
 inline int hit(int x,int y,int w,int h,float aspect) {
     if (h<=0 || w<=0 || aspect<=0) return -1;
-    float height=std::min(float(h),float(w)/aspect);
+    float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));
     if (std::abs(x-w*.5f)>height*.325f) return -1;
     float at=((y-h*.5f)/height+.245f)*15.f;
     return at>=0 && at<7 ? int(at) : -1;

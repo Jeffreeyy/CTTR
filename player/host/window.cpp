@@ -1664,13 +1664,19 @@ void poll() {
             set_notice(g_pc.released?"Pointer released - F3 to resume":"Game mouse active");
             continue;
         }
-        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED && g_gpu_present) {
-            int w = 0, h = 0;
-            SDL_GetWindowSizeInPixels(g_window, &w, &h);
-            ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+        if (e.type == SDL_WINDOWEVENT) {
+            const bool resized = e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED;
+            const bool display_changed = e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED;
+            if (resized || display_changed) {
+                int w = 0, h = 0;
+                SDL_GetWindowSizeInPixels(g_window, &w, &h);
+                cttr::setDrawable(w,h);
+                if (g_gpu_present && w>0 && h>0)
+                    ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+            }
+            if (g_overlay_on && (resized || display_changed || e.window.event == SDL_WINDOWEVENT_EXPOSED))
+                menu_paint();
         }
-        if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_EXPOSED) && g_overlay_on)
-            menu_paint();  // the panel for the new size
         if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED || e.window.event == SDL_WINDOWEVENT_FOCUS_LOST)) {
             if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
                 g_focus_gained_ticks = SDL_GetTicks();
@@ -1726,7 +1732,8 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
             g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));
         }
         tex_wide = ps2::g_options.widescreen;  // the quick menu can switch it while the game runs
-        SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (tex_wide ? 9 : 3) / (tex_wide ? 16 : 4));
+        if (cttr::view().width) SDL_RenderSetLogicalSize(g_renderer,0,0);
+        else SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (tex_wide ? 9 : 3) / (tex_wide ? 16 : 4));
         g_tex_w = w;
         g_tex_h = h;
     }
@@ -2298,14 +2305,23 @@ bool open_window(bool fullscreen) {
     // A hidden timing run should exercise the requested swap chain as well
     // as the internal resolve. Keep the desktop window convenient for play.
     const bool output_test = hidden && cttr::view().width && ps2::os::env("CTTR_OUTPUT_TEST")=="1";
-    const int window_height = output_test ? cttr::view().height : 720;
-    const int window_width = output_test ? cttr::view().width : cttr::view().width ? int(720.f*cttr::view().ratio()+.5f)
+    const auto& preset=cttr::configuredView();
+    int window_height = output_test ? preset.height : 720;
+    int window_width = output_test ? preset.width : preset.width ? int(720.f*preset.ratio()+.5f)
         : (ps2::g_options.widescreen ? 1280 : 960);
+    SDL_Rect desktop{};
+    if (!hidden && !fullscreen && preset.width && SDL_GetDisplayUsableBounds(0,&desktop)==0) {
+        window_height=std::min({window_height,desktop.h*9/10,int(desktop.w*.95f/preset.ratio())});
+        window_width=int(window_height*preset.ratio()+.5f);
+    }
     g_window = SDL_CreateWindow(initial_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, window_width, window_height, flags);
     if (!g_window) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+    int pixel_width=0,pixel_height=0;
+    SDL_GetWindowSizeInPixels(g_window,&pixel_width,&pixel_height);
+    cttr::setDrawable(pixel_width,pixel_height);
     if (!hidden) {
         SDL_ShowWindow(g_window);
         SDL_RaiseWindow(g_window);

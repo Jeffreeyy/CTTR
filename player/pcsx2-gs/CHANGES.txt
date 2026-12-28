@@ -65,6 +65,11 @@ Memory the original loses each time the renderer is opened and closed (changing 
   pcsx2/GS/GS.cpp                   GSFreeWrappedMemory (Windows) closes the mapping's handle and gives the address space back: 4 MB
   pcsx2/GS/GSState.cpp, GSState.h   ResetDrawBuffers frees the buffers it is about to make anew: 2.3 MB
 
+CTTR changes
+  GSState lays out CTTR movies, front-end scenery, overlays and HUD geometry before vertex tracing.
+  GSRenderer and GSDevice resolve to the drawable aspect within the requested render dimensions,
+  including during movies, scene transitions and window size changes.
+
 Made from a file of PCSX2
   gs_hw_fixes.inc                   the gsHWFixes of bin/resources/GameIndex.yaml (PCSX2's fixes for single games, GPL-3.0-or-later), one line
                                     for each different set of fixes with the serials it is for. Written by import_list.py; the rest of the list

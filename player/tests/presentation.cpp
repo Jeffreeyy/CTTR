@@ -1,9 +1,28 @@
 // Run with CTTR_RENDER=1 and CTTR_VIEW=3840x2160 or an ultrawide resolution.
 #include "native/presentation.hpp"
 #include "native/display.hpp"
+#include "native/camera.hpp"
 #include <cassert>
+#include <vector>
+
+static void frontCamera() {
+    std::vector<unsigned char> memory(cttr::title::widget+0x100);
+    auto* ram=memory.data();
+    auto put=[&](unsigned offset,unsigned word) {
+        std::memcpy(ram+cttr::title::widget+offset,&word,4);
+    };
+    put(0,0x574de0); put(8,0x0fbc32ec); put(12,0x7149c225); put(0x8c,cttr::title::at);
+    auto angle=std::bit_cast<unsigned>(.95f),ar=std::bit_cast<unsigned>(1.30615f);
+    cttr::frontLens(ram,std::bit_cast<unsigned>(2000.f),angle,ar);
+    assert(std::bit_cast<float>(angle)==.95f && std::bit_cast<float>(ar)==1.30615f);
+    cttr::frontLens(ram,std::bit_cast<unsigned>(1000.f),angle,ar);
+    assert(std::bit_cast<float>(ar)==1.30615f*cttr::view().expansion());
+    const float vertical=std::tan(.5f*std::bit_cast<float>(angle))/std::bit_cast<float>(ar);
+    assert(std::abs(vertical-std::tan(.475f)/1.30615f)<.00001f);
+}
 
 int main() {
+    frontCamera();
     using namespace cttr;
     assert(view().width > 0);
     const auto full = [](bool idle = false) {

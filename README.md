@@ -2,13 +2,13 @@
 
 **CTTR is an unofficial, standalone desktop player for the US PlayStation 2 edition of *Crash Tag Team Racing*.** Explore the park on foot, jump into a race, and take over the turret with a mouse or controller. The player runs the original game from your own disc image and adds PC controls, widescreen rendering, and an in-game settings menu.
 
-[Download v0.1.0 for Windows](https://github.com/Jeffreeyy/CTTR/releases/tag/v0.1.0) · [Build from source](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Saves](docs/SAVES.md) · [Roadmap](#roadmap)
+[Download for Windows](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build from source](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Saves](docs/SAVES.md) · [Roadmap](#roadmap)
 
 ## Getting started
 
 You need a **US PS2 ISO (SLUS-21191)** made from your own copy of the game. Keep the ISO available while playing. CTTR reads assets from it throughout the game. Other regions and modified boot executables are unsupported.
 
-1. Download the **Windows x64 interpreter ZIP** from the [release page](https://github.com/Jeffreeyy/CTTR/releases/tag/v0.1.0) and extract the entire folder.
+1. Download the **Windows x64 interpreter ZIP** from the [release page](https://github.com/Jeffreeyy/CTTR/releases/latest) and extract the entire folder.
 2. Open **CTTR.exe** and select your ISO. The player remembers the path. To change it later, run `CTTR.exe --choose`.
 3. Give the first launch a moment to build the track cache. Press **F1** or **Guide** to open graphics, audio, and control settings.
 
@@ -16,9 +16,9 @@ The Windows build targets x64 CPUs with SSE4.1 and uses Direct3D 12 by default. 
 
 > **Looking for better performance?** The downloadable build interprets the game as it runs. The [accelerated build](docs/BUILDING.md#accelerated-windows-build) translates code from your ISO on your own machine. Both builds need the disc image. Keep the accelerated executable and generated files private.
 
-## What’s in 0.1.0
+## What’s in 0.1.1
 
-- **Display and graphics.** Widescreen and ultrawide output, adjustable HUD size, texture filtering, lighting, and shadows on Direct3D 12 and Vulkan. Choose a 60 FPS presentation target or uncapped interpolation. The game and audio clocks keep their original pace.
+- **Display and graphics.** The camera, menus, HUD and scene fades follow the window size. Videos fill the window with a proportional crop. Direct3D 12 and Vulkan support adjustable HUD size, texture filtering, lighting and shadows. Choose a 60 FPS presentation target or uncapped interpolation. The game and audio clocks keep their original pace.
 - **PC inputs.** Separate bindings for platforming and racing, mouse camera control on foot, direct turret aiming, and controller tuning. Some original menus and prompts still assume a gamepad.
 - **Saves.** In-game saves use a virtual memory card. **F5** creates a quick save and **F8** loads the newest one. Back up your profile before updating.
 
@@ -41,7 +41,7 @@ Opening the Windows executable directly stores `cttr.ps2`, quick saves, and sett
 These are development goals. Timing and implementation may change as testing progresses.
 
 - [ ] **Full mouse and keyboard support.** Make every menu, minigame, and tutorial usable without a controller. Finish click targets, remapping, and prompts that reflect the player’s bindings.
-- [ ] **Multiplayer.** Test local split-screen end to end, improve player and controller assignment, and investigate online play. Online multiplayer is unavailable in 0.1.0.
+- [ ] **Multiplayer.** Test local split-screen end to end, improve player and controller assignment, and investigate online play. Online multiplayer is unavailable in 0.1.1.
 - [ ] **Performance and compatibility.** Reduce frame-time spikes and check graphics, audio, and save behavior across more tracks and park activities.
 - [ ] **Linux and macOS.** Verify installation, input, and gameplay on real hardware before offering downloads for those platforms.
 

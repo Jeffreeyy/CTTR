@@ -37,6 +37,32 @@ void drawHints(Canvas& c,int x,int y,int s,bool root) {
 }
 
 void Menu::draw(int window_width,int window_height,const Values& values,Picture& out) {
+    draw_panel(window_width,window_height,values,out);
+    mouse_scale_x_=mouse_scale_y_=1;
+    if (out.width<=window_width && out.height<=window_height) return;
+
+    // At less than one pixel per font dot, fit the complete panel and
+    // map clicks back into the same local coordinates used for drawing.
+    const float fit=std::min(float(window_width)/out.width,float(window_height)/out.height);
+    const int w=std::max(1,int(out.width*fit+.5f)),h=std::max(1,int(out.height*fit+.5f));
+    mouse_scale_x_=float(out.width)/w;
+    mouse_scale_y_=float(out.height)/h;
+    panel_x_=std::max(0,(window_width-w)/2);
+    panel_y_=std::max(0,(window_height-h)/2);
+    entry_x_-=out.x;
+    if (page_==Page::keys) {
+        rows_y_-=out.y;
+        footer_y_-=out.y;
+    } else entry_y_-=out.y;
+    for (int y=0;y<h;++y) for (int x=0;x<w;++x) {
+        int src_x=int((x+.5f)*mouse_scale_x_),src_y=int((y+.5f)*mouse_scale_y_);
+        out.rgba[y*w+x]=out.rgba[src_y*out.width+src_x];
+    }
+    out.rgba.resize(w*h);
+    out.width=w; out.height=h; out.x=panel_x_; out.y=panel_y_;
+}
+
+void Menu::draw_panel(int window_width,int window_height,const Values& values,Picture& out) {
     using namespace cttr::ui;
     if (page_==Page::keys) {
         draw_keys(window_width,window_height,values,out);

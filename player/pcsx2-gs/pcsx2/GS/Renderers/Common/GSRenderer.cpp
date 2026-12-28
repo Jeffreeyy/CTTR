@@ -64,6 +64,8 @@ GSRenderer::~GSRenderer() = default;
 
 void GSRenderer::Reset(bool hardware_reset)
 {
+	cttr::movie::submitted = 0;
+	cttr::movie::current = {};
 	// Clear the current display texture.
 	if (hardware_reset)
 		g_gs_device->ClearCurrent();
@@ -186,6 +188,16 @@ bool GSRenderer::Merge(int field)
 		// src_gs_read is the size which we're really reading from GS memory.
 		src_gs_read[i] = ((GSVector4(curCircuit.framebufferRect) + GSVector4(0, y_offset[i], 0, y_offset[i])) * scale) / GSVector4(tex[i]->GetSize()).xyxy();
 
+		// The front-end scissor leaves part of the outermost column
+		// unwritten. Inset both axes equally to keep the sign in proportion.
+		if (cttr::frontEnd.load(std::memory_order_relaxed) && cttr::view().width && curCircuit.framebufferRect.width() == 640)
+		{
+			GSVector4& rect = src_gs_read[i];
+			const float dx = (rect.z - rect.x) / 640.0f;
+			const float dy = (rect.w - rect.y) / 640.0f;
+			rect += GSVector4(dx, dy, -dx, -dy);
+		}
+
 		float interlace_offset = 0.0f;
 		if (isReallyInterlaced() && m_regs->SMODE2.FFMD && !is_bob && !GSConfig.DisableInterlaceOffset && GSConfig.InterlaceMode != GSInterlaceMode::Off)
 		{
@@ -239,7 +251,9 @@ bool GSRenderer::Merge(int field)
 	const u32 c = (m_regs->BGCOLOR.U32[0] & 0x00FFFFFFu) | (m_regs->PMODE.ALP << 24);
 	g_gs_device->Merge(tex, src_gs_read, dst, fs, m_regs->PMODE, m_regs->EXTBUF, c);
 
-	const bool progressive = cttr::beginPresentation(IsIdleFrame(), m_regs->SMODE2.FFMD != 0, isReallyInterlaced(), field);
+	const int movie_lines = cttr::movie::submitted;
+	cttr::movie::submitted = 0;
+	const bool progressive = cttr::beginPresentation(IsIdleFrame(), m_regs->SMODE2.FFMD != 0, isReallyInterlaced(), field, movie_lines);
 	if (!progressive && isReallyInterlaced() && GSConfig.InterlaceMode != GSInterlaceMode::Off)
 	{
 		const float offset = is_bob ? (tex[1] ? tex_scale[1] : tex_scale[0]) : 0.0f;
@@ -253,8 +267,11 @@ bool GSRenderer::Merge(int field)
 	if (GSConfig.FXAA)
 		g_gs_device->FXAA();
 
+	if (m_scanmask_used)
+		m_scanmask_used--;
+
 	const auto& output = cttr::view();
-	if (cttr::scene && output.width && g_gs_device->GetCurrent())
+	if (output.width && g_gs_device->GetCurrent())
 	{
 		auto* current = g_gs_device->GetCurrent();
 		if (current->GetWidth() != output.width || current->GetHeight() != output.height)
@@ -273,9 +290,6 @@ bool GSRenderer::Merge(int field)
 	{
 		g_gs_device->Resize(g_gs_device->GetWindowWidth(), g_gs_device->GetWindowHeight());
 	}
-
-	if (m_scanmask_used)
-		m_scanmask_used--;
 
 	return true;
 }
@@ -307,6 +321,9 @@ float GSRenderer::GetModXYOffset()
 
 static float GetCurrentAspectRatioFloat(bool is_progressive)
 {
+	if (cttr::view().width)
+		return cttr::view().ratio();
+
 	switch (GSConfig.AspectRatio)
 	{
 		default:
@@ -358,8 +375,12 @@ static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const
 		targetAr = 10.0f / 7.0f;
 	}
 
-	if (cttr::scene && cttr::view().width)
-		targetAr = cttr::view().ratio();
+	const auto output = cttr::view();
+	// With the F1 menu open the guest is paused. After a resize the
+	// previous resolve must still keep its proportions behind the panel.
+	const bool cached = output.width && (src_size.x != output.width || src_size.y != output.height);
+	if (output.width)
+		targetAr = cached ? static_cast<float>(src_size.x) / src_size.y : clientAr;
 
 	const float crop_adjust = (static_cast<float>(src_rect.width()) / static_cast<float>(src_size.x)) /
 		(static_cast<float>(src_rect.height()) / static_cast<float>(src_size.y));
@@ -367,7 +388,12 @@ static GSVector4 CalculateDrawDstRect(s32 window_width, s32 window_height, const
 	const double arr = (targetAr * crop_adjust) / clientAr;
 	float target_width = f_width;
 	float target_height = f_height;
-	if (arr < 1)
+	if (cached)
+	{
+		target_width = std::max(f_width, static_cast<float>(f_width * arr));
+		target_height = std::max(f_height, static_cast<float>(f_height / arr));
+	}
+	else if (arr < 1)
 		target_width = std::floor(f_width * arr + 0.5f);
 	else if (arr > 1)
 		target_height = std::floor(f_height / arr + 0.5f);

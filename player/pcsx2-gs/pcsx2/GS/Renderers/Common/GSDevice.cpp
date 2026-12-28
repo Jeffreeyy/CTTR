@@ -1035,7 +1035,7 @@ void GSDevice::FXAA()
 	// Combining FXAA+ShadeBoost can't share the same target.
 	GSTexture*& dTex = (m_current == m_target_tmp) ? m_merge : m_target_tmp;
 	const auto& output = cttr::view();
-	const bool resolve = cttr::scene && output.width && m_current->GetWidth() >= output.width && m_current->GetHeight() >= output.height;
+	const bool resolve = output.width != 0;
 	if (ResizeRenderTarget(&dTex, resolve ? output.width : m_current->GetWidth(),
 			resolve ? output.height : m_current->GetHeight(), false, false))
 	{
@@ -1067,7 +1067,7 @@ void GSDevice::Resize(int width, int height)
 	GSVector2i s = m_current->GetSize();
 	int multiplier = 1;
 
-	if ((width > s.x || height > s.y))
+	if (!cttr::view().width && (width > s.x || height > s.y))
 	{
 		while (width > s.x || height > s.y)
 		{

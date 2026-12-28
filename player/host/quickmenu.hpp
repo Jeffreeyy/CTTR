@@ -94,6 +94,9 @@ private:
     void fit();                // scrolls the keys page so that the highlighted line is shown
     int count() const;         // lines that can be highlighted on the current page
     void draw_keys(int window_width, int window_height, const Values &values, Picture &out);
+    void draw_panel(int window_width, int window_height, const Values &values, Picture &out);
+    int panel_x_=0, panel_y_=0;
+    float mouse_scale_x_=1, mouse_scale_y_=1;
     int rows_y_ = 0, footer_y_ = 0;
     // where the last drawing put the entries, for the mouse
     int entry_x_ = 0, entry_y_ = 0, entry_w_ = 0, entry_h_ = 0;

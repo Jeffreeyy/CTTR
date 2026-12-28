@@ -1,15 +1,91 @@
 #pragma once
 #include "view.hpp"
 #include "live.hpp"
+#include "pc_input.hpp"
+#include "prompts.hpp"
 
 namespace cttr {
+// The front-end shutters slide just beyond the 4:3 camera. Their leading
+// corner's reciprocal depth follows the slide from closed to open. Extend
+// the travel by the extra viewport width without resizing either panel.
+template<class Vertex>
+inline void shutters(Vertex* vertices,unsigned count,int left,float expansion) {
+    if (expansion<=1.f || count<60 || count>90 || !frontEnd.load(std::memory_order_relaxed)) return;
+    const auto& a=vertices[0];
+    if (std::abs(a.ST.S)>.00001f || std::abs(a.ST.T-a.RGBAQ.Q)>.00001f ||
+        a.RGBAQ.Q<.073f || a.RGBAQ.Q>.080f) return;
+    const float slide=std::clamp((.0794866f-a.RGBAQ.Q)/.005473f,0.f,1.f);
+    const int travel=int(320*16*std::min(1.f,1.9f*(1.f-1.f/expansion))*slide);
+    for (unsigned i=0;i<count;++i) {
+        auto& p=vertices[i].XYZ;
+        if (p.X<left+320*16) p.X-=travel;
+        else p.X+=travel;
+    }
+}
+
+// The front-end signs are models. The scenery behind them consists of
+// finite 512-square painted planes. Let these cover the expanded camera
+// uniformly. The foreground paving grows down from the foot of the sign
+// so the grass cannot cover the title on a super-ultrawide display.
+template<class Vertex>
+inline void backdrop(Vertex* vertices,unsigned count,int left,int top,int height,float expansion) {
+    if (!count || vertices[0].RGBAQ.Q>=1.f || !frontEnd.load(std::memory_order_relaxed)) return;
+    const float zoom=std::max(expansion,1.f/expansion);
+    const int cx=left+320*16,cy=top+height*8;
+    // The sky mesh has an opening where the menu text has already
+    // been drawn. Keep its rim aligned with the sign, including while
+    // the animated doors open and close.
+    const bool sky=count>=16 && count<=32 && vertices[0].RGBAQ.Q>.04f;
+    const bool ground=expansion>1.f && count==8 && vertices[0].XYZ.Y>cy;
+    const int pivot=ground ? top+height*13 : cy;
+    for (unsigned i=0;i<count;++i) {
+        auto& p=vertices[i].XYZ;
+        if (sky) {
+            const float s=vertices[i].ST.S/vertices[i].RGBAQ.Q;
+            const float t=vertices[i].ST.T/vertices[i].RGBAQ.Q;
+            if ((std::abs(s-.102f)<.002f || std::abs(s-.479f)<.002f) &&
+                (std::abs(t-.123f)<.002f || std::abs(t-.785f)<.002f)) continue;
+        }
+        p.X=std::clamp(int(cx+(int(p.X)-cx)*zoom+.5f),0,65535);
+        p.Y=std::clamp(int(pivot+(int(p.Y)-pivot)*zoom+.5f),0,65535);
+    }
+}
+
+// A transition, backdrop or cinematic matte uses the same plane as text.
+// Check each quad separately. A batch of unrelated icons at opposite
+// corners must never be treated as a full-screen overlay.
+template<class Vertex>
+inline bool fitScreenCover(Vertex* vertices, unsigned count, int left, int top, int height) {
+    // The scene fade spans y=4.56..443.38 in the 448-line framebuffer.
+    constexpr int tolerance=6*16;
+    unsigned edges=0;
+    for (unsigned i=0;i<count;++i) {
+        const auto& p=vertices[i].XYZ;
+        const int x=int(p.X)-left, y=int(p.Y)-top;
+        if (x<=tolerance) edges|=1;
+        else if (x>=640*16-tolerance) edges|=2;
+        else return false;
+        if (y<=tolerance || y>=height*16-tolerance) edges|=4;
+    }
+    if (edges!=7) return false;
+    // Close subpixel gaps along the outside edge without pulling
+    // overscanned artwork back inside the viewport.
+    for (unsigned i=0;i<count;++i) {
+        auto& p=vertices[i].XYZ;
+        const int x=int(p.X)-left,y=int(p.Y)-top;
+        if (x>0 && x<=tolerance) p.X=left;
+        if (x<640*16 && x>=640*16-tolerance) p.X=left+640*16;
+        if (y>0 && y<=tolerance) p.Y=top;
+        if (y<height*16 && y>=height*16-tolerance) p.Y=top+height*16;
+    }
+    return true;
+}
+
 // SLUS-21191 draws the race UI and hub radar on distinct constant Z/Q
 // planes. Transform before vertex tracing so bounds and dirty rects agree.
 template<class Vertex>
-inline void layout(Vertex* vertices, unsigned count, int left, int top) {
-    const auto& v = view();
-    const float scale=live::hudScale(v.hud);
-    if (!count || (!v.width && scale == 1.f)) return;
+inline void layout(Vertex* vertices, unsigned count, int left, int top, int height=448) {
+    if (!count) return;
     const unsigned z = vertices[0].XYZ.Z;
     const float q = vertices[0].RGBAQ.Q;
     // Coin and crystal icons spin in local HUD coordinates. Match their
@@ -20,12 +96,70 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top) {
         const auto depth=vertices[i].XYZ.Z;
         if (vertices[i].RGBAQ.Q != q || (icon ? depth<0xe00000 || depth>=0xf40000 : depth!=z)) return;
     }
-    const int cx=left+320*16, cy=top+224*16;
+    // The title, dialogs and pause menu share a fixed canvas with mouse
+    // hit testing. Only the gameplay HUD follows the player's size slider.
+    const auto v=view();
+    const auto mode=input::current.load(std::memory_order_relaxed);
+    const bool radar=mode==input::Mode::foot && z==0xf4240f;
+    const bool menu=v.width && !radar && (mode==input::Mode::menus || prompts::paused.load(std::memory_order_relaxed));
+    const float scale=(menu ? 1.f : live::hudScale(v.hud))*std::min(1.f,v.expansion());
+    const int cx=left+320*16, cy=top+height*8;
     const float sx=scale/v.expansion();
-    for (unsigned i=0; i<count; ++i) {
-        auto& p=vertices[i].XYZ;
-        p.X=static_cast<unsigned>(cx+(int(p.X)-cx)*sx+.5f);
-        p.Y=static_cast<unsigned>(cy+(int(p.Y)-cy)*scale+.5f);
+    // Keep multi-part models, gauges and race map markers together. In
+    // the park, coin totals and centered tips can share a font draw.
+    struct Anchor {int x=0,y=0;};
+    const auto anchor=[&](unsigned first,unsigned n) -> Anchor {
+        int x0=65535,y0=65535,x1=0,y1=0;
+        for (unsigned i=first;i<first+n;++i) {
+            const auto& p=vertices[i].XYZ;
+            x0=std::min(x0,int(p.X)-left); x1=std::max(x1,int(p.X)-left);
+            y0=std::min(y0,int(p.Y)-top); y1=std::max(y1,int(p.Y)-top);
+        }
+        if (radar) return {-1,1};
+        const int edge=x1<=300*16 ? -1 : x0>=340*16 ? 1 : 0;
+        if (!edge) return {};
+        if (mode==input::Mode::foot) {
+            if (!icon && y1>90*16 && !(y0<0 && y1<150*16)) return {};
+            return {edge,-1};
+        }
+        // The race map and its markers form one lower-left group.
+        // Upper and lower gauges can share a single draw on the right.
+        if (y1<=175*16) return {edge,-1};
+        if (y0>=165*16) return {edge,1};
+        if (edge==1 && y0<130*16 && y1>310*16) {
+            for (unsigned i=first;i<first+n;++i)
+                if (std::abs(int(vertices[i].XYZ.Y)-cy)<60*16) return {edge,0};
+            return {edge,2}; // two disjoint gauges
+        }
+        return {edge,0};
+    };
+    const bool split=!menu && mode==input::Mode::foot && q==2.f && count%6==0;
+    const Anchor side=menu || split ? Anchor{} : anchor(0,count);
+    const unsigned step=!icon && count%6==0 ? 6 : count;
+    unsigned end=0;
+    Anchor group=side;
+    for (unsigned first=0;first<count;first+=step) {
+        if ((step==6 || step==4 || step==3) && fitScreenCover(vertices+first,step,left,top,height))
+            continue;
+        if (split && first>=end) {
+            // Group adjacent glyphs before deciding which side a label
+            // belongs to. Never separate the letters of a centered line.
+            end=first+step;
+            while (end<count) {
+                const auto& a=vertices[end-step].XYZ;
+                const auto& b=vertices[end].XYZ;
+                if (std::abs(int(a.X)-b.X)>48*16 || std::abs(int(a.Y)-b.Y)>12*16) break;
+                end+=step;
+            }
+            group=anchor(first,end-first);
+        }
+        const float shift=group.x*320*16*(1.f-sx);
+        for (unsigned i=first;i<first+step;++i) {
+            auto& p=vertices[i].XYZ;
+            const int vertical=group.y==2 ? (p.Y<cy ? -1 : 1) : group.y;
+            p.X=static_cast<unsigned>(cx+shift+(int(p.X)-cx)*sx+.5f);
+            p.Y=static_cast<unsigned>(cy+vertical*height*8*(1.f-scale)+(int(p.Y)-cy)*scale+.5f);
+        }
     }
     if (v.trace) std::fprintf(stderr,"[hud] z=%x vertices=%u x=%g y=%g\n",z,count,sx,scale);
 }

@@ -36,15 +36,19 @@ int main() {
     m.move(1); m.change(1); assert(cttr::live::post==1);
     assert(m.back()); draw(); m.move(3);
     assert(m.choose()==C::change_keys); draw();
+    draw(320,240);
+    assert(m.select_at(p.x+p.width/2,p.y+34*p.width/374));
     assert(m.choose()==C::key_edit && m.capturing());
     m.stop_capture(); assert(m.back()); draw();
     m.move(2); assert(m.choose()==C::none && m.quit_armed());
     m.move(1); assert(!m.quit_armed() && m.choose()==C::resume);
-    for (auto [w,h]:{std::pair{640,480},{1280,720},{3840,2160},{5120,1440}}) {
+    for (auto [w,h]:{std::pair{240,180},{320,240},{640,480},{720,900},{1280,720},{3840,2160},{5120,1440}}) {
         draw(w,h);
         assert(!m.select_at(p.x-1,p.y));
         assert(m.select_at(p.x+p.width/2,p.y+47*p.width/316));
         assert(m.choose()==C::resume);
+        quickmenu::Menu::draw_note(w,h,"Controller file changed while playing. New controls loaded.",p);
+        assert(p.x>=0 && p.y>=0 && p.x+p.width<=w && p.y+p.height<=h);
     }
     std::istringstream bad("CTTR1 200 1 1 2 80");
     assert(!restore(bad) && cttr::live::volume==100);

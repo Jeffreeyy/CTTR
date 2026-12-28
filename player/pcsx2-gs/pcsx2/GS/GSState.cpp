@@ -3,6 +3,7 @@
 
 #include "GS/GSState.h"
 #include "native/hud.hpp"
+#include "native/movie.hpp"
 #include "GS/GSDump.h"
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
@@ -2589,9 +2590,25 @@ void GSState::FlushPrim()
 #endif
 		// Update scissor, it may have been modified by a previous draw
 		m_env.CTXT[PRIM->CTXT].UpdateScissor();
-		if (PRIM->TME && !PRIM->FST && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS &&
-			m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && m_context->scissor.in.height() == 448)
-			cttr::layout(vtx_buff.buff, vtx_buff.tail, m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY);
+		const int height = m_context->scissor.in.height();
+		if (m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && (height == 448 || height == 480))
+		{
+			const auto& output = cttr::view();
+			if (PRIM->TME && !PRIM->FST && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS)
+			{
+				const int left = m_context->XYOFFSET.OFX, top = m_context->XYOFFSET.OFY;
+				if (m_context->TEX0.TW == 6 && m_context->TEX0.TH == 6 && m_context->TEX0.PSM == PSMT4)
+					cttr::shutters(vtx_buff.buff, vtx_buff.tail, left, output.expansion());
+				if (m_context->TEX0.TW == 9 && m_context->TEX0.TH == 9 && m_context->TEX0.PSM == PSMT8)
+					cttr::backdrop(vtx_buff.buff, vtx_buff.tail, left, top, height, output.expansion());
+				const int lines = output.width && m_context->TEX0.TW == 8 && m_context->TEX0.TH == 8 ?
+					cttr::movie::layoutTile(vtx_buff.buff, vtx_buff.tail, left, top, output.expansion()) : 0;
+				if (lines)
+					cttr::movie::submitted = lines;
+				else
+					cttr::layout(vtx_buff.buff, vtx_buff.tail, left, top, height);
+			}
+		}
 		m_vt.Update(vtx_buff.buff, idx_buff.buff, vtx_buff.tail, idx_buff.tail, GSUtil::GetPrimClass(PRIM->PRIM));
 
 		// Texel coordinate rounding
