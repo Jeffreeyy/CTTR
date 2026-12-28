@@ -1,11 +1,9 @@
 #pragma once
 
-#include "ps2/vu_ops.hpp"
+#include "vector_math.hpp"
 #include "vector_programs.hpp"
 
 namespace cttr::vectors {
-using namespace ps2;
-using namespace ps2::vuops;
 
 // Integer branches see the value before the preceding run of writes to
 // the same register. At most four consecutive writes remain invisible.
@@ -76,7 +74,7 @@ inline uint16_t load_half(const uint8_t *p) {
 
 inline bool limit(unsigned &rounds, int unit, unsigned entry) {
     if (++rounds < 1000000 && ((rounds & 255) || !vu::stopped())) return false;
-    vu::give_up(unit, entry, rounds);
+    if (rounds >= 1000000) std::fprintf(stderr, "[cttr-vu] runaway VU%d at %04x\n", unit, entry);
     return true;
 }
 }  // namespace cttr::vectors

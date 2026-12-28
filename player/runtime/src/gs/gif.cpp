@@ -6,8 +6,8 @@
 #include "../vif.hpp"
 #include "../vu_micro.hpp"
 
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -17,9 +17,9 @@
 #include <mutex>
 #include <vector>
 
-namespace ps2::gs::trace { extern int g_path; }  // gs.cpp: the path the draw trace (PS2_TRACE_DRAWS) prints
+namespace cttr::machine::gs::trace { extern int g_path; }  // gs.cpp: the path the draw trace (PS2_TRACE_DRAWS) prints
 
-namespace ps2::gif {
+namespace cttr::machine::gif {
 
 namespace {
 
@@ -216,7 +216,7 @@ void keep_path1(std::uint32_t reg, std::uint64_t value) {
 // `path1`: the packet is an XGKICK one, read by the thread that runs VU1. Its SIGNAL, FINISH and LABEL are kept for deliver_path1, and
 // the transfer registers are noted only on the emulation thread (they are its shadow; with the vector thread on it does not see them,
 // as before). FRAME_1/2 (0x4C/0x4D) go where SIGNAL goes, in console time like it: the picture pace's second sign of a new picture
-// (gs::frame_set, ps2/pace.hpp into_shown). PATH1's are kept with the others, so the emulation thread compares them with the shown buffer.
+// (gs::frame_set, platform/pace.hpp into_shown). PATH1's are kept with the others, so the emulation thread compares them with the shown buffer.
 void scan(Path &p, const std::uint8_t *data, std::uint32_t qwc, bool path1 = false, int path = 0) {
     std::uint32_t i = 0;
     while (i < qwc) {
@@ -704,7 +704,7 @@ bool path3_masked() { return (g_stat & 2u) != 0; }
 
 }
 
-namespace ps2::gif {
+namespace cttr::machine::gif {
 
 // The other renderer begins in the middle of the packets our own walk stands in.
 static void paths_to_backend() {
@@ -717,7 +717,7 @@ static void paths_to_backend() {
     }
 }
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("gif");
     // with another renderer our walk over the packets stands still; the emulation side's one is at the same place (nothing is under way
     // between the threads at a state)

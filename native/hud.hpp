@@ -81,6 +81,85 @@ inline bool fitScreenCover(Vertex* vertices, unsigned count, int left, int top, 
     return true;
 }
 
+struct HudScale {
+    float x,y;
+    explicit HudScale(const View& v,bool menu=false) {
+        y=(menu ? 1.f : live::hudScale(v.hud))*std::min(1.f,v.expansion());
+        x=y/v.expansion();
+    }
+};
+
+// The glass is drawn directly into the scene, once with the world
+// XYOFFSET and once with zero offset for the shadow composite. Match
+// both scissors and use the same top-center anchor as the bezel.
+template<class Vertex,class Rect>
+inline bool layoutMirror(Vertex* vertices,unsigned count,int left,int top,Rect& clip) {
+    if (clip.x!=192 || clip.y!=33 ||
+        !((clip.z==447 && clip.w==90) || (clip.z==448 && clip.w==92))) return false;
+    const auto v=view();
+    if (!v.width || input::current.load(std::memory_order_relaxed)!=input::Mode::race) return false;
+    const HudScale scale(v,prompts::paused.load(std::memory_order_relaxed));
+    const int cx=left+320*16;
+    for (unsigned i=0;i<count;++i) {
+        auto& p=vertices[i].XYZ;
+        p.X=int(cx+(int(p.X)-cx)*scale.x+.5f);
+        p.Y=int(top+(int(p.Y)-top)*scale.y+.5f);
+    }
+    // Both passes cover the same glass. The composite's extra row
+    // and columns are padding, outside the actual viewport.
+    clip.x=int(320-128*scale.x+.5f);
+    clip.z=int(320+127*scale.x+.5f);
+    clip.y=int(33*scale.y+.5f);
+    clip.w=int(90*scale.y+.5f);
+    return true;
+}
+
+// The loading poster and race banners use tiles with a one-texel inset
+// on all four sides. They arrive as separate draws on the Q=2 plane.
+template<class Vertex>
+inline bool paddedTile(const Vertex* vertices,unsigned count) {
+    if (count!=6) return false;
+    const float s=vertices->ST.S,t=2.f-vertices->ST.T;
+    unsigned corners=0;
+    for (unsigned i=0;i<count;++i) {
+        const auto& p=vertices[i];
+        if ((p.ST.S!=s && p.ST.S!=2.f-s) || (p.ST.T!=t && p.ST.T!=2.f-t)) return false;
+        corners|=1u<<((p.ST.S==s)+2*(p.ST.T==t));
+    }
+    return corners==15;
+}
+
+// The active level can change from park to race while the same loading
+// screen is still being drawn. Keep all nine tiles on the menu canvas.
+template<class Vertex>
+inline bool loadingCanvas(const Vertex* vertices,unsigned count,int left,int top) {
+    const int x=int(vertices->XYZ.X)-left, y=int(vertices->XYZ.Y)-top;
+    const float s=vertices->ST.S,t=2.f-vertices->ST.T;
+    // The final tile is followed by two batches of rotating gears and
+    // the label. The label can be flushed one field after the gears.
+    static thread_local unsigned footer=0;
+    if (footer && x>=0 && x<180*16 && y>=250*16 && y<420*16 && count%6==0) {
+        --footer;
+        return true;
+    }
+    footer=0;
+    const bool column=(x==150*16 && s==2.f/256) || (x==404*16 && s==2.f/64) || (x==466*16 && s==2.f/32);
+    const bool row=(std::abs(y-5*16)<=16 && t==2.f/256) ||
+                   (std::abs(y-237*16)<=16 && t==2.f/128) || (y==352*16 && t==2.f/32);
+    if (!column || !row || !paddedTile(vertices,count)) return false;
+    if (s==2.f/32 && t==2.f/32) footer=3;
+    return true;
+}
+
+template<class Vertex>
+inline bool raceBannerTile(const Vertex* vertices,unsigned count,int left) {
+    const float s=vertices->ST.S,t=2.f-vertices->ST.T;
+    // The left column of the time trial HUD also uses padded icons.
+    const int x=int(vertices->XYZ.X)-left;
+    return x>=112*16 && x<=448*16 && (s==2.f/32 || s==2.f/64 || s==2.f/128 || s==2.f/256) &&
+           (t==2.f/32 || t==2.f/64) && paddedTile(vertices,count);
+}
+
 // SLUS-21191 draws the race UI and hub radar on distinct constant Z/Q
 // planes. Transform before vertex tracing so bounds and dirty rects agree.
 template<class Vertex>
@@ -101,14 +180,17 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
     const auto v=view();
     const auto mode=input::current.load(std::memory_order_relaxed);
     const bool radar=mode==input::Mode::foot && z==0xf4240f;
-    const bool menu=v.width && !radar && (mode==input::Mode::menus || prompts::paused.load(std::memory_order_relaxed));
-    const float scale=(menu ? 1.f : live::hudScale(v.hud))*std::min(1.f,v.expansion());
+    const bool loading=q==2.f && loadingCanvas(vertices,count,left,top);
+    const bool menu=v.width && !radar && (loading || mode==input::Mode::menus || prompts::paused.load(std::memory_order_relaxed));
+    const HudScale size(v,menu);
+    const float scale=size.y;
     const int cx=left+320*16, cy=top+height*8;
-    const float sx=scale/v.expansion();
+    const float sx=size.x;
     // Keep multi-part models, gauges and race map markers together. In
     // the park, coin totals and centered tips can share a font draw.
     struct Anchor {int x=0,y=0;};
     const auto anchor=[&](unsigned first,unsigned n) -> Anchor {
+        if (menu && mode!=input::Mode::race) return {};
         int x0=65535,y0=65535,x1=0,y1=0;
         for (unsigned i=first;i<first+n;++i) {
             const auto& p=vertices[i].XYZ;
@@ -116,6 +198,10 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
             y0=std::min(y0,int(p.Y)-top); y1=std::max(y1,int(p.Y)-top);
         }
         if (radar) return {-1,1};
+        // The mirror support extends through the top of the screen.
+        if (mode==input::Mode::race && x0<=192*16 && x1>=447*16 && y0<0 && y1<=100*16)
+            return {0,-1};
+        if (menu) return {};
         const int edge=x1<=300*16 ? -1 : x0>=340*16 ? 1 : 0;
         if (!edge) return {};
         if (mode==input::Mode::foot) {
@@ -134,7 +220,8 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
         return {edge,0};
     };
     const bool split=!menu && mode==input::Mode::foot && q==2.f && count%6==0;
-    const Anchor side=menu || split ? Anchor{} : anchor(0,count);
+    const bool banner=mode==input::Mode::race && q==2.f && raceBannerTile(vertices,count,left);
+    const Anchor side=split || banner ? Anchor{} : anchor(0,count);
     const unsigned step=!icon && count%6==0 ? 6 : count;
     unsigned end=0;
     Anchor group=side;

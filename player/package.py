@@ -8,8 +8,6 @@ import subprocess
 import sys
 import tempfile
 
-from train import capture
-
 SOURCE = Path(__file__).resolve().parent
 SYSTEM = platform.system()
 APP = {'Windows': 'CTTR.exe', 'Darwin': 'CTTR.app/Contents/MacOS/CTTR', 'Linux': 'CTTR'}[SYSTEM]
@@ -22,6 +20,8 @@ def run(*args, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('iso', type=Path, nargs='?', help='US disc for the accelerated build')
+    parser.add_argument('--no-launch', action='store_true',
+                        help='Never start the player. Skip training and launch tests.')
     parser.add_argument('--generic', action='store_true', help='Build the slower interpreter without disc data')
     parser.add_argument('--build', type=Path, default=SOURCE.parent / 'local' / ('player-' + SYSTEM))
     parser.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 2))
@@ -58,8 +58,12 @@ def main():
 
     recordings = args.recordings.resolve(strict=True) if args.recordings else build / 'training'
     if iso and not args.recordings and not all(any((recordings / name).glob('*.bin')) for name in ('vu0', 'vu1')):
-        compile_player('')
-        capture(build / APP, iso, recordings)
+        if args.no_launch:
+            recordings = ''
+        else:
+            from train import capture
+            compile_player('')
+            capture(build / APP, iso, recordings)
     compile_player(recordings if iso else '')
     # A fresh staging directory prevents old saves, caches or recordings from
     # slipping into the archive, including when rebuilding in the same folder.
@@ -69,7 +73,8 @@ def main():
         title += '-interpreter'
     folder = stage / title
     run('cmake', '--install', build, '--prefix', folder)
-    run(sys.executable, SOURCE / 'tests' / 'launch.py', folder / APP, *([iso] if iso else []))
+    if not args.no_launch:
+        run(sys.executable, SOURCE / 'tests' / 'launch.py', folder / APP, *([iso] if iso else []))
     archive = shutil.make_archive(str(build / title), 'zip' if SYSTEM == 'Windows' else 'gztar',
                                   root_dir=stage, base_dir=title)
     print(f'Player at {folder / APP}')

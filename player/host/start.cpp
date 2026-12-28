@@ -3,7 +3,7 @@
 #ifdef CTTR_INTERPRETED_DISC
 #include "disc_labels.hpp"
 #endif
-#include "ps2/os.hpp"
+#include "platform/os.hpp"
 #include <SDL.h>
 #include <algorithm>
 #include <cstdio>
@@ -18,8 +18,8 @@
 
 namespace cttr {
 namespace fs = std::filesystem;
-using ps2::os::path;
-using ps2::os::utf8;
+using cttr::machine::os::path;
+using cttr::machine::os::utf8;
 
 #ifdef __APPLE__
 std::string choose_iso();
@@ -75,7 +75,7 @@ static fs::path sdl_path(char* value) {
 }
 
 static void default_env(const char* key, const std::string& value) {
-    if (ps2::os::env(key).empty()) ps2::os::set_env(key, value);
+    if (cttr::machine::os::env(key).empty()) cttr::machine::os::set_env(key, value);
 }
 
 static void settings(const fs::path& profile, bool interactive) {
@@ -88,7 +88,7 @@ static void settings(const fs::path& profile, bool interactive) {
 #else
     default_env("PS2_GS_API", "vulkan");
 #endif
-    default_env("CTTR_RENDER", ps2::os::env("PS2_GS") == "pcsx2" ? "1" : "0");
+    default_env("CTTR_RENDER", cttr::machine::os::env("PS2_GS") == "pcsx2" ? "1" : "0");
 #elif defined(PS2_GPU)
     default_env("PS2_GS", "classic");
     default_env("CTTR_RENDER", "0");
@@ -97,13 +97,13 @@ static void settings(const fs::path& profile, bool interactive) {
     default_env("CTTR_RENDER", "0");
 #endif
     // The development launcher supplies the complete graphics/control preset.
-    if (!interactive || !ps2::os::env("CTTR_PREFS").empty()) return;
-    if (ps2::os::env("PS2_KEYS").empty()) {
+    if (!interactive || !cttr::machine::os::env("CTTR_PREFS").empty()) return;
+    if (cttr::machine::os::env("PS2_KEYS").empty()) {
         fs::create_directories(profile / "controls");
         default_env("CTTR_PC_CONTROLS", utf8(profile / "controls"));
     }
     default_env("CTTR_PREFS", utf8(profile / "preferences.txt"));
-    if (ps2::os::env("CTTR_RENDER") == "1") {
+    if (cttr::machine::os::env("CTTR_RENDER") == "1") {
         default_env("CTTR_VIEW", "3840x2160");
         default_env("PS2_SCALE", "6");
         default_env("CTTR_HUD", "100");
@@ -143,7 +143,7 @@ int Launch::prepare(int& argc, char**& argv) try {
     };
     interactive = !check_only && !has("--frames");
     if (profile.empty()) {
-        profile = path(ps2::os::env("CTTR_USER_DIR"));
+        profile = path(cttr::machine::os::env("CTTR_USER_DIR"));
         if (profile.empty() && (!check_only || prepare_cache)) profile = sdl_path(SDL_GetPrefPath("CTTR", "Player"));
         if (!interactive && !check_only) profile /= "tests";
     }
@@ -219,8 +219,8 @@ bool Launch::accept(std::string_view program, const std::vector<std::uint8_t>& e
 #ifdef CTTR_INTERPRETED_DISC
     disc::index(elf);
 #endif
-    if (prepare_cache || (interactive && ps2::os::env("CTTR_RENDER") == "1" &&
-                          ps2::os::env("CTTR_CASTERS").empty())) {
+    if (prepare_cache || (interactive && cttr::machine::os::env("CTTR_RENDER") == "1" &&
+                          cttr::machine::os::env("CTTR_CASTERS").empty())) {
         try {
             const auto cache = profile / "tracks";
             cache_tracks(disc, cache);

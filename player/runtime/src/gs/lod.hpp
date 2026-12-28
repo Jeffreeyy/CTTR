@@ -3,7 +3,7 @@
 #include <bit>
 #include <cstdint>
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 
 // The GS uses the exponent and the first seven mantissa bits of |Q|. Each word packs the four TEX1.L steps in sixteenths,
 // L = 0 in the low byte. Measured from the blue channel of the lod-grid and lod-grid-2 captures on a PS2:
@@ -55,4 +55,4 @@ inline int lod16(std::uint32_t bin, unsigned l, int k16) {
     return k16 - (16 << l) * exponent - step;
 }
 
-}  // namespace ps2::gs
+}  // namespace cttr::machine::gs

@@ -6,7 +6,7 @@ each with its license file or header: fmt (MIT), fast_float (MIT / Apache-2.0 / 
 Vulkan headers (Apache-2.0 / MIT), Vulkan Memory Allocator (MIT, in its header), xxHash (BSD-2, in its header),
 IconsFontAwesome.h (zlib), shaderc headers (Apache-2.0).
 
-Files are copied by import.py and unchanged, except the ones below (changed 2026-12-14 to 2026-12-17 by the ps2-native-recomp project). Every change is
+Files were originally copied by import.py and unchanged, except the ones below (changed 2026-12-14 to 2026-12-17 by the ps2-native-recomp project). Every change is
 marked with "ps2-native-recomp" in the file; PCSX2_GS_LIBRARY is defined when we build it, so without it the files behave as in PCSX2.
 
 Left out, with PCSX2_GS_LIBRARY
@@ -67,16 +67,15 @@ Memory the original loses each time the renderer is opened and closed (changing 
 
 CTTR changes
   GSState lays out CTTR movies, front-end scenery, overlays and HUD geometry before vertex tracing.
+  It scales the rear camera and its clip rectangle with the mirror frame and skips the half-resolution
+  blur composite during vehicle clashes in the native renderer.
   GSRenderer and GSDevice resolve to the drawable aspect within the requested render dimensions,
   including during movies, scene transitions and window size changes.
-
-Made from a file of PCSX2
-  gs_hw_fixes.inc                   the gsHWFixes of bin/resources/GameIndex.yaml (PCSX2's fixes for single games, GPL-3.0-or-later), one line
-                                    for each different set of fixes with the serials it is for. Written by import_list.py; the rest of the list
-                                    (names, regions, settings for the processors, patches) is not here. What sets the fixes is
-                                    runtime/src/gs/pcsx2/game_list.cpp, after pcsx2/GameDatabase.cpp of the same release
+  The player only needs the settings for SLUS-21191. These come from bin/resources/GameIndex.yaml
+  (GPL-3.0-or-later) and are applied in runtime/src/gs/pcsx2/profile.cpp. CTTR omits the multi-game
+  database and the original import scripts.
 
 Not from PCSX2
-  import.py, import_list.py, VERSION.txt, this file; shaderc/ (four headers of https://github.com/google/shaderc v2026.2, the version PCSX2 uses)
+  VERSION.txt, this file and shaderc/ (four headers of https://github.com/google/shaderc v2026.2)
 
 The rest of PCSX2 that these files call is answered in runtime/src/gs/pcsx2/ (shim.cpp and the headers in include/).

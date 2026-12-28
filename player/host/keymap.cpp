@@ -1,6 +1,6 @@
 #include "keymap.hpp"
 
-#include "ps2/pace.hpp"
+#include "platform/pace.hpp"
 
 #include <SDL.h>
 
@@ -312,7 +312,7 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
             continue;
         }
         if (name == "pace") {
-            if (ps2::pace::parse(value)) config.pace = value;
+            if (cttr::machine::pace::parse(value)) config.pace = value;
             else bad("pace is 30, 20, 15, 60 or off (30 copy for a game with one shown buffer), ignored");
             continue;
         }

@@ -1,8 +1,8 @@
 #include "tiles.hpp"
 
 #include "../queue.hpp"
-#include "ps2/crash.hpp"
-#include "ps2/os.hpp"
+#include "platform/crash.hpp"
+#include "platform/os.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -28,7 +28,7 @@
 #include <psapi.h>
 #endif
 
-namespace ps2::gs::gpu::tiles {
+namespace cttr::machine::gs::gpu::tiles {
 
 namespace {
 
@@ -607,7 +607,7 @@ bool run_job(Shared *s, Job *job) {
 
 void helper_main(Shared *s) {
     name_thread();
-    ps2::crash::enter_thread(ps2::crash::Thread::Tiles);  // a crash report names this thread
+    cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Tiles);  // a crash report names this thread
     std::uint32_t cpu_seen[64] = {};
     std::uint64_t last_print = 0, rounds = 0;
     for (;;) {

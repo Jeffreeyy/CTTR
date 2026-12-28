@@ -11,7 +11,7 @@
 #include <type_traits>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 
 class Stream {
 public:

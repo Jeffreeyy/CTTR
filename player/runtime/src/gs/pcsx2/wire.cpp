@@ -2,10 +2,14 @@
 // Connects PCSX2's graphics part to our drawing thread (gs/backend.hpp). Every call here comes on that thread.
 #include "gs/backend.hpp"
 #include "gs/gs.hpp"
-#include "gs/pcsx2/game_list.hpp"
+#include "gs/pcsx2/profile.hpp"
 #include "gs/pcsx2/pcsx2_gs.hpp"
 
 #include "native/pipeline.hpp"
+#include "native/strip_index.hpp"
+#include "native/clash.hpp"
+#include "native/vertex_match.hpp"
+#include "native/menu_timing.hpp"
 #include "Config.h"
 #include "GS/GS.h"
 #include "GS/GSState.h"
@@ -15,7 +19,6 @@
 #include "GS/Renderers/HW/GSTextureCache.h"
 #include "PerformanceMetrics.h"
 #include "SaveState.h"
-#include "VMManager.h"
 
 #include <algorithm>
 #include <bit>
@@ -238,8 +241,8 @@ struct PS2GSStateAccess
 		c.ready = false;
 	}
 
-	using State = ps2::gs::State;
-	using Extras = ps2::gs::Extras;
+	using State = cttr::machine::gs::State;
+	using Extras = cttr::machine::gs::Extras;
 
 	static bool indexed(u64 tex0) { return ((tex0 >> 20) & 7) == 3 || ((tex0 >> 20) & 7) == 4; }
 
@@ -305,7 +308,7 @@ struct PS2GSStateAccess
 		for (int i = 0; i < s.count; i++)
 		{
 			const GSVertex& a = v.buff[from[i]];
-			ps2::gs::Vertex& b = s.queue[i];
+			cttr::machine::gs::Vertex& b = s.queue[i];
 			b.x = a.XYZ.X;
 			b.y = a.XYZ.Y;
 			b.z = a.XYZ.Z;
@@ -333,7 +336,7 @@ struct PS2GSStateAccess
 			put(6 + i, s.ctx[i].tex0 & ~(7ull << 61));
 		for (int i = 0; i < std::min(s.count, 2); i++)
 		{
-			const ps2::gs::Vertex& v = s.queue[i];
+			const cttr::machine::gs::Vertex& v = s.queue[i];
 			put(0x0A, static_cast<u64>(v.f) << 56);
 			put(0x01, v.r | v.g << 8 | v.b << 16 | static_cast<u64>(v.a) << 24 | bits(v.q) << 32);
 			put(0x02, bits(v.s) | bits(v.t) << 32);
@@ -404,7 +407,7 @@ struct PS2GSStateAccess
 	}
 };
 
-namespace ps2::gs::pcsx2 {
+namespace cttr::machine::gs::pcsx2 {
 
 namespace {
 
@@ -414,18 +417,8 @@ u64 g_reads = 0;
 double g_chip_ms = 0.0, g_chip_told = 0.0;
 bool g_windowed = false;
 Pcsx2Config::GSOptions g_plain; // the settings without the fixes for this game: some count only above 1x, so a new scale starts from here
-FixSettings g_fixes;
-
-void set_fixes(Pcsx2Config::GSOptions& gs)
-{
-	const std::string log = apply_fixes(gs, g_fixes);
-	for (std::size_t at = 0; at < log.size();)
-	{
-		const std::size_t end = log.find('\n', at);
-		std::fprintf(stderr, "[gs] %.*s\n", static_cast<int>(end - at), log.c_str() + at);
-		at = end + 1;
-	}
-}
+int g_blending = -1;
+std::string g_overrides;
 
 bool open(const BackendOptions& options)
 {
@@ -457,14 +450,13 @@ bool open(const BackendOptions& options)
 		if (const char* adapter = std::getenv("CTTR_ADAPTER"); adapter && *adapter)
 			EmuConfig.GS.Adapter = adapter;
 	}
-	// the fixes for this game: PCSX2's list (PS2_GS_LIST=0 leaves it out), then what the player sets
-	const char* list = std::getenv("PS2_GS_LIST");
-	g_fixes = {VMManager::GetDiscSerial(), !list || std::strcmp(list, "0") != 0, options.blending, options.fixes};
+	g_blending = options.blending;
+	g_overrides = options.fixes;
 	g_plain = EmuConfig.GS;
-	set_fixes(EmuConfig.GS);
+	apply_profile(EmuConfig.GS, g_blending, g_overrides);
 	if (!options.cache_folder.empty())
 		set_cache_folder(options.cache_folder);
-	if (!ps2_pcsx2_gs_open(options.api.c_str(), g_registers))
+	if (!open_renderer(options.api.c_str(), g_registers))
 		return false;
 	if (settings.enabled)
 	{
@@ -536,9 +528,12 @@ void vsync(const PrivRegs& regs)
 	// CSR as PCSX2's core has it at this call: FIELD still the old one, the other of the field handed over (its MTGS.cpp)
 	const std::uint64_t csr = regs.field ? 0 : 0x2000;
 	std::memcpy(g_registers + 0x1000, &csr, 8);
+	const bool menu = g_windowed && cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::menus;
+	const auto start = menu ? cttr::display::MenuClock::now() : cttr::display::MenuClock::time_point{};
 	geometry::present(static_cast<u32>(regs.field));
 	GSvsync(static_cast<u32>(regs.field), true);
 	cttr::render::pipeline.finish();
+	if (menu) cttr::display::recordMenuDraw(start);
 }
 
 void read_image(std::uint8_t* data, std::uint32_t qwords)
@@ -596,7 +591,7 @@ bool picture(std::vector<std::uint32_t>& rgba, std::uint32_t& width, std::uint32
 
 bool attach(int kind, void* display, std::uint64_t window, void* surface, std::uint32_t width, std::uint32_t height)
 {
-	// WindowTarget::Kind (ps2/system.hpp): X11, Wayland, Canvas, Win32, Metal
+	// WindowTarget::Kind (platform/system.hpp): X11, Wayland, Canvas, Win32, Metal
 	g_windowed = kind == 0 || kind == 1 || kind == 3;
 	switch (kind)
 	{
@@ -617,7 +612,7 @@ std::uint32_t set_scale(std::uint32_t scale)
 {
 	Pcsx2Config::GSOptions next = g_plain;
 	next.UpscaleMultiplier = static_cast<float>(scale);
-	set_fixes(next);
+	apply_profile(next, g_blending, g_overrides);
 	// what the open settled, and what the renderer turned down by itself: as it is, or the whole device would start anew
 	next.Renderer = GSConfig.Renderer;
 	next.DisableShaderCache = GSConfig.DisableShaderCache;
@@ -855,4 +850,4 @@ const Backend& backend()
 	return b;
 }
 
-} // namespace ps2::gs::pcsx2
+} // namespace cttr::machine::gs::pcsx2

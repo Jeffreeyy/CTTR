@@ -9,7 +9,7 @@
 
 namespace cttr::ee {
 namespace {
-using namespace ps2;
+using namespace cttr::machine;
 using enum Op;
 
 uint64_t value(const Cpu &c, unsigned index) {
@@ -96,20 +96,19 @@ void multiply(Cpu &c, Instruction i) {
 }
 
 void memory(Cpu &c, Instruction i) {
-    using recomp::read_guest;
     const auto address = uint32_t(value(c, i.rs())) + uint32_t(i.offset());
     const unsigned t = i.rt();
     Reg128 discard{};
     auto &dst = t ? c.r[t] : discard;
     const auto &src = c.r[t];
     switch (i.op) {
-    case Lb:  dst.sd[0] = int8_t(read_guest<uint8_t>(address)); break;
-    case Lh:  dst.sd[0] = int16_t(read_guest<uint16_t>(address)); break;
-    case Lw:  set32(dst, read_guest<uint32_t>(address)); break;
-    case Lbu: dst.d[0] = read_guest<uint8_t>(address); break;
-    case Lhu: dst.d[0] = read_guest<uint16_t>(address); break;
-    case Lwu: dst.d[0] = read_guest<uint32_t>(address); break;
-    case Ld:  dst.d[0] = read_guest<uint64_t>(address); break;
+    case Lb:  dst.sd[0] = int8_t(read_memory<uint8_t>(address)); break;
+    case Lh:  dst.sd[0] = int16_t(read_memory<uint16_t>(address)); break;
+    case Lw:  set32(dst, read_memory<uint32_t>(address)); break;
+    case Lbu: dst.d[0] = read_memory<uint8_t>(address); break;
+    case Lhu: dst.d[0] = read_memory<uint16_t>(address); break;
+    case Lwu: dst.d[0] = read_memory<uint32_t>(address); break;
+    case Ld:  dst.d[0] = read_memory<uint64_t>(address); break;
     case Lq:  ld128(address & ~15u, dst); break;
     case Sb: st8(address, uint8_t(value(c, t))); break;
     case Sh: st16(address, uint16_t(value(c, t))); break;
@@ -124,7 +123,7 @@ void memory(Cpu &c, Instruction i) {
     case Sdr: sdr(src, address); break;
     case Swl: swl(src, address); break;
     case Swr: swr(src, address); break;
-    case Lwc1: c.f[t] = read_guest<uint32_t>(address); break;
+    case Lwc1: c.f[t] = read_memory<uint32_t>(address); break;
     case Swc1: st32(address, c.f[t]); break;
     case Lqc2: ld128(address & ~15u, t ? c.vu0.vf[t] : discard); break;
     case Sqc2: st128(address & ~15u, c.vu0.vf[t]); break;
@@ -316,8 +315,8 @@ void vector(Cpu &c, Instruction i) {
     case Vsqrt: vu::sqrt(v, y); break;
     case Vrsqrt: vu::rsqrt(v, x, y); break;
     case Vwaitq: case Vnop: break;
-    case Vopmsub: vu::opmsub(v, d, s, t); break;
-    case Vopmula: vu::opmula(v, s, t); break;
+    case Vopmsub: vu::cross(v, d, s, t); break;
+    case Vopmula: vu::cross(v, vu::accumulator, s, t); break;
     case Vitof0: case Vitof4: case Vitof12: case Vitof15:
         vu::itof(v, mask, t, s, scale[i.word & 3]); break;
     case Vftoi0: case Vftoi4: case Vftoi12: case Vftoi15:
@@ -329,7 +328,7 @@ void vector(Cpu &c, Instruction i) {
         vu::apply(v, mask, t, [&](int) { return fp::kOne | v.r; });
         break;
     case Vilwr: case Viswr: {
-        auto *p = vu0_data() + vu0_addr(v.vi[is]);
+        auto *p = g_vu0_mem + vu0_addr(v.vi[is]);
         for (int lane = 0; lane < 4; ++lane) {
             if (!vu::lane(mask, lane)) continue;
             if (i.op == Vilwr) {
@@ -350,61 +349,61 @@ void vector(Cpu &c, Instruction i) {
         if (!before) vu::set_vi(v, base, v.vi[base] + 1);
         break;
     }
-    case Vadd: vu::add(v, mask, d, s, t); break;
-    case Vaddq: vu::addbc(v, mask, d, s, v.q); break;
-    case Vaddi: vu::addbc(v, mask, d, s, v.i); break;
-    case Vaddbc: vu::addbc(v, mask, d, s, broadcast); break;
-    case Vsub: vu::sub(v, mask, d, s, t); break;
-    case Vsubq: vu::subbc(v, mask, d, s, v.q); break;
-    case Vsubi: vu::subbc(v, mask, d, s, v.i); break;
-    case Vsubbc: vu::subbc(v, mask, d, s, broadcast); break;
-    case Vmul: vu::mul(v, mask, d, s, t); break;
-    case Vmulq: vu::mulbc(v, mask, d, s, v.q); break;
-    case Vmuli: vu::mulbc(v, mask, d, s, v.i); break;
-    case Vmulbc: vu::mulbc(v, mask, d, s, broadcast); break;
-    case Vmadd: vu::madd(v, mask, d, s, t); break;
-    case Vmaddq: vu::maddbc(v, mask, d, s, v.q); break;
-    case Vmaddi: vu::maddbc(v, mask, d, s, v.i); break;
-    case Vmaddbc: vu::maddbc(v, mask, d, s, broadcast); break;
-    case Vmsub: vu::msub(v, mask, d, s, t); break;
-    case Vmsubq: vu::msubbc(v, mask, d, s, v.q); break;
-    case Vmsubi: vu::msubbc(v, mask, d, s, v.i); break;
-    case Vmsubbc: vu::msubbc(v, mask, d, s, broadcast); break;
-    case Vmax: vu::max(v, mask, d, s, t); break;
-    case Vmaxi: vu::maxbc(v, mask, d, s, v.i); break;
-    case Vmaxbc: vu::maxbc(v, mask, d, s, broadcast); break;
-    case Vmini: vu::mini(v, mask, d, s, t); break;
-    case Vminii: vu::minibc(v, mask, d, s, v.i); break;
-    case Vminibc: vu::minibc(v, mask, d, s, broadcast); break;
-    case Vadda: vu::adda(v, mask, s, t); break;
-    case Vaddaq: vu::addabc(v, mask, s, v.q); break;
-    case Vaddai: vu::addabc(v, mask, s, v.i); break;
-    case Vaddabc: vu::addabc(v, mask, s, broadcast); break;
-    case Vsuba: vu::suba(v, mask, s, t); break;
-    case Vsubaq: vu::subabc(v, mask, s, v.q); break;
-    case Vsubai: vu::subabc(v, mask, s, v.i); break;
-    case Vsubabc: vu::subabc(v, mask, s, broadcast); break;
-    case Vmula: vu::mula(v, mask, s, t); break;
-    case Vmulaq: vu::mulabc(v, mask, s, v.q); break;
-    case Vmulai: vu::mulabc(v, mask, s, v.i); break;
-    case Vmulabc: vu::mulabc(v, mask, s, broadcast); break;
-    case Vmadda: vu::madda(v, mask, s, t); break;
-    case Vmaddaq: vu::maddabc(v, mask, s, v.q); break;
-    case Vmaddai: vu::maddabc(v, mask, s, v.i); break;
-    case Vmaddabc: vu::maddabc(v, mask, s, broadcast); break;
-    case Vmsuba: vu::msuba(v, mask, s, t); break;
-    case Vmsubaq: vu::msubabc(v, mask, s, v.q); break;
-    case Vmsubai: vu::msubabc(v, mask, s, v.i); break;
-    case Vmsubabc: vu::msubabc(v, mask, s, broadcast); break;
+    case Vadd: vu::calculate<vu::add>(v, mask, d, s, v.vf[t]); break;
+    case Vaddq: vu::calculate<vu::add>(v, mask, d, s, v.q); break;
+    case Vaddi: vu::calculate<vu::add>(v, mask, d, s, v.i); break;
+    case Vaddbc: vu::calculate<vu::add>(v, mask, d, s, broadcast); break;
+    case Vsub: vu::calculate<vu::sub>(v, mask, d, s, v.vf[t]); break;
+    case Vsubq: vu::calculate<vu::sub>(v, mask, d, s, v.q); break;
+    case Vsubi: vu::calculate<vu::sub>(v, mask, d, s, v.i); break;
+    case Vsubbc: vu::calculate<vu::sub>(v, mask, d, s, broadcast); break;
+    case Vmul: vu::calculate<vu::mul>(v, mask, d, s, v.vf[t]); break;
+    case Vmulq: vu::calculate<vu::mul>(v, mask, d, s, v.q); break;
+    case Vmuli: vu::calculate<vu::mul>(v, mask, d, s, v.i); break;
+    case Vmulbc: vu::calculate<vu::mul>(v, mask, d, s, broadcast); break;
+    case Vmadd: vu::calculate<vu::madd>(v, mask, d, s, v.vf[t]); break;
+    case Vmaddq: vu::calculate<vu::madd>(v, mask, d, s, v.q); break;
+    case Vmaddi: vu::calculate<vu::madd>(v, mask, d, s, v.i); break;
+    case Vmaddbc: vu::calculate<vu::madd>(v, mask, d, s, broadcast); break;
+    case Vmsub: vu::calculate<vu::msub>(v, mask, d, s, v.vf[t]); break;
+    case Vmsubq: vu::calculate<vu::msub>(v, mask, d, s, v.q); break;
+    case Vmsubi: vu::calculate<vu::msub>(v, mask, d, s, v.i); break;
+    case Vmsubbc: vu::calculate<vu::msub>(v, mask, d, s, broadcast); break;
+    case Vmax: vu::calculate<vu::max>(v, mask, d, s, v.vf[t]); break;
+    case Vmaxi: vu::calculate<vu::max>(v, mask, d, s, v.i); break;
+    case Vmaxbc: vu::calculate<vu::max>(v, mask, d, s, broadcast); break;
+    case Vmini: vu::calculate<vu::mini>(v, mask, d, s, v.vf[t]); break;
+    case Vminii: vu::calculate<vu::mini>(v, mask, d, s, v.i); break;
+    case Vminibc: vu::calculate<vu::mini>(v, mask, d, s, broadcast); break;
+    case Vadda: vu::calculate<vu::add>(v, mask, vu::accumulator, s, v.vf[t]); break;
+    case Vaddaq: vu::calculate<vu::add>(v, mask, vu::accumulator, s, v.q); break;
+    case Vaddai: vu::calculate<vu::add>(v, mask, vu::accumulator, s, v.i); break;
+    case Vaddabc: vu::calculate<vu::add>(v, mask, vu::accumulator, s, broadcast); break;
+    case Vsuba: vu::calculate<vu::sub>(v, mask, vu::accumulator, s, v.vf[t]); break;
+    case Vsubaq: vu::calculate<vu::sub>(v, mask, vu::accumulator, s, v.q); break;
+    case Vsubai: vu::calculate<vu::sub>(v, mask, vu::accumulator, s, v.i); break;
+    case Vsubabc: vu::calculate<vu::sub>(v, mask, vu::accumulator, s, broadcast); break;
+    case Vmula: vu::calculate<vu::mul>(v, mask, vu::accumulator, s, v.vf[t]); break;
+    case Vmulaq: vu::calculate<vu::mul>(v, mask, vu::accumulator, s, v.q); break;
+    case Vmulai: vu::calculate<vu::mul>(v, mask, vu::accumulator, s, v.i); break;
+    case Vmulabc: vu::calculate<vu::mul>(v, mask, vu::accumulator, s, broadcast); break;
+    case Vmadda: vu::calculate<vu::madd>(v, mask, vu::accumulator, s, v.vf[t]); break;
+    case Vmaddaq: vu::calculate<vu::madd>(v, mask, vu::accumulator, s, v.q); break;
+    case Vmaddai: vu::calculate<vu::madd>(v, mask, vu::accumulator, s, v.i); break;
+    case Vmaddabc: vu::calculate<vu::madd>(v, mask, vu::accumulator, s, broadcast); break;
+    case Vmsuba: vu::calculate<vu::msub>(v, mask, vu::accumulator, s, v.vf[t]); break;
+    case Vmsubaq: vu::calculate<vu::msub>(v, mask, vu::accumulator, s, v.q); break;
+    case Vmsubai: vu::calculate<vu::msub>(v, mask, vu::accumulator, s, v.i); break;
+    case Vmsubabc: vu::calculate<vu::msub>(v, mask, vu::accumulator, s, broadcast); break;
     default: __builtin_unreachable();
     }
 }
 }  // namespace
 
-bool execute(ps2::Cpu &cpu, Instruction instruction, uint32_t pc) {
+bool execute(cttr::machine::Cpu &cpu, Instruction instruction, uint32_t pc) {
 #ifdef CTTR_INTERPRETED_DISC
     auto& c = cpu;
-    using namespace ps2;
+    using namespace cttr::machine;
 #include "disc_hooks.inc"
 #endif
     switch (instruction.kind) {
@@ -415,7 +414,7 @@ bool execute(ps2::Cpu &cpu, Instruction instruction, uint32_t pc) {
     case Kind::Floating: floating(cpu, instruction); break;
     case Kind::Vector: vector(cpu, instruction); break;
     case Kind::Coprocessor: return coprocessor(cpu, instruction, pc);
-    default: ps2::stop(cpu, pc, name(instruction.op)); return false;
+    default: cttr::machine::stop(cpu, pc, name(instruction.op)); return false;
     }
     return true;
 }

@@ -1,6 +1,6 @@
 #include "queue.hpp"
 
-#include "ps2/hitch.hpp"
+#include "platform/hitch.hpp"
 
 #include <algorithm>
 #include <climits>
@@ -31,7 +31,7 @@
 #include <thread>
 #endif
 
-namespace ps2::gs::queue {
+namespace cttr::machine::gs::queue {
 
 namespace {
 
@@ -647,7 +647,7 @@ std::size_t guard_page() {
 
 }
 
-namespace ps2::hitch {
+namespace cttr::machine::hitch {
 
 double thread_cpu_ms() {
 #ifdef _WIN32
@@ -664,4 +664,4 @@ double thread_cpu_ms() {
 #endif
 }
 
-}  // namespace ps2::hitch
+}  // namespace cttr::machine::hitch

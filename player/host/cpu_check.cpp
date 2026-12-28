@@ -1,4 +1,4 @@
-// The first code ps2run runs: does this processor have what the rest of the program was compiled for? scripts/cxx.sh builds with
+// The first code CTTR runs: does this processor have what the rest of the program was compiled for? scripts/cxx.sh builds with
 // -mavx2 when the PC that builds has AVX2, so a built game folder or a single-file game carried to an older PC used to stop at the
 // first such instruction ("illegal instruction", wherever that happened to be). Now it says so in one sentence and ends.
 //
@@ -21,7 +21,7 @@
 #error "cpu_check.cpp must be compiled without AVX (CMakeLists.txt)"
 #endif
 
-extern "C" const int ps2run_compiled_for_avx2, ps2run_compiled_for_fma;  // host/main.cpp, compiled like the rest of the program
+extern "C" const int cttr_compiled_for_avx2, cttr_compiled_for_fma;  // host/main.cpp, compiled like the rest of the program
 
 namespace {
 
@@ -30,8 +30,8 @@ const char *missing() {
     // PS2_TEST_NO_AVX2=1: as on a processor without it, to see the message (the check itself is the one below)
     const char *test = getenv("PS2_TEST_NO_AVX2");
     const bool without = test && strcmp(test, "1") == 0;
-    if (ps2run_compiled_for_avx2 && (without || !__builtin_cpu_supports("avx2"))) return "AVX2";
-    if (ps2run_compiled_for_fma && (without || !__builtin_cpu_supports("fma"))) return "FMA";
+    if (cttr_compiled_for_avx2 && (without || !__builtin_cpu_supports("avx2"))) return "AVX2";
+    if (cttr_compiled_for_fma && (without || !__builtin_cpu_supports("fma"))) return "FMA";
     return nullptr;
 }
 

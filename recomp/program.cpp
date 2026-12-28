@@ -9,16 +9,16 @@ Program game;
 bool Program::install(std::span<const Page> units) {
     std::bitset<capacity> occupied;
     for (const auto& unit:units) {
-        if (unit.base>=ps2::kRamSize || (unit.base&(page-1)) || !unit.function ||
+        if (unit.base>=cttr::machine::kRamSize || (unit.base&(page-1)) || !unit.function ||
             unit.entries.size()!=page/4 || unit.original.empty() ||
-            unit.original.size()>page/4+1 || unit.original.size_bytes()>ps2::kRamSize-unit.base ||
+            unit.original.size()>page/4+1 || unit.original.size_bytes()>cttr::machine::kRamSize-unit.base ||
             occupied.test(unit.base>>shift)) return false;
         if (unit.original.size()<page/4 &&
             std::any_of(unit.entries.begin()+unit.original.size(),unit.entries.end(),
                         [](auto id){return id!=0;})) return false;
         occupied.set(unit.base>>shift);
     }
-    origin=ps2::kRamSize;
+    origin=cttr::machine::kRamSize;
     limit=0;
     enabled=true;
     // Pages become callable only after matching the loaded image.

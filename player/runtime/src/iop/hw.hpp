@@ -2,13 +2,13 @@
 
 #include <cstdint>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop::hw {
+namespace cttr::machine::iop::hw {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 void reset();
 // What an IOP reset (SIF command 0x80000003) clears of the IOP side: interrupts, DMA channels, USB. The sound chip keeps its memory

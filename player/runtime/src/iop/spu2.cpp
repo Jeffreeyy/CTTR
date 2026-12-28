@@ -4,9 +4,9 @@
 #include "iop.hpp"
 #include "kernel.hpp"
 #include "../load_stats.hpp"
-#include "ps2/os.hpp"
+#include "platform/os.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -19,12 +19,12 @@
 #include <string>
 #include <vector>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 // libs.cpp: a guest address that reaches past the end of memory is said there (rate-limited).
 void bad_span(const char *what, std::uint32_t address, std::uint64_t size, const char *outcome);
 }
 
-namespace ps2::iop::spu2 {
+namespace cttr::machine::iop::spu2 {
 
 namespace {
 
@@ -1190,9 +1190,9 @@ void dump_audio(const char *) {
 
 }
 
-namespace ps2::iop::spu2 {
+namespace cttr::machine::iop::spu2 {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("spu2");
     s.vec(g_ram);
     for (Core &k : g_cores) {
@@ -1228,7 +1228,7 @@ void state(ps2::state::Stream &s) {
 
 }
 
-namespace ps2::iop::spu2 {
+namespace cttr::machine::iop::spu2 {
 
 namespace {
 

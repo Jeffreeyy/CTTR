@@ -3,8 +3,8 @@
 #include "hw.hpp"
 #include "sif.hpp"
 
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -18,7 +18,7 @@
 
 // Guest pointers and sizes that reach past the end of a memory. Real games never pass such values; a bad call or a damaged module
 // may. These helpers are shared by the IOP's files (sif.cpp, io.cpp, cdvd.cpp, cdvdfsv.cpp, spu2.cpp declare them where they use them).
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 // The first few are said with what was done about them, so a game that does it in a loop does not flood the log.
 void bad_span(const char *what, std::uint32_t address, std::uint64_t size, const char *outcome) {
@@ -52,7 +52,7 @@ void fill_ram(const char *what, std::uint32_t dst, std::uint8_t value, std::uint
 
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
 namespace {
 
@@ -119,7 +119,7 @@ void print(const std::string &text) {
     static const bool with_frame = std::getenv("PS2_TTY_FRAME") != nullptr;
     for (char ch : text) {
         if (ch == '\n') {
-            if (with_frame) std::fprintf(stderr, "[iop-tty f%llu] %s\n", static_cast<unsigned long long>(ps2::frames_run()), line.c_str());
+            if (with_frame) std::fprintf(stderr, "[iop-tty f%llu] %s\n", static_cast<unsigned long long>(cttr::machine::frames_run()), line.c_str());
             else std::fprintf(stderr, "[iop-tty] %s\n", line.c_str());
             line.clear();
         } else if (ch != '\r') {
@@ -1632,7 +1632,7 @@ void install_libraries() {
     install_misc();
 }
 
-void libs_state(ps2::state::Stream &s) {
+void libs_state(cttr::machine::state::Stream &s) {
     s.tag("ioplibs");
     s.map(g_semas, [&s](Sema &v) {
         s.pod(v.count);
@@ -1740,7 +1740,7 @@ std::string wait_words(const Thread &t) {
 }
 }
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 void vblank(bool start) {
     hw::raise_interrupt(start ? 0u : 11u);

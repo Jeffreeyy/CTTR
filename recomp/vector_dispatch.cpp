@@ -1,9 +1,6 @@
+#include "machine.hpp"
 #include "vector_runtime.hpp"
 
-#include "hw.hpp"
-#include "ps2/os.hpp"
-#include "ps2/system.hpp"
-#include "vu_micro.hpp"
 
 #include <algorithm>
 #include <array>
@@ -22,8 +19,9 @@
 namespace cttr::vectors {
 namespace {
 namespace fs = std::filesystem;
-namespace vu = ps2::vu;
-using ps2::Vu0Regs;
+RecordingSink sink;
+namespace vu = cttr::machine::vu;
+using cttr::machine::Vu0Regs;
 using Count = unsigned long long;
 
 bool enabled(const char *name) { return std::getenv(name) != nullptr; }
@@ -36,8 +34,7 @@ struct Recordings {
     std::unordered_set<uint64_t> seen;
 
     void write(int unit, uint32_t pc, uint64_t key, const uint8_t *code) {
-        const auto &report = ps2::g_options.on_vu_program;
-        const bool callback = unit && report;
+        const bool callback = unit && sink;
         if (!callback && directory.empty()) return;
         std::error_code error;
         if (!callback && !indexed) {
@@ -50,7 +47,8 @@ struct Recordings {
             // Relocated VU1 programs have one key no matter where first seen.
             // VU0 keys already include their entry.
             for (fs::directory_iterator it(directory, error), end; !error && it != end; it.increment(error)) {
-                const auto name = ps2::os::utf8(it->path().filename());
+                const auto utf8 = it->path().filename().u8string();
+                const std::string name(utf8.begin(), utf8.end());
                 if (name.size() != 25 || name[16] != '_' || !name.ends_with(".bin")) continue;
                 uint64_t id;
                 auto parsed = std::from_chars(name.data(), name.data() + 16, id, 16);
@@ -62,7 +60,7 @@ struct Recordings {
         char name[32];
         std::snprintf(name, sizeof name, "%016llX_%04X.bin", Count(key), pc);
         if (callback) {
-            report(name, code, 16384);
+            sink(name, code, 16384);
             return;
         }
         const auto path = directory / name;
@@ -178,10 +176,10 @@ template<size_t Size> struct Snapshot {
 };
 
 void check_zero(Binding binding, Vu0Regs &regs, uint32_t pc) {
-    auto mem = ps2::g_vu0_mem;
+    auto mem = cttr::machine::g_vu0_mem;
     Snapshot<4096> before(regs, mem);
     regs.tpc = pc;
-    binding.run(regs, mem, ps2::g_vu0_code, pc);
+    binding.run(regs, mem, cttr::machine::g_vu0_code, pc);
     Snapshot<4096> result(regs, mem);
     before.restore(regs, mem);
     interpret(0, pc, true);
@@ -197,8 +195,8 @@ void check_zero(Binding binding, Vu0Regs &regs, uint32_t pc) {
 
 void execute_zero(uint32_t pc) {
     if (vu::vu0_polling()) return;
-    auto binding = vu0.programs.find(ps2::g_vu0_code, pc);
-    if (!binding.run) vu0.recordings.write(0, pc, binding.key, ps2::g_vu0_code);
+    auto binding = vu0.programs.find(cttr::machine::g_vu0_code, pc);
+    if (!binding.run) vu0.recordings.write(0, pc, binding.key, cttr::machine::g_vu0_code);
     if (!binding.run || vu0.forced) {
         ++vu0.fallback;
         interpret(0, pc, true);
@@ -208,7 +206,7 @@ void execute_zero(uint32_t pc) {
     auto &regs = vu::regs(0);
     if (vu0.verify) return check_zero(binding, regs, pc);
     regs.tpc = pc;
-    binding.run(regs, ps2::g_vu0_mem, ps2::g_vu0_code, pc);
+    binding.run(regs, cttr::machine::g_vu0_mem, cttr::machine::g_vu0_code, pc);
 }
 
 void execute_one(uint32_t pc, bool allow_check);
@@ -217,11 +215,11 @@ void check_one(Binding binding, Vu0Regs &regs, uint32_t pc) {
     // Include every remaining native jump in this sample. The reference
     // interpreter then starts at the same PC and walks the whole chain with
     // GIF output suppressed so every packet is sent exactly once.
-    auto mem = ps2::g_vu1_mem;
+    auto mem = cttr::machine::g_vu1_mem;
     Snapshot<16384> before(regs, mem);
     std::vector<uint32_t> sent, expected;
     vu::comparison(&sent, false);
-    auto next = binding.run(regs, mem, ps2::g_vu1_code, pc);
+    auto next = binding.run(regs, mem, cttr::machine::g_vu1_code, pc);
     if (next != Done) {
         ++checked_jumps;
         ++jumps;
@@ -251,11 +249,11 @@ void execute_one(uint32_t pc, bool allow_check) {
     for (;;) {
         vu::g_trace_vu1_pc = pc;
         if (trace_runs) std::fprintf(stderr, "[vu1-run] pc %X\n", pc);
-        active = (exact || vu1.forced) ? Binding{} : vu1.programs.find(ps2::g_vu1_code, pc);
+        active = (exact || vu1.forced) ? Binding{} : vu1.programs.find(cttr::machine::g_vu1_code, pc);
         if (!active.run) {
             ++vu1.fallback;
             interpreted.fetch_add(1, std::memory_order_relaxed);
-            if (!exact && !vu1.forced) vu1.recordings.write(1, pc, active.key, ps2::g_vu1_code);
+            if (!exact && !vu1.forced) vu1.recordings.write(1, pc, active.key, cttr::machine::g_vu1_code);
             interpret(1, pc, exact);
             return;
         }
@@ -265,7 +263,7 @@ void execute_one(uint32_t pc, bool allow_check) {
             return check_one(active, regs, pc);
         }
         const auto start = timings.limit ? Timings::now() : 0;
-        auto next = active.run(regs, ps2::g_vu1_mem, ps2::g_vu1_code, pc);
+        auto next = active.run(regs, cttr::machine::g_vu1_mem, cttr::machine::g_vu1_code, pc);
         if (timings.limit) timings.add(active.key, start);
         if (next == Done) return;
         ++jumps;
@@ -275,17 +273,21 @@ void execute_one(uint32_t pc, bool allow_check) {
             std::fprintf(stderr, "[cttr-vu] VU1 transfer limit at %04X\n", pc);
             return;
         }
-        if (!(transfers & 255) && ps2::halted()) return;
+        if (!(transfers & 255) && cttr::machine::halted()) return;
         pc = next & 0x3ff8;
     }
 }
 }  // namespace
 
+void record_to(std::filesystem::path zero, std::filesystem::path one, RecordingSink callback) {
+    vu0.recordings = {std::move(zero)};
+    vu1.recordings = {std::move(one)};
+    sink = std::move(callback);
+}
+
 void install(std::span<const Program> table) {
     vu0.programs.install(table);
     vu1.programs.install(table);
-    vu0.recordings.directory = ps2::os::path(ps2::os::env("PS2_VU0_RECORD"));
-    vu1.recordings.directory = ps2::os::path(ps2::os::env("PS2_VU_RECORD"));
     vu0.verify = enabled("PS2_VU0_VERIFY");
     vu1.verify = enabled("PS2_VU_CHECK");
     vu0.stats = enabled("PS2_VU0_STATS");
@@ -335,7 +337,7 @@ Binding current() { return active; }
 
 bool observe(int unit, uint32_t address) {
     auto &state = unit ? vu1 : vu0;
-    const auto *code = unit ? ps2::g_vu1_code : ps2::g_vu0_code;
+    const auto *code = unit ? cttr::machine::g_vu1_code : cttr::machine::g_vu0_code;
     auto pc = address & (unit ? 0x3ff8u : 0xff8u);
     auto binding = state.programs.find(code, pc);
     if (!binding.run) state.recordings.write(unit, pc, binding.key, code);
@@ -343,7 +345,7 @@ bool observe(int unit, uint32_t address) {
 }
 }  // namespace cttr::vectors
 
-namespace ps2::vu {
+namespace cttr::machine::vu {
 // Entry points used by VIF and the EE's VCALLMS instruction.
 void run(int unit, uint32_t address) {
     using namespace cttr::vectors;
@@ -355,4 +357,4 @@ void run(int unit, uint32_t address) {
 uint64_t interpreted_calls() {
     return cttr::vectors::interpreted.load(std::memory_order_relaxed);
 }
-}  // namespace ps2::vu
+}  // namespace cttr::machine::vu

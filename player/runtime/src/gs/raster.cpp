@@ -8,7 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace ps2::gs::raster {
+namespace cttr::machine::gs::raster {
 
 namespace {
 

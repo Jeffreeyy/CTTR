@@ -5,11 +5,11 @@
 #include "io.hpp"
 #include "kernel.hpp"
 #include "romdir.hpp"
-#include "ps2/disc.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/system.hpp"
+#include "iso.hpp"
+#include "bus.hpp"
+#include "platform/system.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,12 +24,12 @@
 #include <set>
 #include <vector>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 // libs.cpp: a guest size that reaches past the end of memory is said there (rate-limited).
 void bad_span(const char *what, std::uint32_t address, std::uint64_t size, const char *outcome);
 }
 
-namespace ps2::sif {
+namespace cttr::machine::sif {
 
 namespace {
 
@@ -565,7 +565,7 @@ void note_open_call(const std::uint8_t *packet) {
     std::memcpy(&c, packet, sizeof c);
     std::int32_t sema = -1;
     if (c.client_data && ee_read<std::uint32_t>(c.client_data) == c.packet_addr) sema = ee_read<std::int32_t>(c.client_data + 8);
-    if (g_open_calls.size() < 256) g_open_calls[c.packet_addr] = OpenCall{server_id_of_endpoint(c.server_data), c.rpc_number, sema, ps2::frames_run()};
+    if (g_open_calls.size() < 256) g_open_calls[c.packet_addr] = OpenCall{server_id_of_endpoint(c.server_data), c.rpc_number, sema, cttr::machine::frames_run()};
 }
 
 void call(const std::uint8_t *packet) {
@@ -777,13 +777,13 @@ std::uint32_t g_fileio_result = 0;
 char g_loadfile_version[4] = {'3', '0', '0', '0'};
 
 void read_reboot_image(const std::string &image_path) {
-    const auto entry = disc::find(image_path);
+    const auto entry = disc::image.find(image_path);
     if (!entry || entry->directory) {
         std::fprintf(stderr, "[sif] the IOP image %s is not on the disc\n", image_path.c_str());
         return;
     }
     std::vector<std::uint8_t> image((entry->size + disc::kSector - 1) / disc::kSector * disc::kSector);
-    if (image.empty() || !disc::read(entry->sector, static_cast<std::uint32_t>(image.size() / disc::kSector), image.data())) {
+    if (image.empty() || !disc::image.read(entry->sector, static_cast<std::uint32_t>(image.size() / disc::kSector), image.data())) {
         std::fprintf(stderr, "[sif] the IOP image %s could not be read (%u bytes)\n", image_path.c_str(), entry->size);
         return;
     }
@@ -1419,10 +1419,10 @@ bool load_ee_elf(std::uint32_t args, std::uint32_t ret, std::uint32_t ret_size) 
     std::vector<std::uint8_t> file;
     std::string lower = path;
     for (char &ch : lower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    if (lower.rfind("cdrom", 0) == 0 && disc::is_open())
-        if (const auto entry = disc::find(path); entry && !entry->directory && entry->size <= (64u << 20)) {
+    if (lower.rfind("cdrom", 0) == 0 && disc::image.is_open())
+        if (const auto entry = disc::image.find(path); entry && !entry->directory && entry->size <= (64u << 20)) {
             file.resize((entry->size + disc::kSector - 1) / disc::kSector * disc::kSector);
-            if (!disc::read(entry->sector, static_cast<std::uint32_t>(file.size() / disc::kSector), file.data())) file.clear();
+            if (!disc::image.read(entry->sector, static_cast<std::uint32_t>(file.size() / disc::kSector), file.data())) file.clear();
             else file.resize(entry->size);
         }
     if (file.empty()) return finish(kFileError, "cannot read the file");
@@ -1886,7 +1886,7 @@ void dump() {
 // The thread list of the F9 report asks these three; they only read.
 static std::string call_text(const OpenCall &o) {
     char b[160];
-    const std::uint64_t now = ps2::frames_run();
+    const std::uint64_t now = cttr::machine::frames_run();
     std::snprintf(b, sizeof b, "an RPC call to server 0x%08X function %u, sent %llu frames ago, has no reply yet", o.server, o.function,
                   static_cast<unsigned long long>(now >= o.frame ? now - o.frame : 0));
     return b;
@@ -1952,7 +1952,7 @@ void complete_call(std::uint32_t id) {
 
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
 void install_sif() {
     sif::reset();
@@ -1963,9 +1963,9 @@ void install_sif() {
 
 }
 
-namespace ps2::sif {
+namespace cttr::machine::sif {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("sif");
     s.pod(g_mainaddr);
     s.pod(g_msflag);

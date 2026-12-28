@@ -6,7 +6,7 @@
 #include <cmath>
 #include <cstdint>
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 // The lowest and highest mip level [lo, hi] that any pixel of the shape `rec` can read with the mipmap words `mip` (make_mip in gpu.cpp), as
 // mip_pick in gs.wgsl and pick_level in raster.cpp choose it. A missed level can read memory written by the same batch, so use the
@@ -84,4 +84,4 @@ inline void mip_span(const std::uint32_t *mip, const std::uint32_t *rec, std::ui
     hi = static_cast<std::uint32_t>(std::clamp(lod_hi + (blend ? 15 : 8), 0, top)) >> 4;
 }
 
-}  // namespace ps2::gs::gpu
+}  // namespace cttr::machine::gs::gpu

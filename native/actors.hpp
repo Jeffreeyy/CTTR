@@ -13,17 +13,18 @@ struct ActorRegistry {
             if(a<0x600000 || a>0x1fffb00 || (a&15)) return 0u;
             return word(a)==0x53e030 || word(a)==0x56ec08 ? a:0u;
         };
-        // Full pass on entry, then one 512 KiB slice per snapshot to find
-        // new spawns. Revalidate known objects every time, including despawns.
+        // Full pass on entry, then 1 MiB per field to find new spawns.
+        // Keep the discovery rate of two 512 KiB scans while validating
+        // the live actors and extracting their joints only once.
         bool changed=std::strcmp(level,out.level)!=0;
         if(changed) {
             std::memcpy(level,out.level,sizeof level);
             used=cursor=0;
         }
-        constexpr unsigned start=0x600000,end=0x2000000-256;
-        unsigned limit=changed?end:start+(cursor+1)*0x80000;
+        constexpr unsigned start=0x600000,end=0x2000000-256,slice=0x100000;
+        unsigned limit=changed?end:start+(cursor+1)*slice;
         if(limit>end) limit=end;
-        for(unsigned p=start+cursor*0x80000;p<limit && used<64;p+=16) {
+        for(unsigned p=start+cursor*slice;p<limit && used<64;p+=16) {
             if(!owner(p)) continue;
             unsigned j=0;
             while(j<used && slots[j]!=p) ++j;

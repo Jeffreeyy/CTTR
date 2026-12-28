@@ -1,10 +1,7 @@
+#include "machine.hpp"
 #include "vector_runtime.hpp"
 
-#include "gs/gif.hpp"
-#include "hw.hpp"
-#include "ps2/vu_ops.hpp"
-#include "vif.hpp"
-#include "vu_micro.hpp"
+#include "vector_timing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -17,7 +14,7 @@
 namespace cttr::vectors {
 namespace {
 constexpr unsigned width = 16;  // GIF lengths are in quadwords.
-constexpr unsigned capacity = sizeof(ps2::g_vu1_mem) / width;
+constexpr unsigned capacity = sizeof(cttr::machine::g_vu1_mem) / width;
 
 struct Tag {
     uint64_t bits;
@@ -41,7 +38,7 @@ struct Port {
     const uint8_t *memory;
     unsigned mask;
     unsigned saved = 0, start = 0;
-    uint8_t head[width * ((ps2::vu::kKickWindow + 1) / 2)]{};
+    uint8_t head[width * ((cttr::machine::vu::kKickWindow + 1) / 2)]{};
     alignas(64) uint8_t joined[width * capacity]{};
 
     const uint8_t *word(unsigned at) const { return memory + width * (at & mask); }
@@ -66,8 +63,8 @@ struct Port {
         return joined;
     }
 };
-Port ports[]{{ps2::g_vu0_mem, sizeof(ps2::g_vu0_mem) / width - 1},
-             {ps2::g_vu1_mem, capacity - 1}};
+Port ports[]{{cttr::machine::g_vu0_mem, sizeof(cttr::machine::g_vu0_mem) / width - 1},
+             {cttr::machine::g_vu1_mem, capacity - 1}};
 
 struct Comparison {
     std::vector<uint32_t> *data = nullptr;
@@ -97,7 +94,7 @@ std::atomic<uint64_t> failures{0};
 
 void malformed(unsigned first) {
     auto program = current();
-    auto pc = ps2::vu::entry();
+    auto pc = cttr::machine::vu::entry();
     std::lock_guard lock(fault_lock);
     auto n = ++failures;
     for (auto &row : faults) {
@@ -109,10 +106,10 @@ void malformed(unsigned first) {
     }
     if (n <= 4) {
         std::fprintf(stderr, "[cttr-vu] unterminated XGKICK at %03X, PC %04X, key %016llX, TOP %u ITOP %u\n",
-                     first, pc, static_cast<unsigned long long>(program.key), ps2::vu::top(), ps2::vu::itop());
+                     first, pc, static_cast<unsigned long long>(program.key), cttr::machine::vu::top(), cttr::machine::vu::itop(1));
         if (n == 1) {
-            std::fputs(ps2::vu::describe_packet(first).c_str(), stderr);
-            ps2::vif::describe_vu1();
+            std::fputs(cttr::machine::vu::describe_packet(first).c_str(), stderr);
+            cttr::machine::vif::describe_vu1();
         }
     }
 }
@@ -143,10 +140,10 @@ void transmit(int unit, uint32_t address, unsigned capture) {
         check.record(address, data, count, complete);
         if (check.dry) return;
     }
-    if (count) ps2::gif::transfer(1, data, count);
+    if (count) cttr::machine::gif::transfer(1, data, count);
     if (!complete) [[unlikely]] {
         malformed(first);
-        ps2::gif::end_runaway_kick(first);
+        cttr::machine::gif::end_runaway_kick(first);
     }
 }
 }  // namespace
@@ -154,7 +151,7 @@ void transmit(int unit, uint32_t address, unsigned capture) {
 void discard_packet_head(int unit) { ports[unit].saved = 0; }
 }  // namespace cttr::vectors
 
-namespace ps2::vu {
+namespace cttr::machine::vu {
 void kick(int request, uint32_t address) {
     cttr::vectors::transmit(request & 1, address, unsigned(request) >> kKickHeadShift);
 }
@@ -198,4 +195,4 @@ std::string describe_packet(uint32_t address) {
     }
     return result;
 }
-}  // namespace ps2::vu
+}  // namespace cttr::machine::vu

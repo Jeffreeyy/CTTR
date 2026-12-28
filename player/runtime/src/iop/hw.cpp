@@ -5,14 +5,14 @@
 #include "sio2.hpp"
 #include "spu2.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <set>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 namespace {
 
@@ -426,9 +426,9 @@ std::uint16_t *spu2_ram() { return spu2::ram(); }
 
 }
 
-namespace ps2::iop::hw {
+namespace cttr::machine::iop::hw {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("iophw");
     s.pod(g_istat);
     s.pod(g_imask);

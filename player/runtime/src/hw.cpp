@@ -8,10 +8,10 @@
 #include "vif.hpp"
 #include "vu_micro.hpp"
 #include "kernel.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/system.hpp"
+#include "bus.hpp"
+#include "platform/system.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -19,7 +19,7 @@
 #include <map>
 #include <set>
 
-namespace ps2::hw {
+namespace cttr::machine::hw {
 
 namespace {
 
@@ -593,7 +593,7 @@ void write128(std::uint32_t a, const Reg128 &v) {
 
 }
 
-namespace ps2::hw {
+namespace cttr::machine::hw {
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == kEventVblankEnd) return vblank_end;
@@ -603,7 +603,7 @@ std::function<void()> event_action(int id, std::uint64_t at) {
     return [] {};
 }
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("eehw");
     s.pod(g_intc_stat);
     s.pod(g_intc_mask);

@@ -139,13 +139,13 @@ add_custom_command(OUTPUT "${GSP_SHADER_CPP}"
     COMMAND ${CMAKE_COMMAND} -DROOT=${GSP}/bin/resources -DFILES=${GSP_SHADER_LIST} -DOUT=${GSP_SHADER_CPP} -P ${CMAKE_SOURCE_DIR}/cmake/pcsx2-gs-shaders.cmake
     DEPENDS ${GSP_SHADER_PATHS} "${CMAKE_SOURCE_DIR}/cmake/pcsx2-gs-shaders.cmake" VERBATIM)
 
-add_library(ps2pcsx2gs STATIC ${GSP_SOURCES} ${GSP_COMMON} "${GSP}/3rdparty/fmt/src/format.cc" "${GSP_SHADER_CPP}" "${GSP_SHIM}/shim.cpp" "${GSP_SHIM}/wire.cpp" "${GSP_SHIM}/game_list.cpp"
+add_library(ps2pcsx2gs STATIC ${GSP_SOURCES} ${GSP_COMMON} "${GSP}/3rdparty/fmt/src/format.cc" "${GSP_SHADER_CPP}" "${GSP_SHIM}/shim.cpp" "${GSP_SHIM}/wire.cpp" "${GSP_SHIM}/profile.cpp"
     "${GSP_SHIM}/panel.cpp")
 if(WIN32)
     target_sources(ps2pcsx2gs PRIVATE "${GSP}/3rdparty/d3d12memalloc/src/D3D12MemAlloc.cpp")
 endif()
 target_link_libraries(ps2pcsx2gs PRIVATE ps2pcsx2gs_flags)
-target_include_directories(ps2pcsx2gs PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" "${CMAKE_SOURCE_DIR}/runtime/include")
+target_include_directories(ps2pcsx2gs PRIVATE "${CMAKE_SOURCE_DIR}/runtime/src" "${RECOMP}")
 
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|X86_64)$")
     target_compile_definitions(ps2pcsx2gs_flags INTERFACE _M_X86=1)

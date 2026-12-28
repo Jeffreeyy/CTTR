@@ -33,8 +33,8 @@ bool map_elf(Image file, Bytes ram, Bytes scratch, Address& entry, Watch watch) 
         size_t h=table+i*stride;
         if (word(h)!=1) continue; // PT_LOAD
         const Address offset=word(h+4), va=word(h+8), bytes=word(h+16), size=word(h+20);
-        const bool spr=va-ps2::kScratchpadBase<ps2::kScratchpadSize;
-        const Address start=spr?va-ps2::kScratchpadBase:physical(va);
+        const bool spr=va-cttr::machine::kScratchpadBase<cttr::machine::kScratchpadSize;
+        const Address start=spr?va-cttr::machine::kScratchpadBase:physical(va);
         Bytes memory=spr?scratch:ram;
         if (bytes>size || size_t(offset)+bytes>file.size() || size_t(start)+size>memory.size())
             return false;

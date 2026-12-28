@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 // Conservative texture extent along one axis accounting for wrap_coord() in gs.wgsl:
 // mode 0/1 (REPEAT/CLAMP) stay within [0, max(sz, mx + 1)), mode 2 (REGION_CLAMP)
@@ -149,4 +149,4 @@ inline bool triangle_read_rect(const std::uint32_t *rec, const std::uint32_t *se
     return true;
 }
 
-}  // namespace ps2::gs::gpu
+}  // namespace cttr::machine::gs::gpu

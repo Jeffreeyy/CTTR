@@ -13,7 +13,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace ps2::gs::gpu::stat {
+namespace cttr::machine::gs::gpu::stat {
 
 bool g_on = false;
 

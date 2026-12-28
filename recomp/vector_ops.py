@@ -177,8 +177,7 @@ def lower(pair, unit):
         return move(f'vswz<1,2,3,0>(vload({fs}))')
     if sub in (0x78, 0x79, 0x7a):
         lhs, rhs = f'{fs}.w[{ms}]', f'{ft}.w[{mt}]'
-        div = 'vdivz' if unit else 'vu::div'
-        calc = {0x78: f'{div}(r,{lhs},{rhs})', 0x79: f'vu::sqrt(r,{rhs})',
+        calc = {0x78: f'vu::div(r,{lhs},{rhs})', 0x79: f'vu::sqrt(r,{rhs})',
                 0x7a: f'vu::rsqrt(r,{lhs},{rhs})'}[sub]
         return f'auto old = pipe.begin_q(r); {calc}; pipe.end_q(r,old,{13 if sub == 0x7a else 7});'
     if sub == 0x7b:

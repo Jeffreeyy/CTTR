@@ -2,7 +2,7 @@
 
 #include <cstdint>
 
-namespace ps2 { struct Cpu; }
+namespace cttr::machine { struct Cpu; }
 
 namespace cttr::ee {
 enum class Op : uint16_t {
@@ -44,5 +44,5 @@ struct Instruction {
 
 Instruction decode(uint32_t word);
 const char *name(Op op);
-bool execute(ps2::Cpu &cpu, Instruction instruction, uint32_t pc);
+bool execute(cttr::machine::Cpu &cpu, Instruction instruction, uint32_t pc);
 }  // namespace cttr::ee

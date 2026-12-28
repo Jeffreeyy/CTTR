@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace ps2::iop::romdir {
+namespace cttr::machine::iop::romdir {
 
 struct File {
     std::string name;

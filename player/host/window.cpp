@@ -1,10 +1,11 @@
 #include "window.hpp"
 #include "native/menu_state.hpp"
+#include "native/menu_timing.hpp"
 #include "native/title_prompt.hpp"
 #include "big_stack_thread.hpp"
 #include "stick_map.hpp"
 
-#include "ps2/system.hpp"
+#include "platform/system.hpp"
 #include "native/view.hpp"
 
 #ifdef _WIN32
@@ -51,13 +52,13 @@
 #include "keymap.hpp"
 #include "quickmenu.hpp"
 #include "native/controllers.hpp"
-#include "ps2/crash.hpp"
-#include "ps2/hitch.hpp"
-#include "ps2/os.hpp"
-#include "ps2/video.hpp"
+#include "platform/crash.hpp"
+#include "platform/hitch.hpp"
+#include "platform/os.hpp"
+#include "platform/video.hpp"
 #include "stretch.hpp"
 #include "../runtime/src/gs/backend.hpp"
-namespace ps2::gs {
+namespace cttr::machine::gs {
 bool backend_automatic();  // gs.cpp: PCSX2's renderer was chosen at the start because the classic one has no real graphics chip here
 }
 #ifdef PS2_GPU
@@ -115,7 +116,7 @@ bool g_gpu_present = false;
 std::atomic<const char *> g_window_stage{nullptr};
 std::atomic<std::int64_t> g_window_stage_since_ns{0};
 void window_stage(const char *name) {
-    g_window_stage_since_ns.store(ps2::hitch::now_ns(), std::memory_order_relaxed);
+    g_window_stage_since_ns.store(cttr::machine::hitch::now_ns(), std::memory_order_relaxed);
     g_window_stage.store(name, std::memory_order_release);
 }
 
@@ -146,11 +147,12 @@ constexpr int kOverscanCount = 5;  // 0=off, 1=3%, 2=5%, 3=7%, 4=10%
 int g_overscan = 0;
 
 void apply_video_options() {
-    ps2::set_video_options(static_cast<std::uint32_t>(g_look) | (static_cast<std::uint32_t>(g_overscan) << 8));
+    cttr::machine::set_video_options(static_cast<std::uint32_t>(g_look) | (static_cast<std::uint32_t>(g_overscan) << 8));
 }
 
 // The title shows the speed; for a few seconds after F5, F8 or F9 a message is put in front of it.
 std::string g_speed_title = "CTTR " CTTR_VERSION;
+std::uint64_t g_speed_start = 0;
 std::string g_game_title;  // optional PS2_WINDOW_TITLE, supplied by the launcher
 std::string g_notice_text;
 const char *const kStartNotice = "F1 = menu";  // the title for the first 30 s
@@ -219,7 +221,7 @@ bool attach_gpu() {
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
     if (!SDL_GetWindowWMInfo(g_window, &info)) return false;
-    ps2::WindowTarget target;
+    cttr::machine::WindowTarget target;
     int w = 0, h = 0;
     SDL_GetWindowSizeInPixels(g_window, &w, &h);
     target.width = static_cast<std::uint32_t>(w);
@@ -229,34 +231,34 @@ bool attach_gpu() {
     case SDL_SYSWM_COCOA:
         g_metal_view = SDL_Metal_CreateView(g_window);
         if (!g_metal_view) return false;
-        target.kind = ps2::WindowTarget::Metal;
+        target.kind = cttr::machine::WindowTarget::Metal;
         target.surface = SDL_Metal_GetLayer(g_metal_view);
         break;
 #endif
 #if defined(SDL_VIDEO_DRIVER_X11)
     case SDL_SYSWM_X11:
-        target.kind = ps2::WindowTarget::X11;
+        target.kind = cttr::machine::WindowTarget::X11;
         target.display = info.info.x11.display;
         target.window = static_cast<std::uint64_t>(info.info.x11.window);
         break;
 #endif
 #if defined(SDL_VIDEO_DRIVER_WAYLAND)
     case SDL_SYSWM_WAYLAND:
-        target.kind = ps2::WindowTarget::Wayland;
+        target.kind = cttr::machine::WindowTarget::Wayland;
         target.display = info.info.wl.display;
         target.surface = info.info.wl.surface;
         break;
 #endif
 #if defined(SDL_VIDEO_DRIVER_WINDOWS)
     case SDL_SYSWM_WINDOWS:
-        target.kind = ps2::WindowTarget::Win32;
+        target.kind = cttr::machine::WindowTarget::Win32;
         target.display = info.info.win.hinstance;
         target.surface = info.info.win.window;
         break;
 #endif
     default: return false;
     }
-    const bool attached = ps2::attach_window(target);
+    const bool attached = cttr::machine::attach_window(target);
 #ifdef __APPLE__
     if (!attached) destroy_metal_view();
 #endif
@@ -280,13 +282,13 @@ void rumble(int port) {
     static Uint32 sent[4] = {};
     SDL_GameController *pad = g_pads[port];
     if (!pad) return;
-    const std::uint16_t motors = ps2::pad_rumble(port);
+    const std::uint16_t motors = cttr::machine::pad_rumble(port);
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
     const Uint32 now = SDL_GetTicks();
     if (std::fabs(strong - last_strong[port]) <= 0.08 && weak == last_weak[port] && (!(strong > 0.0 || weak) || now - sent[port] < 100)) return;
     if (g_pad_log && (strong != last_strong[port] || weak != last_weak[port]))
-        std::fprintf(stderr, "[pad] frame %llu port %d rumble: large motor %u, small motor %s\n", static_cast<unsigned long long>(ps2::frames_run()), port + 1,
+        std::fprintf(stderr, "[pad] frame %llu port %d rumble: large motor %u, small motor %s\n", static_cast<unsigned long long>(cttr::machine::frames_run()), port + 1,
                      motors >> 8, weak ? "on" : "off");
     last_strong[port] = strong;
     last_weak[port] = weak;
@@ -315,14 +317,14 @@ void open_pad(int device) {
     // The pad test (host/pad_test.cpp) plugs virtual controllers in and expects them in the first ports: with PS2_PAD_NO_HARDWARE=1
     // a real controller that is plugged in stays out, so it cannot take a port from the test's own pads.
     static const bool no_hardware = [] {
-        const std::string value = ps2::os::env("PS2_PAD_NO_HARDWARE");
+        const std::string value = cttr::machine::os::env("PS2_PAD_NO_HARDWARE");
         return !value.empty() && value != "0";
     }();
     if (no_hardware && !SDL_JoystickIsVirtual(device)) return;
     const SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(device);
     for (SDL_GameController *pad : g_pads)
         if (pad && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) == id) return;
-    for (int port = 0; port < ps2::pad_count(); ++port)
+    for (int port = 0; port < cttr::machine::pad_count(); ++port)
         if (!g_pads[port]) {
             g_pads[port] = SDL_GameControllerOpen(device);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
@@ -330,11 +332,11 @@ void open_pad(int device) {
             return;
         }
     std::fprintf(stderr, "[pad] %s is not used: %s have a controller\n", or_unknown(SDL_GameControllerNameForIndex(device)),
-                 ps2::pad_count() == 4 ? "the four ports" : "both ports");
+                 cttr::machine::pad_count() == 4 ? "the four ports" : "both ports");
 }
 
 void close_pad(SDL_JoystickID id) {
-    for (int port = 0; port < ps2::pad_count(); ++port) {
+    for (int port = 0; port < cttr::machine::pad_count(); ++port) {
         SDL_GameController *&pad = g_pads[port];
         if (!pad || SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pad)) != id) continue;
         std::fprintf(stderr, "[pad] %s unplugged from port %d\n", or_unknown(SDL_GameControllerName(pad)), port + 1);
@@ -389,7 +391,7 @@ int SDLCALL virtual_rumble(void *user, Uint16 low, Uint16 high) {
     const int n = static_cast<int>(reinterpret_cast<std::intptr_t>(user));
     VirtualPad &v = g_virtual[n];
     if (low != v.low || high != v.high)
-        std::fprintf(stderr, "[pad] frame %llu virtual controller %d rumbles: low %u high %u\n", static_cast<unsigned long long>(ps2::frames_run()), n, low, high);
+        std::fprintf(stderr, "[pad] frame %llu virtual controller %d rumbles: low %u high %u\n", static_cast<unsigned long long>(cttr::machine::frames_run()), n, low, high);
     v.low = low;
     v.high = high;
     return 0;
@@ -403,7 +405,7 @@ Sint16 raw_axis(int control, int value) {
 }
 
 void load_pad_script(const std::string &path) {
-    std::FILE *f = ps2::os::open(path, "r");
+    std::FILE *f = cttr::machine::os::open(path, "r");
     if (!f) {
         std::fprintf(stderr, "[pad] cannot read %s\n", path.c_str());
         return;
@@ -472,8 +474,8 @@ void plug_virtual(int n, bool on) {
             }
         return;
     }
-    static const char *const kNames[4] = {"ps2run virtual controller 0", "ps2run virtual controller 1", "ps2run virtual controller 2",
-                                          "ps2run virtual controller 3"};
+    static const char *const kNames[4] = {"CTTR virtual controller 0", "CTTR virtual controller 1", "CTTR virtual controller 2",
+                                          "CTTR virtual controller 3"};
     SDL_VirtualJoystickDesc desc;
     SDL_zero(desc);
     desc.version = SDL_VIRTUAL_JOYSTICK_DESC_VERSION;
@@ -503,7 +505,7 @@ void play_pad_script() {
         menu_ms %= 17;
     }
     last_ticks = ticks;
-    const std::uint64_t now = ps2::frames_run() + g_script_extra;
+    const std::uint64_t now = cttr::machine::frames_run() + g_script_extra;
     for (auto h = g_holds.begin(); h != g_holds.end();) {
         if (now < h->until) {
             ++h;
@@ -558,7 +560,7 @@ void apply_mouse_mode() {
 
 void remember_keys_time() {
     std::error_code error;
-    const auto t = std::filesystem::last_write_time(ps2::os::path(g_keys_path), error);
+    const auto t = std::filesystem::last_write_time(cttr::machine::os::path(g_keys_path), error);
     if (!error) g_keys_time = t;
 }
 
@@ -566,13 +568,13 @@ void remember_keys_time() {
 void load_keys() {
     std::string text;
     bool have = false;
-    if (std::FILE *f = ps2::os::open(g_keys_path, "rb")) {
+    if (std::FILE *f = cttr::machine::os::open(g_keys_path, "rb")) {
         char buffer[4096];
         std::size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
         std::fclose(f);
         have = true;
-    } else if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
+    } else if (std::FILE *out = cttr::machine::os::open(g_keys_path, "w")) {
         const std::string defaults = g_pc.defaults();
         std::fwrite(defaults.data(), 1, defaults.size(), out);
         std::fclose(out);
@@ -585,7 +587,7 @@ void load_keys() {
     if (have) keymap::parse(text, config, problems);
     // The app may write its choice of the renderer before the game's first start: then the file becomes the full one with that choice.
     if (have && text.starts_with(keymap::kAppMark)) {
-        if (std::FILE *out = ps2::os::open(g_keys_path, "w")) {
+        if (std::FILE *out = cttr::machine::os::open(g_keys_path, "w")) {
             const std::string full = keymap::with_renderer(g_pc.defaults(), config.renderer == 1);
             std::fwrite(full.data(), 1, full.size(), out);
             std::fclose(out);
@@ -605,13 +607,13 @@ void load_keys() {
 
 // when the window gets the focus back, and when the key card opens: pick up changes the player made to keys.ini
 bool load_controller_file(bool initial) {
-    static const auto path = ps2::os::env("CTTR_CONTROLLERS");
+    static const auto path = cttr::machine::os::env("CTTR_CONTROLLERS");
     static std::filesystem::file_time_type stamp{};
     if (path.empty()) return true;
     std::error_code error;
-    const auto modified = std::filesystem::last_write_time(ps2::os::path(path),error);
+    const auto modified = std::filesystem::last_write_time(cttr::machine::os::path(path),error);
     if (!initial && !error && modified==stamp) return true;
-    auto* file = ps2::os::open(path, "rb");
+    auto* file = cttr::machine::os::open(path, "rb");
     int line = 0;
     const bool valid = file && cttr::load_controllers(file,line);
     if (file) std::fclose(file);
@@ -627,13 +629,13 @@ bool load_controller_file(bool initial) {
 void reload_keys_if_changed() {
     if (g_keys_path.empty()) return;
     std::error_code error;
-    const auto t = std::filesystem::last_write_time(ps2::os::path(g_keys_path), error);
+    const auto t = std::filesystem::last_write_time(cttr::machine::os::path(g_keys_path), error);
     if (error || t != g_keys_time) load_keys();  // missing: written again with the defaults
 }
 
 #ifdef _WIN32
 void edit_keys_file() {
-    const std::wstring path = ps2::os::path(g_keys_path).wstring();
+    const std::wstring path = cttr::machine::os::path(g_keys_path).wstring();
     if (reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", path.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
         ShellExecuteW(nullptr, L"open", L"notepad.exe", (L"\"" + path + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
 }
@@ -661,7 +663,7 @@ struct KeyCard {
     std::atomic<int> state{0};  // 0 no box, 1 the box is open (its thread is in SDL_ShowMessageBox), 2 closed, the answer waits in poll()
     std::atomic<int> chosen{kCardClose};
     std::atomic<bool> failed{false};
-    ps2::hitch::Clock::time_point opened{};
+    cttr::machine::hitch::Clock::time_point opened{};
 };
 // never destroyed: a box that is still open when the program ends must not meet a destroyed object
 KeyCard &g_card = *new KeyCard;
@@ -676,7 +678,7 @@ void key_card_answer(int chosen) {
     if (chosen == kCardSave || chosen == kCardLoad) {
         close_menu_if_open("a button of the key card");  // the card was opened from the menu, which still holds the game
         g_note_wanted = true;
-        ps2::quick_request(chosen == kCardSave ? ps2::QuickKey::save : ps2::QuickKey::load);
+        cttr::machine::quick_request(chosen == kCardSave ? cttr::machine::QuickKey::save : cttr::machine::QuickKey::load);
     }
 #ifdef _WIN32
     else if (chosen == kCardEdit) edit_keys_file();
@@ -687,7 +689,7 @@ void key_card_answer(int chosen) {
 void take_key_card_answer() {
 #ifdef PS2_KEY_CARD_ON_A_THREAD
     if (g_card.state.load(std::memory_order_acquire) != 2) return;
-    const double seconds = ps2::hitch::ms_since(g_card.opened) / 1000.0;
+    const double seconds = cttr::machine::hitch::ms_since(g_card.opened) / 1000.0;
     if (!g_card.failed.load()) std::fprintf(stderr, "[keys] the key card was closed after %.1f s (the game ran on behind it)\n", seconds);
     const int chosen = g_card.chosen.load();
     g_card.state.store(0, std::memory_order_release);
@@ -713,7 +715,7 @@ void show_key_card(const char *why) {
                  g_focus_gained_ticks && since_focus < 3000 ? (std::to_string(since_focus) + " ms before").c_str() : "more than 3 s before or never");
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the box needs the pointer
     SDL_ShowCursor(SDL_ENABLE);
-    g_card.opened = ps2::hitch::Clock::now();
+    g_card.opened = cttr::machine::hitch::Clock::now();
 #ifdef PS2_KEY_CARD_ON_A_THREAD
     g_card.failed.store(false);
     g_card.chosen.store(kCardClose);
@@ -823,7 +825,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         if ((!g_pc_click && down(keymap::kMouseLeft)) || down(SDL_SCANCODE_RETURN) || down(SDL_SCANCODE_KP_ENTER)) pressed|=kCross;
         if (down(keymap::kMouseRight) || down(SDL_SCANCODE_BACKSPACE)) pressed|=kCircle;
         using cttr::pause::Action;
-        switch(g_pause_pointer.sample(cttr::pause::page.load(),ps2::frames_run())) {
+        switch(g_pause_pointer.sample(cttr::pause::page.load(),cttr::machine::frames_run())) {
         case Action::up: pressed|=kUp;break;
         case Action::down: pressed|=kDown;break;
         case Action::confirm: pressed|=kCross;break;
@@ -887,13 +889,13 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
             cttr::input::turretMouse.move(motion.dx,motion.dy,g_keys.mouse_speed,g_keys.mouse_invert);
         motion.reset();
     } else if (g_pc.turret() && g_pc.mouseAllowed() && down(keymap::kMouseMiddle)) {
-        g_pc.motion.sample(ps2::frames_run(),g_keys.mouse_speed,g_keys.mouse_deadzone,g_keys.mouse_invert);
+        g_pc.motion.sample(cttr::machine::frames_run(),g_keys.mouse_speed,g_keys.mouse_deadzone,g_keys.mouse_invert);
         if (g_pc.motion.x!=128) lx=g_pc.motion.x;
         if (g_pc.motion.y!=128) ly=g_pc.motion.y;
     } else if (g_keys.mouse_stick && g_pc.mouseAllowed()) {
         std::uint8_t mx = 0x80, my = 0x80;
         if (g_pc.enabled()) {
-            g_pc.motion.sample(ps2::frames_run(),g_keys.mouse_speed,g_keys.mouse_deadzone,g_keys.mouse_invert);
+            g_pc.motion.sample(cttr::machine::frames_run(),g_keys.mouse_speed,g_keys.mouse_deadzone,g_keys.mouse_invert);
             mx=g_pc.motion.x;
             my=g_pc.motion.y;
         } else mouse_stick_value(mx, my);
@@ -908,7 +910,7 @@ void poll_port(int port) {
     SDL_GameController *pad = g_pads[port];
     if (port > 0 && plugged[port] != (pad != nullptr)) {
         plugged[port] = pad != nullptr;
-        ps2::set_pad_connected(port, plugged[port]);
+        cttr::machine::set_pad_connected(port, plugged[port]);
     }
     std::uint16_t pressed = 0;
     std::uint8_t l2 = 0xFF, r2 = 0xFF;
@@ -977,23 +979,23 @@ void poll_port(int port) {
         for (int i = 0; i < 16; ++i)
             if (pressed & (1u << i)) names += std::string(" ") + kNames[i];
         std::fprintf(stderr, "[pad] frame %llu port %d buttons %04X%s, left stick %u %u, right stick %u %u, l2 %u r2 %u\n",
-                     static_cast<unsigned long long>(ps2::frames_run()), port + 1, pressed, names.empty() ? " none" : names.c_str(), lx, ly, rx, ry,
+                     static_cast<unsigned long long>(cttr::machine::frames_run()), port + 1, pressed, names.empty() ? " none" : names.c_str(), lx, ly, rx, ry,
                      pressed & kL2 ? l2 : 0, pressed & kR2 ? r2 : 0);
     }
-    ps2::set_pad_pressure(8, l2, port);
-    ps2::set_pad_pressure(9, r2, port);
-    ps2::set_pad_buttons(pressed, port);
-    ps2::set_pad_axis(0, rx, port);
-    ps2::set_pad_axis(1, ry, port);
-    ps2::set_pad_axis(2, lx, port);
-    ps2::set_pad_axis(3, ly, port);
+    cttr::machine::set_pad_pressure(8, l2, port);
+    cttr::machine::set_pad_pressure(9, r2, port);
+    cttr::machine::set_pad_buttons(pressed, port);
+    cttr::machine::set_pad_axis(0, rx, port);
+    cttr::machine::set_pad_axis(1, ry, port);
+    cttr::machine::set_pad_axis(2, lx, port);
+    cttr::machine::set_pad_axis(3, ly, port);
 }
 
 // keys.ini with some lines changed (`change` maps the file's text to the new text, e.g. with keymap::with_look), the other lines as they are
 void rewrite_keys_file(const std::function<std::string(const std::string &)> &change, const char *what) {
     if (g_keys_path.empty()) return;
     std::string text;
-    if (std::FILE *f = ps2::os::open(g_keys_path, "rb")) {
+    if (std::FILE *f = cttr::machine::os::open(g_keys_path, "rb")) {
         char buffer[4096];
         std::size_t n;
         while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
@@ -1002,7 +1004,7 @@ void rewrite_keys_file(const std::function<std::string(const std::string &)> &ch
         text = g_pc.defaults();
     }
     text = change(text);
-    if (std::FILE *out = ps2::os::open(g_keys_path, "wb")) {
+    if (std::FILE *out = cttr::machine::os::open(g_keys_path, "wb")) {
         std::fwrite(text.data(), 1, text.size(), out);
         std::fclose(out);
         remember_keys_time();
@@ -1014,7 +1016,7 @@ void rewrite_keys_file(const std::function<std::string(const std::string &)> &ch
 // F2: the next look (step -1: the one before, from the quick menu). The title says which one, and the choice goes into keys.ini (the
 // other lines of the file stay as they are).
 void cycle_look(int step = 1) {
-    if (ps2::gs::backend_on()) {  // PCSX2's renderer has no such looks
+    if (cttr::machine::gs::backend_on()) {  // PCSX2's renderer has no such looks
         g_notice_text = "Picture look (F2): not with this renderer";
         g_notice_until = SDL_GetTicks() + 4000;
         refresh_title();
@@ -1044,9 +1046,15 @@ void window_pixels(int &w, int &h) {
     else SDL_GetWindowSizeInPixels(g_window, &w, &h);
 }
 
+void update_display_rate() {
+    SDL_DisplayMode mode{};
+    const int index = SDL_GetWindowDisplayIndex(g_window);
+    cttr::display::refreshHz = index >= 0 && SDL_GetCurrentDisplayMode(index, &mode) == 0 ? mode.refresh_rate : 0;
+}
+
 // How far the menu's resolution goes: the painter's memory for more than 4x would be too large, PCSX2's renderer takes 8.
 int max_scale() {
-    const ps2::gs::Backend *b = ps2::gs::backend_on() ? ps2::gs::g_backend.load() : nullptr;
+    const cttr::machine::gs::Backend *b = cttr::machine::gs::backend_on() ? cttr::machine::gs::g_backend.load() : nullptr;
     return b ? static_cast<int>(b->max_scale) : 4;
 }
 
@@ -1061,12 +1069,12 @@ void show_panel(const quickmenu::Picture *p) {
     const std::uint32_t *rgba = p ? p->rgba.data() : nullptr;
     const std::uint32_t w = p ? static_cast<std::uint32_t>(p->width) : 0, h = p ? static_cast<std::uint32_t>(p->height) : 0;
     const std::uint32_t x = p ? static_cast<std::uint32_t>(p->x) : 0, y = p ? static_cast<std::uint32_t>(p->y) : 0;
-    if (const ps2::gs::Backend *b = ps2::gs::backend()) {
+    if (const cttr::machine::gs::Backend *b = cttr::machine::gs::backend()) {
         b->overlay(rgba, w, h, x, y);
         return;
     }
 #ifdef PS2_GPU
-    ps2::gs::gpu::set_overlay(rgba, w, h, x, y);
+    cttr::machine::gs::gpu::set_overlay(rgba, w, h, x, y);
 #endif
 }
 
@@ -1081,10 +1089,10 @@ void menu_paint(bool show_again = true) {
     int w = 0, h = 0;
     window_pixels(w, h);
     if (g_menu.is_open()) {
-        g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());
+        g_scale_now = g_scale_next = static_cast<int>(cttr::machine::video_scale());
         quickmenu::Values v;
         v.look = keymap::look_name(g_look);
-        v.renderer = ps2::gs::backend_on() ? "new (PCSX2)" : "classic";
+        v.renderer = cttr::machine::gs::backend_on() ? "new (PCSX2)" : "classic";
         v.scale_now = g_scale_now;
         v.scale_next = g_scale_next;
         v.scale_locked = false;
@@ -1092,8 +1100,8 @@ void menu_paint(bool show_again = true) {
         v.sharp_next = g_sharp_next;
         v.sharp_locked = g_sharp_locked;
         v.overscan = g_overscan;
-        v.widescreen = ps2::widescreen_wanted();
-        v.widescreen_built = ps2::g_options.widescreen_built;
+        v.widescreen = cttr::machine::widescreen_wanted();
+        v.widescreen_built = cttr::machine::g_options.widescreen_built;
         v.fullscreen = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
         if (g_menu.on_keys_page()) {
             g_pc.menu(v.key_rows,g_keys);
@@ -1139,13 +1147,13 @@ void draw_menu_sdl() {
 // the last picture once more, with the panel as it is now: the game sends no new ones while it waits
 void menu_show_again() {
     g_menu_redraw = false;
-#ifdef PS2_GPU
     if (g_gpu_present) {
-        if (const ps2::gs::Backend *b = ps2::gs::backend()) b->present_again();
-        else ps2::gs::gpu::present_again();
+        if (const cttr::machine::gs::Backend *b = cttr::machine::gs::backend()) b->present_again();
+#ifdef PS2_GPU
+        else cttr::machine::gs::gpu::present_again();
+#endif
         return;
     }
-#endif
     if (!g_renderer || !g_texture) return;
     SDL_RenderClear(g_renderer);
     SDL_RenderCopy(g_renderer, g_texture, nullptr, nullptr);
@@ -1160,10 +1168,12 @@ void open_menu(const char *why) {
     reload_keys_if_changed();
     g_note_text.clear();
     g_key_note.clear();
-    cttr::ui::players=std::clamp(ps2::pad_count(),1,4);
+    cttr::ui::players=std::clamp(cttr::machine::pad_count(),1,4);
     g_menu.open();
-    g_menu.set_picture_entries(!ps2::gs::backend_on());
-    g_menu.set_renderer_entry(ps2::gs::offered_backend() && g_gpu_present);
+    g_menu.set_picture_entries(!cttr::machine::gs::backend_on());
+#ifdef PS2_GPU
+    g_menu.set_renderer_entry(cttr::machine::gs::offered_backend() && g_gpu_present);
+#endif
     g_menu.set_key_rows(g_pc.rows());
     g_menu_hold.store(true, std::memory_order_release);
     g_menu_opened_ticks = SDL_GetTicks();
@@ -1173,7 +1183,7 @@ void open_menu(const char *why) {
         g_notice_text.clear();
         refresh_title();
     }
-    std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game waits\n", why, static_cast<unsigned long long>(ps2::frames_run()));
+    std::fprintf(stderr, "[menu] the quick menu opens (%s) at frame %llu; the game waits\n", why, static_cast<unsigned long long>(cttr::machine::frames_run()));
     menu_paint();
 }
 
@@ -1182,6 +1192,7 @@ void close_menu(const char *why) {
     save_preferences();
     refresh_start_hint();
     g_menu.close();
+    g_speed_start = 0;  // exclude paused time from the first FPS reading after a settings change
     for (bool &blocked : g_block_input) blocked = true;
     menu_paint();  // takes the panel away (shown at once, before the game's next picture)
     SDL_ShowCursor(g_pc.released || g_pause_page?SDL_ENABLE:SDL_DISABLE);
@@ -1278,17 +1289,17 @@ void menu_command(quickmenu::Command c, int step) {
     case Command::save:
         close_menu("Quick save");
         g_note_wanted = true;  // the answer ("Saved") is shown over the picture
-        ps2::quick_request(ps2::QuickKey::save);
+        cttr::machine::quick_request(cttr::machine::QuickKey::save);
         return;
     case Command::load:
         close_menu("Quick load");
         g_note_wanted = true;
-        ps2::quick_request(ps2::QuickKey::load);
+        cttr::machine::quick_request(cttr::machine::QuickKey::load);
         return;
     case Command::renderer:  // two of them: left, right and Enter all mean the other one
         close_menu("Renderer");
         g_note_wanted = true;
-        ps2::quick_request(ps2::QuickKey::renderer);
+        cttr::machine::quick_request(cttr::machine::QuickKey::renderer);
         return;
     case Command::look: cycle_look(step); break;
     case Command::scale:
@@ -1296,8 +1307,8 @@ void menu_command(quickmenu::Command c, int step) {
             set_notice("Resolution fixed by CTTR launch settings");
             break;
         }
-        g_scale_now = g_scale_next = (static_cast<int>(ps2::video_scale()) - 1 + step + max_scale()) % max_scale() + 1;
-        ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_next));
+        g_scale_now = g_scale_next = (static_cast<int>(cttr::machine::video_scale()) - 1 + step + max_scale()) % max_scale() + 1;
+        cttr::machine::set_video_scale(static_cast<std::uint32_t>(g_scale_next));
         keep_scale(g_scale_next);
         set_notice("Resolution " + std::to_string(g_scale_next) + "x" +
                    (g_scale_locked ? " (PS2_SCALE still sets the next start)" : ""));
@@ -1327,14 +1338,14 @@ void menu_command(quickmenu::Command c, int step) {
             set_notice("Aspect ratio fixed by CTTR launch settings");
             break;
         }
-        // takes effect at the game's next frame (the 16:9 stretch and the game's widescreen words together; ps2::set_widescreen)
-        if (ps2::g_options.widescreen_built) {
+        // takes effect at the game's next frame (the 16:9 stretch and the game's widescreen words together; cttr::machine::set_widescreen)
+        if (cttr::machine::g_options.widescreen_built) {
             set_notice("Widescreen: 16:9 is built into this game");
             std::fprintf(stderr, "[menu] widescreen: 16:9 is built into this game, not switched\n");
             break;
         }
-        const bool on = !ps2::widescreen_wanted();
-        ps2::set_widescreen(on);
+        const bool on = !cttr::machine::widescreen_wanted();
+        cttr::machine::set_widescreen(on);
         g_keys.widescreen = on ? 1 : 0;
         set_notice(std::string("Widescreen: ") + (on ? "16:9" : "4:3"));
         std::fprintf(stderr, "[menu] widescreen %s\n", on ? "on" : "off");
@@ -1379,8 +1390,8 @@ void menu_command(quickmenu::Command c, int step) {
     default: return; // page changes are handled by Menu
     case Command::quit:
         std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
-        ps2::flush_memory_card();  // right away, as when the window is closed
-        ps2::halt("quit from the quick menu");
+        cttr::machine::flush_memory_card();  // right away, as when the window is closed
+        cttr::machine::halt("quit from the quick menu");
         close_menu("Quit the game");  // a game that waits for the menu must go on to see the halt
         return;
     }
@@ -1464,7 +1475,7 @@ bool menu_event(const SDL_Event &e) {
         case SDL_SCANCODE_F9:
             if (!e.key.repeat) {
                 close_menu("F9");
-                ps2::quick_request(ps2::QuickKey::report);
+                cttr::machine::quick_request(cttr::machine::QuickKey::report);
             }
             break;
         case SDL_SCANCODE_F11: if (!e.key.repeat) menu_command(Command::fullscreen, 1); break;
@@ -1517,14 +1528,14 @@ bool menu_event(const SDL_Event &e) {
 }
 
 void show_notice() {
-    ps2::QuickNotice n;
-    if (ps2::quick_notice(n)) {
+    cttr::machine::QuickNotice n;
+    if (cttr::machine::quick_notice(n)) {
         if (n.kind == 5) {  // the choice stays for the next start
-            const int renderer = ps2::gs::backend_on();
+            const int renderer = cttr::machine::gs::backend_on();
             g_keys.renderer = renderer;
             rewrite_keys_file([renderer](const std::string &t) { return keymap::with_renderer(t, renderer); }, "renderer");
             if (g_renderer_locked) n.text += " (PS2_GS still sets the next start)";
-            else if (!renderer && ps2::gs::backend_automatic()) n.text += " (this PC still starts with PCSX2's: no graphics chip for the classic one)";
+            else if (!renderer && cttr::machine::gs::backend_automatic()) n.text += " (this PC still starts with PCSX2's: no graphics chip for the classic one)";
         }
         g_notice_text = n.text;
         g_notice_until = SDL_GetTicks() + (n.kind == 0 ? 5000u : 6000u);
@@ -1554,22 +1565,22 @@ void show_notice() {
 // one event, took long (docs/hitches.md).
 bool timed_poll_event(SDL_Event &e) {
     window_stage("asking the system for window events (SDL_PollEvent)");
-    if (!ps2::hitch::on()) return SDL_PollEvent(&e) != 0;
-    const auto t0 = ps2::hitch::Clock::now();
+    if (!cttr::machine::hitch::on()) return SDL_PollEvent(&e) != 0;
+    const auto t0 = cttr::machine::hitch::Clock::now();
     const bool got = SDL_PollEvent(&e) != 0;
-    const double ms = ps2::hitch::ms_since(t0);
-    if (ms > ps2::hitch::threshold_ms() / 3)
+    const double ms = cttr::machine::hitch::ms_since(t0);
+    if (ms > cttr::machine::hitch::threshold_ms() / 3)
         std::fprintf(stderr, "[hitch] SDL_PollEvent took %.1f ms (it returned %s, event type 0x%x)%s", ms, got ? "an event" : "nothing", got ? e.type : 0u, "\n");
     return got;
 }
 
 struct EventTimer {
     Uint32 type;
-    ps2::hitch::Clock::time_point t0 = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
+    cttr::machine::hitch::Clock::time_point t0 = cttr::machine::hitch::on() ? cttr::machine::hitch::Clock::now() : cttr::machine::hitch::Clock::time_point{};
     ~EventTimer() {
-        if (!ps2::hitch::on()) return;
-        const double ms = ps2::hitch::ms_since(t0);
-        if (ms > ps2::hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] handling the event of type 0x%x took %.1f ms%s", type, ms, "\n");
+        if (!cttr::machine::hitch::on()) return;
+        const double ms = cttr::machine::hitch::ms_since(t0);
+        if (ms > cttr::machine::hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] handling the event of type 0x%x took %.1f ms%s", type, ms, "\n");
     }
 };
 
@@ -1619,7 +1630,7 @@ void poll() {
         }
     }
     if (!g_script.empty()) play_pad_script();
-    ps2::quick_watchdog();
+    cttr::machine::quick_watchdog();
     take_key_card_answer();
     SDL_Event e;
     while (timed_poll_event(e)) {
@@ -1634,15 +1645,15 @@ void poll() {
             SDL_GetWindowSize(g_window,&w,&h);
             int row=cttr::pause::hit(e.button.x,e.button.y,w,h,cttr::view().ratio());
             g_pc_click=true;
-            g_pause_pointer.click(row,g_pause_page,ps2::frames_run());
+            g_pause_pointer.click(row,g_pause_page,cttr::machine::frames_run());
         }
         if (e.type == SDL_QUIT) {
-            ps2::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
-            ps2::halt("window closed");
+            cttr::machine::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
+            cttr::machine::halt("window closed");
             close_menu("the window was closed");  // a game that waits for the menu must go on to see the halt
         }
         if (e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST &&
-            cttr::ui::pauseAway && g_script.empty() && !g_menu.is_open() && ps2::frames_run()>0)
+            cttr::ui::pauseAway && g_script.empty() && !g_menu.is_open() && cttr::machine::frames_run()>0)
             open_menu("focus lost");
         track_menu_input(e);
         if (menu_event(e)) continue;
@@ -1653,9 +1664,9 @@ void poll() {
             if (is_help_key(e.key.keysym.scancode))
                 show_key_card((std::string("key ") + SDL_GetScancodeName(e.key.keysym.scancode) + " went down").c_str());
             if (e.key.keysym.scancode == SDL_SCANCODE_F2) cycle_look();
-            if (e.key.keysym.scancode == SDL_SCANCODE_F5) ps2::quick_request(ps2::QuickKey::save);
-            else if (e.key.keysym.scancode == SDL_SCANCODE_F8) ps2::quick_request(ps2::QuickKey::load);
-            else if (e.key.keysym.scancode == SDL_SCANCODE_F9) ps2::quick_request(ps2::QuickKey::report);
+            if (e.key.keysym.scancode == SDL_SCANCODE_F5) cttr::machine::quick_request(cttr::machine::QuickKey::save);
+            else if (e.key.keysym.scancode == SDL_SCANCODE_F8) cttr::machine::quick_request(cttr::machine::QuickKey::load);
+            else if (e.key.keysym.scancode == SDL_SCANCODE_F9) cttr::machine::quick_request(cttr::machine::QuickKey::report);
         }
         if (g_pc.enabled() && e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_F3) {
             g_pc.released=!g_pc.released;
@@ -1667,12 +1678,13 @@ void poll() {
         if (e.type == SDL_WINDOWEVENT) {
             const bool resized = e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED;
             const bool display_changed = e.window.event == SDL_WINDOWEVENT_DISPLAY_CHANGED;
+            if (resized || display_changed) update_display_rate();
             if (resized || display_changed) {
                 int w = 0, h = 0;
                 SDL_GetWindowSizeInPixels(g_window, &w, &h);
                 cttr::setDrawable(w,h);
                 if (g_gpu_present && w>0 && h>0)
-                    ps2::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
+                    cttr::machine::resize_window(static_cast<std::uint32_t>(w), static_cast<std::uint32_t>(h));
             }
             if (g_overlay_on && (resized || display_changed || e.window.event == SDL_WINDOWEVENT_EXPOSED))
                 menu_paint();
@@ -1716,22 +1728,22 @@ void poll() {
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
     window_stage("reading the controllers");
-    const auto after_events = ps2::hitch::on() ? ps2::hitch::Clock::now() : ps2::hitch::Clock::time_point{};
-    for (int port = 0; port < ps2::pad_count(); ++port) poll_port(port);
+    const auto after_events = cttr::machine::hitch::on() ? cttr::machine::hitch::Clock::now() : cttr::machine::hitch::Clock::time_point{};
+    for (int port = 0; port < cttr::machine::pad_count(); ++port) poll_port(port);
     show_notice();
     if (g_menu_redraw) menu_show_again();
-    if (ps2::hitch::on() && ps2::hitch::ms_since(after_events) > ps2::hitch::threshold_ms() / 3)
-        std::fprintf(stderr, "[hitch] reading the controllers and the notice took %.1f ms%s", ps2::hitch::ms_since(after_events), "\n");
+    if (cttr::machine::hitch::on() && cttr::machine::hitch::ms_since(after_events) > cttr::machine::hitch::threshold_ms() / 3)
+        std::fprintf(stderr, "[hitch] reading the controllers and the notice took %.1f ms%s", cttr::machine::hitch::ms_since(after_events), "\n");
 }
 
 void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
     static bool tex_wide = false;
-    if (w != g_tex_w || h != g_tex_h || tex_wide != ps2::g_options.widescreen) {
+    if (w != g_tex_w || h != g_tex_h || tex_wide != cttr::machine::g_options.widescreen) {
         if (w != g_tex_w || h != g_tex_h) {
             if (g_texture) SDL_DestroyTexture(g_texture);
             g_texture = SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, static_cast<int>(w), static_cast<int>(h));
         }
-        tex_wide = ps2::g_options.widescreen;  // the quick menu can switch it while the game runs
+        tex_wide = cttr::machine::g_options.widescreen;  // the quick menu can switch it while the game runs
         if (cttr::view().width) SDL_RenderSetLogicalSize(g_renderer,0,0);
         else SDL_RenderSetLogicalSize(g_renderer, static_cast<int>(w), static_cast<int>(w) * (tex_wide ? 9 : 3) / (tex_wide ? 16 : 4));
         g_tex_w = w;
@@ -1746,11 +1758,11 @@ void show_pixels(const std::uint32_t *rgba, std::uint32_t w, std::uint32_t h) {
 
 void present() {
     if (g_gpu_present) {
-        ps2::present_frame();
+        cttr::machine::present_frame();
         return;
     }
     std::uint32_t w = 0, h = 0;
-    if (ps2::display_frame(g_pixels, w, h)) show_pixels(g_pixels.data(), w, h);
+    if (cttr::machine::display_frame(g_pixels, w, h)) show_pixels(g_pixels.data(), w, h);
 }
 
 double audio_seconds() { return static_cast<double>(SDL_GetPerformanceCounter()) / static_cast<double>(SDL_GetPerformanceFrequency()); }
@@ -1765,7 +1777,7 @@ void note_audio();
 // behind). Off unless set; "0" counts as off.
 bool no_limit() {
     static const bool on = [] {
-        const std::string value = ps2::os::env("PS2_NO_LIMIT");
+        const std::string value = cttr::machine::os::env("PS2_NO_LIMIT");
         const bool set = !value.empty() && value != "0";
         if (set) std::fprintf(stderr, "[pace] PS2_NO_LIMIT is set: the game runs with no speed limit; the sound plays out of step\n");
         return set;
@@ -1780,7 +1792,7 @@ bool no_limit() {
 // clock: frames up to 1% longer while more sound than kSteerMs is waiting, up to 1% shorter while less. The sound stretcher still
 // covers a game that runs slow.
 bool audio_paced() {
-    static const bool on = ps2::os::env("PS2_PACE") == "audio";
+    static const bool on = cttr::machine::os::env("PS2_PACE") == "audio";
     return on;
 }
 
@@ -1803,14 +1815,16 @@ void pace() {
     if (no_limit()) return;
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
+        const bool menu = cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::menus;
+        cttr::display::audioReserve(menu, g_pipe->queued_ms());
         g_pipe->frame(audio_seconds());
         const double started = audio_seconds();
         const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
         const double steer = std::clamp((g_pipe->queued_ms() - kSteerMs) / kSteerMs * 0.02, -0.01, 0.01);
-        const auto period = static_cast<std::uint64_t>(frequency / (ps2::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
+        const auto period = static_cast<std::uint64_t>(frequency / (cttr::machine::g_options.pal ? 50.0 : 60000.0 / 1001.0) * (1.0 + steer));
         const std::uint64_t now = SDL_GetPerformanceCounter();
         // more than two frames behind (a load, a hold): start counting again from now rather than rushing to catch up
-        static const bool gpu = ps2::os::env("CTTR_GEOMETRY") == "1" && ps2::os::env("CTTR_RENDER") == "1";
+        static const bool gpu = cttr::machine::os::env("CTTR_GEOMETRY") == "1" && cttr::machine::os::env("CTTR_RENDER") == "1";
         static std::uint64_t last_edge = 0;
         if (gpu) cttr::display::periodUs.store(int(1000000. * period / frequency + .5), std::memory_order_relaxed);
         if (g_last && now < g_last + 2 * period) {
@@ -1840,6 +1854,8 @@ void pace() {
     if (g_audio && !(stuck && g_pipe->full())) {
         // The audio device clock paces emulation: wait while more than ~80 ms of sound is waiting. The pipe times the game between
         // the frames (how much it slows down decides how much the sound is stretched) and does not count this wait as slowness.
+        const bool menu = cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::menus;
+        cttr::display::audioReserve(menu, g_pipe->queued_ms());
         g_pipe->frame(audio_seconds());
         const double started = audio_seconds();
         while (g_pipe->full() && audio_seconds() - started < 1.0) SDL_Delay(1);  // at most a second: a stopped device must not hold the game
@@ -1851,7 +1867,7 @@ void pace() {
         return;
     }
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
-    const std::uint64_t period = ps2::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
+    const std::uint64_t period = cttr::machine::g_options.pal ? frequency / 50 : frequency * 1001 / 60000;  // NTSC fields are 59.94 a second (system.cpp, frame_cycles)
     const std::uint64_t now = SDL_GetPerformanceCounter();
     if (g_last && now - g_last < period) {
         SDL_Delay(static_cast<Uint32>((period - (now - g_last)) * 1000 / frequency));
@@ -1895,25 +1911,29 @@ double resident_mb() {
 }
 
 void show_speed() {
-    static std::uint64_t start = 0, frames = 0;
+    static std::uint64_t first_frame = 0;
     static double cpu_start = 0.0, gpu_start = 0.0;
     const std::uint64_t now = SDL_GetPerformanceCounter();
-    const int cur_scale = static_cast<int>(ps2::video_scale());
-    const bool other = ps2::gs::backend_on();
+    const int cur_scale = static_cast<int>(cttr::machine::video_scale());
+    const bool other = cttr::machine::gs::backend_on();
     if (cur_scale != g_scale_now) {
         g_scale_now = g_scale_next = cur_scale;
         if (other == g_other_renderer) keep_scale(cur_scale);  // else the painter cut it to its 4x for this run, or the other one has its own back
     }
     g_other_renderer = other;
-    if (!start) {
-        start = now;
+    // The hardware renderer can present several interpolated frames per guest
+    // tick. SDL and WebGPU still present once per call to show_speed().
+    if (!other || !g_gpu_present) ++cttr::display::presented;
+    if (!g_speed_start) {
+        g_speed_start = now;
+        first_frame = cttr::display::presented;
         cpu_start = process_cpu_seconds();
-        gpu_start = ps2::gpu_busy_ms();
+        gpu_start = cttr::machine::gpu_busy_ms();
     }
-    ++frames;
-    const double seconds = static_cast<double>(now - start) / static_cast<double>(SDL_GetPerformanceFrequency());
+    const double seconds = static_cast<double>(now - g_speed_start) / static_cast<double>(SDL_GetPerformanceFrequency());
     if (seconds < 1.0) return;
-    const double cpu = process_cpu_seconds(), gpu = ps2::gpu_busy_ms();
+    const auto frames = cttr::display::presented - first_frame;
+    const double cpu = process_cpu_seconds(), gpu = cttr::machine::gpu_busy_ms();
     char title[192];
     const double queued = queued_ms();
     char stretched[40] = "";  // "audio 62 ms" is the game's sound waiting; when it is played slower, by how much
@@ -1921,9 +1941,10 @@ void show_speed() {
     std::snprintf(title, sizeof title, "CTTR " CTTR_VERSION "  %.1f fps  CPU %.0f%%  GPU %.0f%%  RAM %.0f MB  audio %.0f ms%s", static_cast<double>(frames) / seconds,
                   (cpu - cpu_start) / seconds * 100.0, (gpu - gpu_start) / (seconds * 10.0), resident_mb(), queued, stretched);
     g_speed_title = title;
+    if (cttr::view().trace) std::fprintf(stderr, "[display] %s\n", title);
     refresh_title();
-    start = now;
-    frames = 0;
+    g_speed_start = now;
+    first_frame = cttr::display::presented;
     cpu_start = cpu;
     gpu_start = gpu;
 }
@@ -1963,25 +1984,25 @@ struct FrameLog {
     std::uint64_t last_counter = 0, last_prims = 0, last_interpreted = 0;
     double last_cpu = 0;
     FrameLog() {
-        const std::string path = ps2::os::env("PS2_FRAME_LOG");
+        const std::string path = cttr::machine::os::env("PS2_FRAME_LOG");
         if (!path.empty()) {
-            file = ps2::os::open(path, "w");
+            file = cttr::machine::os::open(path, "w");
             if (file) std::fprintf(file, "frame wall_ms cpu_ms wait_window_ms wait_sound_ms shapes interpreted audio_ms\n");
         }
     }
     void frame(double wait_window_ms, double wait_sound_ms, double queued_ms) {
         const std::uint64_t now = SDL_GetPerformanceCounter();
         const double cpu = process_cpu_seconds();
-        const std::uint64_t prims = ps2::primitives_drawn(), interpreted = ps2::vu1_interpreted_calls();
+        const std::uint64_t prims = cttr::machine::primitives_drawn(), interpreted = cttr::machine::vu1_interpreted_calls();
         if (last_counter)
-            std::fprintf(file, "%llu %.2f %.2f %.2f %.2f %llu %llu %.0f\n", static_cast<unsigned long long>(ps2::frames_run()),
+            std::fprintf(file, "%llu %.2f %.2f %.2f %.2f %llu %llu %.0f\n", static_cast<unsigned long long>(cttr::machine::frames_run()),
                          static_cast<double>(now - last_counter) * 1000.0 / static_cast<double>(SDL_GetPerformanceFrequency()), (cpu - last_cpu) * 1000.0,
                          wait_window_ms, wait_sound_ms, static_cast<unsigned long long>(prims - last_prims), static_cast<unsigned long long>(interpreted - last_interpreted), queued_ms);
         last_counter = now;
         last_cpu = cpu;
         last_prims = prims;
         last_interpreted = interpreted;
-        if (ps2::frames_run() % 60 == 0) std::fflush(file);
+        if (cttr::machine::frames_run() % 60 == 0) std::fflush(file);
     }
 };
 FrameLog &frame_log() {  // made on first use, so switches.txt can set PS2_FRAME_LOG
@@ -2022,7 +2043,7 @@ class WavOut {
 public:
     ~WavOut() { close(); }
     bool open(const std::string &path) {
-        file_ = ps2::os::open(path, "wb");
+        file_ = cttr::machine::os::open(path, "wb");
         if (!file_) std::fprintf(stderr, "[audio] cannot write %s\n", path.c_str());
         path_ = path;
         if (file_) header();
@@ -2069,13 +2090,13 @@ struct PushLog {
         unsigned frame;
     };
     std::vector<Row> rows;
-    std::string path = ps2::os::env("PS2_AUDIO_PUSHLOG");
+    std::string path = cttr::machine::os::env("PS2_AUDIO_PUSHLOG");
     void add(int kind, int frames, double now) {
-        if (!path.empty()) rows.push_back({now, kind, frames, static_cast<float>(queued_ms()), static_cast<unsigned>(ps2::frames_run())});
+        if (!path.empty()) rows.push_back({now, kind, frames, static_cast<float>(queued_ms()), static_cast<unsigned>(cttr::machine::frames_run())});
     }
     void write() {
         if (path.empty()) return;
-        if (std::FILE *f = ps2::os::open(path, "w")) {
+        if (std::FILE *f = cttr::machine::os::open(path, "w")) {
             for (const Row &r : rows) std::fprintf(f, "%.6f %d %.1f %u\n", r.time, r.kind * 100000 + r.frames, static_cast<double>(r.waiting), r.frame);
             std::fclose(f);
         }
@@ -2142,9 +2163,9 @@ void audio_callback(void *, Uint8 *stream, int length) {
     static thread_local bool named = false;  // the sound device's own thread
     if (!named) {
         named = true;
-        ps2::crash::enter_thread(ps2::crash::Thread::Sound);
+        cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Sound);
     }
-    ps2::crash::test_poll(ps2::crash::Thread::Sound);
+    cttr::machine::crash::test_poll(cttr::machine::crash::Thread::Sound);
     g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
     cttr::live::attenuate(reinterpret_cast<short*>(stream),length/2);
 }
@@ -2171,7 +2192,7 @@ void note_audio() {
     const std::uint64_t dry = g_pipe->stats().dry;
     const std::uint64_t now = SDL_GetPerformanceCounter();
     if (dry > seen && (!last_report || now - last_report > 5 * SDL_GetPerformanceFrequency())) {
-        std::fprintf(stderr, "[audio] the sound ran dry at frame %llu (%llu times so far): the game runs slower than real time%s\n", static_cast<unsigned long long>(ps2::frames_run()),
+        std::fprintf(stderr, "[audio] the sound ran dry at frame %llu (%llu times so far): the game runs slower than real time%s\n", static_cast<unsigned long long>(cttr::machine::frames_run()),
                      static_cast<unsigned long long>(dry), g_pipe->config().stretch ? " than the sound can be stretched to" : "");
         last_report = now;
     }
@@ -2205,15 +2226,10 @@ void finish_audio() {
 
 void poll_input() { poll(); }
 
-// Between open_window and run_window the runner loads what earlier runs compiled (the live vector programs and translated code windows,
-// main.cpp). That can take long: on one player's PC a single library of the cache took 11 s to load (a virus scanner most likely) and the
-// window took no message for about a minute. Windows marks such a window "not responding" after 5 s and ends the program when it is clicked
-// (exit code CFFFFFFF, no crash line in the log). So the work runs on a helper thread (with the emulation's big stack)
-// while this thread lets SDL take the window's messages. SDL_PumpEvents only queues the events: a close request waits in the queue for
-// run_window, which handles it as usual.
+// Pump SDL events during graphics setup or a resolution change.
 void while_window_answers(const std::function<void()> &work) {
     std::atomic<bool> finished{false};
-    ps2::host::BigStackThread helper([&] {
+    cttr::machine::host::BigStackThread helper([&] {
         work();
         finished.store(true);
     });
@@ -2225,11 +2241,11 @@ void while_window_answers(const std::function<void()> &work) {
 }
 
 bool open_window(bool fullscreen) {
-    const std::string script = ps2::os::env("PS2_PAD_SCRIPT"), pad_log = ps2::os::env("PS2_PAD_LOG"), no_beep = ps2::os::env("PS2_NO_BEEP");
+    const std::string script = cttr::machine::os::env("PS2_PAD_SCRIPT"), pad_log = cttr::machine::os::env("PS2_PAD_LOG"), no_beep = cttr::machine::os::env("PS2_NO_BEEP");
     g_beep_on = no_beep.empty() || no_beep == "0";
     g_pad_log = !pad_log.empty() && pad_log != "0";
     if (!script.empty()) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
-    g_pc.folder=ps2::os::env("CTTR_PC_CONTROLS");
+    g_pc.folder=cttr::machine::os::env("CTTR_PC_CONTROLS");
     if (g_pc.enabled()) {
         SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SCALING, "0");
         SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");
@@ -2239,7 +2255,7 @@ bool open_window(bool fullscreen) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
-    // button layouts for pads SDL does not know by itself: a gamecontrollerdb.txt next to ps2run (SDL_GAMECONTROLLERCONFIG_FILE
+    // button layouts for pads SDL does not know by itself: a gamecontrollerdb.txt next to CTTR (SDL_GAMECONTROLLERCONFIG_FILE
     // and SDL_GAMECONTROLLERCONFIG work too)
     if (char *base = SDL_GetBasePath()) {
         const std::string db = std::string(base) + "gamecontrollerdb.txt";
@@ -2248,67 +2264,67 @@ bool open_window(bool fullscreen) {
     }
     if (!load_controller_file(true)) return false;
     if (!script.empty()) load_pad_script(script);
-    g_keys_path = ps2::os::env("PS2_KEYS");
-    if (g_keys_path.empty()) g_keys_path = ps2::quick_folder("keys.ini");  // next to the memory card, like the quick saves
+    g_keys_path = cttr::machine::os::env("PS2_KEYS");
+    if (g_keys_path.empty()) g_keys_path = cttr::machine::quick_folder("keys.ini");  // next to the memory card, like the quick saves
     if (g_pc.enabled()) g_keys_path=g_pc.path();
-    if (const std::string word = ps2::os::env("PS2_LOOK"); !word.empty()) {
+    if (const std::string word = cttr::machine::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
             if (word == keymap::look_word(i) || word == std::to_string(i)) g_look = i, g_look_forced = true;
         if (!g_look_forced) std::fprintf(stderr, "[video] PS2_LOOK=%s is not crisp, crisp_edges, soft, soft_edges, sharp, sharp_edges or 0 to 5, ignored\n", word.c_str());
     }
     load_keys();
     // Widescreen: the 'widescreen' line of keys.ini (the quick menu writes it) wins over --widescreen, so the player's last choice stays.
-    if (g_keys.widescreen >= 0 && ps2::g_options.widescreen_built) {
+    if (g_keys.widescreen >= 0 && cttr::machine::g_options.widescreen_built) {
         std::fprintf(stderr, "[video] widescreen = %s in %s is ignored: this game's 16:9 patch is built in\n", g_keys.widescreen ? "on" : "off", g_keys_path.c_str());
     } else if (g_keys.widescreen >= 0) {
-        ps2::g_options.widescreen = g_keys.widescreen != 0;
+        cttr::machine::g_options.widescreen = g_keys.widescreen != 0;
         std::fprintf(stderr, "[video] widescreen %s from %s\n", g_keys.widescreen ? "on" : "off", g_keys_path.c_str());
     }
     // The inner resolution: PS2_SCALE when it is set, else the 'scale' line of keys.ini (the quick menu writes it), else 1. It is read
     // when the graphics start (run_window, after this), so setting it here is in time.
-    g_scale_locked = !ps2::os::env("PS2_SCALE").empty();
+    g_scale_locked = !cttr::machine::os::env("PS2_SCALE").empty();
     if (!g_scale_locked && g_keys.scale >= 1) {
-        ps2::os::set_env("PS2_SCALE", std::to_string(g_keys.scale));
+        cttr::machine::os::set_env("PS2_SCALE", std::to_string(g_keys.scale));
         std::fprintf(stderr, "[video] resolution %dx from %s (scale = %d)\n", g_keys.scale, g_keys_path.c_str(), g_keys.scale);
     }
     // Who draws, the same way: PS2_GS when it is set, else the 'renderer' line of keys.ini, else the painter.
-    g_renderer_locked = !ps2::os::env("PS2_GS").empty();
+    g_renderer_locked = !cttr::machine::os::env("PS2_GS").empty();
     if (!g_renderer_locked && g_keys.renderer == 1) {
-        if (const char *name = ps2::gs::offered_backend()) {
-            ps2::os::set_env("PS2_GS", name);
+        if (const char *name = cttr::machine::gs::offered_backend()) {
+            cttr::machine::os::set_env("PS2_GS", name);
             std::fprintf(stderr, "[video] renderer %s from %s\n", name, g_keys_path.c_str());
         } else {
             std::fprintf(stderr, "[video] %s asks for the pcsx2 renderer, which is not in this program: the classic one draws\n", g_keys_path.c_str());
         }
     }
-    // The picture pace (ps2/pace.hpp): the 'pace' line of keys.ini, unless PS2_PACE is set. The runtime reads it at boot, after this.
-    if (!g_keys.pace.empty() && ps2::os::env("PS2_PACE").empty()) {
-        ps2::os::set_env("PS2_PACE", g_keys.pace);
-        ps2::os::set_env("PS2_PACE_FROM", g_keys_path);
+    // The picture pace (platform/pace.hpp): the 'pace' line of keys.ini, unless PS2_PACE is set. The runtime reads it at boot, after this.
+    if (!g_keys.pace.empty() && cttr::machine::os::env("PS2_PACE").empty()) {
+        cttr::machine::os::set_env("PS2_PACE", g_keys.pace);
+        cttr::machine::os::set_env("PS2_PACE_FROM", g_keys_path);
     }
-    g_scale_now = std::clamp(std::atoi(ps2::os::env("PS2_SCALE").c_str()), 1, cttr::view().width ? 8 : 4);
+    g_scale_now = std::clamp(std::atoi(cttr::machine::os::env("PS2_SCALE").c_str()), 1, cttr::view().width ? 8 : 4);
     g_scale_next = g_scale_now;
-    ps2::set_video_scale(static_cast<std::uint32_t>(g_scale_now));
+    cttr::machine::set_video_scale(static_cast<std::uint32_t>(g_scale_now));
     // the 2D art filter the same way: PS2_SHARP_2D, else the 'sharp_2d' line of keys.ini, else sharp (gpu.cpp reads it at its start)
-    g_sharp_locked = !ps2::os::env("PS2_SHARP_2D").empty();
-    if (!g_sharp_locked && g_keys.sharp_2d >= 0) ps2::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
-    g_sharp_now = ps2::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(ps2::os::env("PS2_SHARP_2D").c_str()), 0, 2);
+    g_sharp_locked = !cttr::machine::os::env("PS2_SHARP_2D").empty();
+    if (!g_sharp_locked && g_keys.sharp_2d >= 0) cttr::machine::os::set_env("PS2_SHARP_2D", std::to_string(g_keys.sharp_2d));
+    g_sharp_now = cttr::machine::os::env("PS2_SHARP_2D").empty() ? 1 : std::clamp(std::atoi(cttr::machine::os::env("PS2_SHARP_2D").c_str()), 0, 2);
     g_sharp_next = g_sharp_locked ? g_sharp_now : (g_keys.sharp_2d >= 0 ? g_keys.sharp_2d : g_sharp_now);
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0u);
 #ifdef __APPLE__
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
 #endif
-    const bool hidden = ps2::os::env("PS2_WINDOW_HIDDEN") == "1";  // for tests while somebody works on the PC: the window is never shown
+    const bool hidden = cttr::machine::os::env("PS2_WINDOW_HIDDEN") == "1";  // for tests while somebody works on the PC: the window is never shown
     if (hidden) flags |= SDL_WINDOW_HIDDEN;
-    g_game_title = ps2::os::env("PS2_WINDOW_TITLE");
+    g_game_title = cttr::machine::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
     // A hidden timing run should exercise the requested swap chain as well
     // as the internal resolve. Keep the desktop window convenient for play.
-    const bool output_test = hidden && cttr::view().width && ps2::os::env("CTTR_OUTPUT_TEST")=="1";
+    const bool output_test = hidden && cttr::view().width && cttr::machine::os::env("CTTR_OUTPUT_TEST")=="1";
     const auto& preset=cttr::configuredView();
     int window_height = output_test ? preset.height : 720;
     int window_width = output_test ? preset.width : preset.width ? int(720.f*preset.ratio()+.5f)
-        : (ps2::g_options.widescreen ? 1280 : 960);
+        : (cttr::machine::g_options.widescreen ? 1280 : 960);
     SDL_Rect desktop{};
     if (!hidden && !fullscreen && preset.width && SDL_GetDisplayUsableBounds(0,&desktop)==0) {
         window_height=std::min({window_height,desktop.h*9/10,int(desktop.w*.95f/preset.ratio())});
@@ -2335,18 +2351,19 @@ bool open_window(bool fullscreen) {
     }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    update_display_rate();
     load_preferences();
     refresh_start_hint();
     SDL_AudioSpec want{}, have{};
     want.freq = 48000;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    const bool native = ps2::os::env("CTTR_RENDER") == "1";
+    const bool native = cttr::machine::os::env("CTTR_RENDER") == "1";
     want.samples = native ? 512 : 1024;
     // PS2_AUDIO_STRETCH=0 plays the sound as it comes (silence where it runs short); PS2_AUDIO_STRETCH_MAX=<ratio> changes the limit
     static ps2sound::PipeConfig config;
     if (native) { config.restart_ms = kSteerMs; config.pace_ms = kSteerMs + 20.; config.protect_stalls = true; }
-    const std::string stretch = ps2::os::env("PS2_AUDIO_STRETCH"), stretch_max = ps2::os::env("PS2_AUDIO_STRETCH_MAX");
+    const std::string stretch = cttr::machine::os::env("PS2_AUDIO_STRETCH"), stretch_max = cttr::machine::os::env("PS2_AUDIO_STRETCH_MAX");
     config.stretch = native ? stretch == "1" : stretch != "0";
     if (const double limit = std::atof(stretch_max.c_str()); limit >= 1.5 && limit <= 20.0) config.max_ratio = limit;
     static ps2sound::SoundPipe pipe(config);
@@ -2361,20 +2378,20 @@ bool open_window(bool fullscreen) {
             std::fprintf(stderr, "[audio] sound device %s (%s): %d Hz, %d channels; the game's sound is 48000 Hz stereo\n", name ? name : "?",
                          SDL_GetCurrentAudioDriver(), device.freq, device.channels);
         SDL_free(name);
-        const std::string dump = ps2::os::env("PS2_AUDIO_DUMP");
+        const std::string dump = cttr::machine::os::env("PS2_AUDIO_DUMP");
         if (!dump.empty() && g_dump.open(dump)) {
             g_pipe->device_tap.on = true;
             std::fprintf(stderr, "[audio] writing the sound that goes to the device to %s\n", dump.c_str());
         }
-        const std::string heard = ps2::os::env("PS2_AUDIO_HEARD");
+        const std::string heard = cttr::machine::os::env("PS2_AUDIO_HEARD");
         if (!heard.empty() && g_heard.open(heard)) {
             g_pipe->heard_tap.on = true;
             std::fprintf(stderr, "[audio] writing what the speaker plays (silence included) to %s\n", heard.c_str());
         }
         std::fprintf(stderr, "[audio] %s\n", config.stretch ? "when the game runs slower than real time its sound is played slower, with the same pitch (PS2_AUDIO_STRETCH=0 switches that off)"
-                                                          : "stretching is off: the sound is played as it comes, with silence where the game was too slow");
+                                          : "stretching is off: the sound is played as it comes, with silence where the game was too slow");
         SDL_PauseAudioDevice(g_audio, 0);
-        ps2::set_audio_sink(queue_audio);
+        cttr::machine::set_audio_sink(queue_audio);
     } else {
         std::fprintf(stderr, "[audio] no sound device: %s\n", SDL_GetError());
     }
@@ -2431,20 +2448,20 @@ void on_stack_request(int) {
 }
 
 void report_threads(std::uint64_t frame, int stalled_seconds) {
-    std::fprintf(stderr, "[watchdog] no new frame for %d s (stuck at frame %llu); the stack of every thread, as addresses in ps2run (addr2line -f -C -e ps2run <address>):\n", stalled_seconds,
+    std::fprintf(stderr, "[watchdog] no new frame for %d s (stuck at frame %llu); the stack of every thread, as addresses in CTTR (addr2line -f -C -e CTTR <address>):\n", stalled_seconds,
                  static_cast<unsigned long long>(frame));
     {
-        const ps2::hitch::PresentStage &stage = ps2::hitch::present_stage();
+        const cttr::machine::hitch::PresentStage &stage = cttr::machine::hitch::present_stage();
         const char *where = stage.name.load(std::memory_order_acquire);
         if (where)
             std::fprintf(stderr, "[watchdog] the window thread has been in \"%s\" for %.1f s\n", where,
-                         static_cast<double>(ps2::hitch::now_ns() - stage.since_ns.load(std::memory_order_relaxed)) / 1e9);
+                         static_cast<double>(cttr::machine::hitch::now_ns() - stage.since_ns.load(std::memory_order_relaxed)) / 1e9);
         else
             std::fprintf(stderr, "[watchdog] the window thread is not in the hand-over of a picture to the screen\n");
         const char *loop = g_window_stage.load(std::memory_order_acquire);
         if (loop)
             std::fprintf(stderr, "[watchdog] the window thread's loop has been in \"%s\" for %.1f s\n", loop,
-                         static_cast<double>(ps2::hitch::now_ns() - g_window_stage_since_ns.load(std::memory_order_relaxed)) / 1e9);
+                         static_cast<double>(cttr::machine::hitch::now_ns() - g_window_stage_since_ns.load(std::memory_order_relaxed)) / 1e9);
         if (g_card.state.load() == 1) std::fprintf(stderr, "[watchdog] the key card is open (its box runs on a thread of its own)\n");
     }
     std::fflush(stderr);
@@ -2461,18 +2478,18 @@ void report_threads(std::uint64_t frame, int stalled_seconds) {
 }
 
 void watchdog() {
-    ps2::crash::enter_thread(ps2::crash::Thread::Watchdog);
+    cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Watchdog);
     std::signal(SIGUSR2, on_stack_request);
 #ifdef __GLIBC__
     void *warm[2];
     backtrace(warm, 2);  // loads the unwinder now, not inside the handler
 #endif
-    std::uint64_t seen = ps2::frames_run();
+    std::uint64_t seen = cttr::machine::frames_run();
     auto since = std::chrono::steady_clock::now();
     bool reported = false;
     for (;;) {
         std::this_thread::sleep_for(std::chrono::seconds(1));
-        const std::uint64_t frame = ps2::frames_run();
+        const std::uint64_t frame = cttr::machine::frames_run();
         const auto now = std::chrono::steady_clock::now();
         const int stalled = static_cast<int>(std::chrono::duration_cast<std::chrono::seconds>(now - since).count());
         if (g_menu_hold.load()) since = now;  // the game waits for the quick menu: no stall
@@ -2497,60 +2514,61 @@ int run_window(const std::function<int()> &emulate) {
     // (while_window_answers). The live resolution switch, the same kind of work, gets the same through while_busy (system.hpp). wgpu's
     // device, queue and pipelines may be made on any thread; the surface is made and set up below (attach_gpu), on this thread as before.
     // Only on Windows: the other systems keep their path as it was.
-    while_window_answers([] { ps2::init_graphics(); });
-    ps2::g_options.while_busy = while_window_answers;
+    while_window_answers([] { cttr::machine::init_graphics(); });
+    cttr::machine::g_options.while_busy = while_window_answers;
 #else
-    ps2::init_graphics();
+    cttr::machine::init_graphics();
 #endif
     g_gpu_present = attach_gpu();
-    g_other_renderer = ps2::gs::backend_on();
-    if (g_other_renderer) g_scale_now = g_scale_next = static_cast<int>(ps2::video_scale());  // PS2_SCALE can say more than the painter's 4
-    std::fprintf(stderr, "[window] %s\n", !g_gpu_present ? "presenting through SDL" : ps2::gs::backend_on() ? "presented by PCSX2's renderer" : "presenting through WebGPU");
-    if (g_other_renderer && ps2::gs::backend_automatic()) {  // said once, in the title bar, for as long as the start note
+    g_other_renderer = cttr::machine::gs::backend_on();
+    if (g_other_renderer) g_scale_now = g_scale_next = static_cast<int>(cttr::machine::video_scale());  // PS2_SCALE can say more than the painter's 4
+    std::fprintf(stderr, "[window] %s\n", !g_gpu_present ? "presenting through SDL" : cttr::machine::gs::backend_on() ? "presented by PCSX2's renderer" : "presenting through WebGPU");
+    if (g_other_renderer && cttr::machine::gs::backend_automatic()) {  // said once, in the title bar, for as long as the start note
         g_notice_text = "No graphics chip for the classic renderer here: PCSX2's draws. F1 = menu";
         g_notice_until = SDL_GetTicks() + 30000;
         refresh_title();
     }
     if (!g_gpu_present && !create_renderer()) return 1;
-    const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && ps2::g_options.frames_dir.empty();
+    const bool threads = !std::getenv("PS2_ONE_THREAD") && !std::getenv("PS2_TIME") && cttr::machine::g_options.frames_dir.empty();
     if (!threads) {
-        ps2::g_options.on_vblank = on_vblank;
-        // The game runs on this thread, so while it waits for a live translation (15 to 35 s) it must still take the window's messages, or
-        // Windows marks the window "not responding" and ends the program when it is clicked (ee_live.cpp, while_pumping).
-        ps2::g_options.keep_alive = [] { poll(); };
+        cttr::machine::g_options.on_vblank = on_vblank;
         const int result = emulate();
         finish_audio();
-        ps2::gs::close_backend();
+        cttr::machine::gs::close_backend();
 #ifdef __APPLE__
         destroy_metal_view();
 #endif
         return result;
     }
-    ps2::g_options.on_vblank = [] {
+    cttr::machine::g_options.on_vblank = [] {
         // Queue the picture at its deadline. Physics varies in cost on
         // alternate refreshes, so posting before the wait leaks that jitter.
-        static const bool gpu_clock = ps2::os::env("CTTR_GEOMETRY") == "1" && ps2::os::env("CTTR_RENDER") == "1";
+        static const bool gpu_clock = cttr::machine::os::env("CTTR_GEOMETRY") == "1" && cttr::machine::os::env("CTTR_RENDER") == "1";
         static bool warmed = false;
         const bool early = gpu_clock && warmed;
         const auto begin = WaitLog::Clock::now();
         if (early) pace();
         const auto t0 = WaitLog::Clock::now();
-        ps2::post_present();
+        cttr::machine::post_present();
         const auto t1 = WaitLog::Clock::now();
         warmed = true;
         // The first GS post is synchronous. Prime the second picture
         // immediately, then clock subsequent posts at the refresh cadence.
         if (!gpu_clock) pace();
         hold_for_menu();
+        static cttr::display::MenuTiming timing;
+        timing.tick(gpu_clock && cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::menus,
+                    unsigned(cttr::machine::frames_run()), begin, std::chrono::duration<double, std::milli>(t1-t0).count(),
+                    g_audio ? queued_ms() : 1e6);
         const double sound_ms = WaitLog::ms(begin) - std::chrono::duration<double, std::milli>(t1 - t0).count();
-        if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a frame of the emulation thread that took long, and what it waited for (docs/hitches.md)
+        if (cttr::machine::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a frame of the emulation thread that took long, and what it waited for (docs/hitches.md)
             static auto last = WaitLog::Clock::now();
-            static double last_cpu = ps2::hitch::thread_cpu_ms();
+            static double last_cpu = cttr::machine::hitch::thread_cpu_ms();
             const auto now = WaitLog::Clock::now();
-            const double frame_ms = std::chrono::duration<double, std::milli>(now - last).count(), cpu = ps2::hitch::thread_cpu_ms();
-            if (frame_ms > ps2::hitch::threshold_ms())
+            const double frame_ms = std::chrono::duration<double, std::milli>(now - last).count(), cpu = cttr::machine::hitch::thread_cpu_ms();
+            if (frame_ms > cttr::machine::hitch::threshold_ms())
                 std::fprintf(stderr, "[hitch] frame %llu took %.1f ms: waited for the window thread %.1f ms, for the sound %.1f ms; the emulation thread itself used %.1f ms of CPU; sound queued %.0f ms\n",
-                             static_cast<unsigned long long>(ps2::frames_run()), frame_ms, std::chrono::duration<double, std::milli>(t1 - t0).count(), sound_ms, cpu - last_cpu, queued_ms());
+                             static_cast<unsigned long long>(cttr::machine::frames_run()), frame_ms, std::chrono::duration<double, std::milli>(t1 - t0).count(), sound_ms, cpu - last_cpu, queued_ms());
             last = now;
             last_cpu = cpu;
         }
@@ -2562,58 +2580,58 @@ int run_window(const std::function<int()> &emulate) {
             waits().emulation_frame();
         }
     };
-    ps2::start_render_thread();
+    cttr::machine::start_render_thread();
     if (!std::getenv("PS2_NO_VU_THREAD")) {
-        ps2::start_vu_thread();
-        std::thread(ps2::run_vu_thread).detach();
+        cttr::machine::start_vu_thread();
+        std::thread(cttr::machine::run_vu_thread).detach();
     }
 #ifdef __linux__
     if (!std::getenv("PS2_NO_WATCHDOG")) std::thread(watchdog).detach();
 #endif
     std::atomic<bool> done{false};
     int result = 0;
-    ps2::host::BigStackThread emulation([&] {
+    cttr::machine::host::BigStackThread emulation([&] {
         result = emulate();
         done.store(true);
-        ps2::wake_render_thread();
+        cttr::machine::wake_render_thread();
     });
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> copy = show_pixels, none;
     while (!done.load()) {
-        if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: the window's own event handling
+        if (cttr::machine::hitch::on()) {  // PS2_HITCH_LOG=<ms>: the window's own event handling
             const auto p0 = WaitLog::Clock::now();
             poll();
             const double p_ms = WaitLog::ms(p0);
-            if (p_ms > ps2::hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] window event polling took %.1f ms (around frame %llu)\n", p_ms, static_cast<unsigned long long>(ps2::frames_run()));
+            if (p_ms > cttr::machine::hitch::threshold_ms() / 3) std::fprintf(stderr, "[hitch] window event polling took %.1f ms (around frame %llu)\n", p_ms, static_cast<unsigned long long>(cttr::machine::frames_run()));
         } else {
             poll();
         }
         window_stage("drawing the pictures of the emulation (render_pending)");
         if (!waits().on) {
-            if (ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle) {
+            if (cttr::machine::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == cttr::machine::Rendered::idle) {
                 window_stage("waiting for the emulation to post work (wait_render_work)");
-                ps2::wait_render_work(4);
+                cttr::machine::wait_render_work(4);
             }
             continue;
         }
         const auto t0 = WaitLog::Clock::now();
-        const bool idle = ps2::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == ps2::Rendered::idle;
+        const bool idle = cttr::machine::render_pending(g_gpu_present, g_gpu_present ? none : copy, show_speed, 8.0) == cttr::machine::Rendered::idle;
         const auto t1 = WaitLog::Clock::now();
         if (idle) {
             window_stage("waiting for the emulation to post work (wait_render_work)");
-            ps2::wait_render_work(4);
+            cttr::machine::wait_render_work(4);
         }
         waits().working.store(waits().working.load() + std::chrono::duration<double, std::milli>(t1 - t0).count());
         if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
     finish_audio();  // Stop callbacks once their producer exits, before GPU teardown.
-    ps2::gs::close_backend();
-    ps2::flush_memory_card();
+    cttr::machine::gs::close_backend();
+    cttr::machine::flush_memory_card();
 #ifdef __APPLE__
     destroy_metal_view();
 #endif
     if (g_card.state.load() == 0) SDL_Quit();  // a key card still open is on a thread inside SDL: the program ends without taking SDL down under it
-    if (ps2::g_options.on_exit) ps2::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
+    if (cttr::machine::g_options.on_exit) cttr::machine::g_options.on_exit();  // the host's log copy hands over the last lines before the process ends
     std::fflush(nullptr);
     std::_Exit(result);
 }

@@ -8,7 +8,7 @@
 
 #include <cstdint>
 
-namespace ps2::gs::gpu::stat {
+namespace cttr::machine::gs::gpu::stat {
 
 extern bool g_on;
 void init();  // reads PS2_GPU_STAT

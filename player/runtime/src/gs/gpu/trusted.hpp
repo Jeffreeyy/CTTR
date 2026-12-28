@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <string>
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 inline bool trusted_shader(std::uint32_t vendor_id, bool is_windows, const std::string &env_value, const char **why = nullptr,
                            bool d3d12 = true) {
@@ -21,4 +21,4 @@ inline bool trusted_shader(std::uint32_t vendor_id, bool is_windows, const std::
     return false;
 }
 
-}  // namespace ps2::gs::gpu
+}  // namespace cttr::machine::gs::gpu

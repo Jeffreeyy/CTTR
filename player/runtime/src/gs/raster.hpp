@@ -2,7 +2,7 @@
 
 #include "gs.hpp"
 
-namespace ps2::gs::raster {
+namespace cttr::machine::gs::raster {
 
 void reset();
 // Pixel history for the draw trace (gs.cpp): with PS2_TRACE_PIXEL=<x>,<y>, every primitive of a traced frame that reaches

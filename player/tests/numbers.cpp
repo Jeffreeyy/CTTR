@@ -1,4 +1,4 @@
-#include "ps2/fpu.hpp"
+#include "numbers.hpp"
 #include <cstdio>
 
 int main() {

@@ -26,18 +26,18 @@ void loader_test() {
     };
     segment(0,148,0x80000010,4,8);
     segment(1,0,0x20000008,0,24);
-    segment(2,152,ps2::kScratchpadBase+4,4,12);
+    segment(2,152,cttr::machine::kScratchpadBase+4,4,12);
     word(148,0x12345678);
     word(152,0x11111111);
     Address pc=42;
     ram.fill(0xcc); scratch.fill(0xab);
     auto before=ram;
-    for (Address bad: {63u,0xffffffffu,ps2::kScratchpadBase+60}) {
+    for (Address bad: {63u,0xffffffffu,cttr::machine::kScratchpadBase+60}) {
         segment(2,152,bad,4,12);
         require(!map_elf(file,ram,scratch,pc));
         require(ram==before && pc==42 && scratch[4]==0xab);
     }
-    segment(2,152,ps2::kScratchpadBase+4,4,12);
+    segment(2,152,cttr::machine::kScratchpadBase+4,4,12);
     for (size_t n=0;n<156;n++) require(!map_elf(Image(file).first(n),ram,scratch,pc));
     require(ram==before && pc==42);
     require(map_elf(file,ram,scratch,pc) && pc==0x80000010);
@@ -51,14 +51,14 @@ void table_test() {
     std::array<std::uint16_t,page/4> entries{};
     std::array<Address,page/4+1> words{};
     entries[0]=1;
-    auto fn=[](ps2::Cpu&,Address,Address){};
+    auto fn=[](cttr::machine::Cpu&,Address,Address){};
     Page units[]={{page*3,fn,entries,std::span(words).first(4)}, {page,fn,entries,words}};
     std::vector<std::uint8_t> ram(4*page);
     require(p.install(units));
     require(!p.lookup(page));
     p.refresh(ram);
     require(p.lookup(page) && p.lookup(page*4-4) && !p.lookup(page*2) && !p.lookup(page+1));
-    require(!p.lookup(0xffffffff) && !p.lookup(ps2::kRamSize));
+    require(!p.lookup(0xffffffff) && !p.lookup(cttr::machine::kRamSize));
     units[1].base=page*3;
     require(!p.install(units) && p.lookup(page));
     units[1].base=page;

@@ -2,12 +2,16 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
 
 namespace cttr::display {
 // Written by SDL and consumed at the next GS frame boundary. The guest's
 // vblank clock and the audio callback always run on their own timebase.
 inline std::atomic<bool> vsync{},uncapped{};
+// Window thread only. Paused menu redraws are not game frames.
+inline std::uint64_t presented = 0;
+inline int refreshHz = 0;  // zero when SDL cannot query the display
 // Follow the producer's small audio queue correction. A second fixed
 // limiter prevents the queue from recovering when the device runs ahead.
 inline std::atomic<int> periodUs{16683};
@@ -28,13 +32,14 @@ struct Budget {
     unsigned extra=0;
     int samples=2;
     int headroom=0;
-    bool overrun=false;
-    int subdivisions(double available,bool newPair) {
-        // Matching delays the first sample. Budget for that delay on
-        // both halves, and only raise the rate after sustained headroom.
+    int refreshRemainder=0;
+    bool overrun=false, measured=false;
+    int subdivisions(double available,bool newPair,int syncHz=0) {
+        // Matching runs once per pair. Spread that one delay over both
+        // halves when choosing a rate, then check each deadline below.
+        const double perHalf=newPair ? (std::min(period,available)+period)*.5 : available;
         if (newPair) {
-            const double setup=std::max(0.,period-available);
-            const double capacity=period/(cost*1.12+setup);
+            const double capacity=perHalf/(cost*1.12);
             if (overrun || capacity<samples-.25) {
                 samples=std::max(1,samples-1);
                 headroom=0;
@@ -42,14 +47,28 @@ struct Budget {
                 if (++headroom>=6) {++samples;headroom=0;}
             } else headroom=std::max(0,headroom-2);
             overrun=false;
-            if (samples==1 && available>period*.65) cost=std::max(2.,cost*.94);
+            if (samples==1 && !measured && perHalf>period*.65) cost=std::max(2.,cost*.94);
+            measured=false;
         }
         if (available<cost*1.58) {overrun=true;return 1;}
-        return samples;
+        // A heavy matching pass can run out of time in the first half
+        // while the second still has room for two draws. Use that time
+        // without waiting six pairs for a sustained rate increase.
+        const int count=samples==1 && perHalf>=cost*2 ? 2 : samples;
+        // Avoid queuing more frames than FIFO can display. Carry the
+        // fractional slots so e.g. 144 Hz can use 12 slots in five ticks.
+        if (syncHz>0) {
+            const int slots=refreshRemainder+syncHz;
+            refreshRemainder=slots%60;
+            return std::clamp(slots/60,1,count);
+        }
+        return count;
     }
-    void reset() {origin=deadline={}; due={}; cost=5.; samples=2; headroom=0; overrun=false;}
+    void reset() {origin=deadline={}; due={}; cost=5.; samples=2; headroom=refreshRemainder=0; overrun=measured=false;}
     void begin(Clock::time_point now) {
-        const auto step=std::chrono::duration_cast<Clock::duration>(Duration(period));
+        // Use the producer's audio-steered interval for uncapped output too.
+        const auto step=std::chrono::duration_cast<Clock::duration>(
+            std::chrono::microseconds(periodUs.load(std::memory_order_relaxed)));
         // Anchor to the guest clock. A short late update consumes slack,
         // never the endpoint. Discard large overruns before sampling again.
         due={};
@@ -68,6 +87,7 @@ struct Budget {
     }
     double remaining(Clock::time_point now) const {return Duration(deadline-now).count();}
     void observe(double ms) {
+        measured=true;
         ms=std::clamp(ms,.1,period);
         cost+=(ms-cost)*(ms>cost?.12:.08);
     }

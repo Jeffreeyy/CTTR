@@ -5,13 +5,13 @@
 #include <optional>
 #include <string>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::sif {
+namespace cttr::machine::sif {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 using HleServer = std::function<bool(std::uint32_t method, std::uint32_t args, std::uint32_t args_size, std::uint32_t ret, std::uint32_t ret_size)>;
 

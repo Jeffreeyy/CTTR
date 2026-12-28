@@ -154,4 +154,4 @@ inline Result rsqrt(Word a, Word b) {
     return {from_double(to_double(a) / std::sqrt(to_double(b & kAbs))), false};
 }
 } // namespace cttr::numbers
-namespace ps2 { namespace fp = cttr::numbers; }
+namespace cttr::machine { namespace fp = cttr::numbers; }

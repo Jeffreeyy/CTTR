@@ -2,17 +2,17 @@
 
 #include "gs/queue.hpp"
 #include "hw.hpp"
-#include "ps2/fpu.hpp"
-#include "ps2/os.hpp"
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "numbers.hpp"
+#include "platform/os.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
 
 #include <cstdio>
 #include <cstring>
 
-namespace ps2 {
+namespace cttr::machine {
 // Preserve the symbols used by VIF, DMA and the memory bus. These arrays
 // are the only copies of the live microcode and vector data.
 alignas(64) uint8_t g_vu0_code[4096]{}, g_vu0_mem[4096]{};
@@ -37,10 +37,8 @@ static_assert(offsetof(Vu0Regs, vi) == 528 && offsetof(Vu0Regs, q) == 560);
 Vu0Regs &regs(int unit) { return unit ? bank : g_cpu.vu0; }
 uint32_t tpc(int unit) { return regs(unit).tpc; }
 uint32_t top() { return buffer_top; }
-uint32_t itop() { return input_top; }
 uint32_t itop(int unit) { return unit ? input_top : vif::itop(0); }
 uint32_t entry() { return g_trace_vu1_pc & 0x3ff8; }
-const uint8_t *micro_code() { return g_vu1_code; }
 bool stopped() { return halted(); }
 
 void set_tops(uint32_t output, uint32_t input) {
@@ -143,4 +141,4 @@ void trace_dump(const char *path) {
     std::fclose(file);
 }
 }  // namespace vu
-}  // namespace ps2
+}  // namespace cttr::machine

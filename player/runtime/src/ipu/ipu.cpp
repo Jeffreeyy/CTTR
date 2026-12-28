@@ -5,9 +5,9 @@
 #include "../dmac.hpp"
 #include "../hw.hpp"
 
-#include "ps2/os.hpp"
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "platform/os.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +20,7 @@
 #include <immintrin.h>
 #endif
 
-namespace ps2::ipu {
+namespace cttr::machine::ipu {
 
 namespace {
 
@@ -768,7 +768,7 @@ void step() {
             static int shown = 0;
             if (shown++ < 8)
                 std::fprintf(stderr, "[ipu] bad code in command 0x%08X (frame %llu, bit %zu of %zu, next %08X %08X, picture type %u)\n", g_command,
-                             static_cast<unsigned long long>(ps2::frames_run()), g_bit, g_in.size() * 8, bits_at(g_bit, 32), bits_at(g_bit + 32, 32),
+                             static_cast<unsigned long long>(cttr::machine::frames_run()), g_bit, g_in.size() * 8, bits_at(g_bit, 32), bits_at(g_bit + 32, 32),
                              picture_type());
             g_ctrl |= kEcd;
             g_decoding = false;
@@ -800,7 +800,7 @@ void release_output() {
 void cancel_held_output() {
     if (g_out_held && trace_hold())
         std::fprintf(stderr, "[ipu] a reset drops the held end of fromIPU (D3 qwc %u, frame %llu)\n", dmac::read(kD3Qwc),
-                     static_cast<unsigned long long>(ps2::frames_run()));
+                     static_cast<unsigned long long>(cttr::machine::frames_run()));
     g_out_held = false;
     if (scheduled_at(kOutEvent) != UINT64_MAX) schedule(kOutEvent, UINT64_MAX, [] {});
 }
@@ -918,7 +918,7 @@ void write32(std::uint32_t a, std::uint32_t v) {
         if (v & kReset) {
             if (trace_hold())
                 std::fprintf(stderr, "[ipu] reset (IPU_CTRL RST, frame %llu): %zu qwords of output dropped, fromIPU %s with %u qwords left\n",
-                             static_cast<unsigned long long>(ps2::frames_run()), (g_out.size() - g_out_pos) / 16,
+                             static_cast<unsigned long long>(cttr::machine::frames_run()), (g_out.size() - g_out_pos) / 16,
                              (dmac::read(kD3Chcr) & 0x100u) ? "running" : "stopped", dmac::read(kD3Qwc));
             g_starved = false;
             g_in.clear();
@@ -979,9 +979,9 @@ void stats() {
 
 }
 
-namespace ps2::ipu {
+namespace cttr::machine::ipu {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("ipu");
     s.vec(g_in);
     s.size(g_bit);

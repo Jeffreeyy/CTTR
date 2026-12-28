@@ -5,7 +5,7 @@
 // issue 42). So the thread is made here with a size that does not depend on the system's default.
 // Linux and macOS use pthread_create. Windows uses _beginthreadex with STACK_SIZE_PARAM_IS_A_RESERVATION and NOT pthread_create: the
 // pthread call lives in libwinpthread-1.dll, a file that exists only inside the llvm-mingw folder of the machine that built the
-// program, so a tester's ps2run.exe stopped before main() with "libwinpthread-1.dll was not found" (exit code 0xC0000135) and left no
+// program, so a tester's CTTR.exe stopped before main() with "libwinpthread-1.dll was not found" (exit code 0xC0000135) and left no
 // log at all (public issue 42, lane `nolog`). libc++'s own std::thread uses _beginthreadex as well, so this adds no new DLL.
 #ifdef _WIN32
 #include <process.h>
@@ -20,7 +20,7 @@
 #include <functional>
 #include <utility>
 
-namespace ps2::host {
+namespace cttr::machine::host {
 
 // Windows: after a stack overflow the system runs the program's crash handler on the stack that is left, which is about one page; a
 // handler that needs more (formatting a line, a write) makes the process end without a word. This keeps 128 KB of the calling thread's
@@ -145,4 +145,4 @@ private:
     bool started_ = false;
 };
 
-}  // namespace ps2::host
+}  // namespace cttr::machine::host

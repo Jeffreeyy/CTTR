@@ -15,7 +15,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 namespace {
 
@@ -88,15 +88,15 @@ bool hardware_d3d11(std::string &adapter) {
     return hardware;
 }
 
-}  // namespace ps2::gs::gpu
+}  // namespace cttr::machine::gs::gpu
 
 #else
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 bool hardware_d3d11(std::string &adapter) {
     adapter.clear();
     return false;
 }
-}  // namespace ps2::gs::gpu
+}  // namespace cttr::machine::gs::gpu
 
 #endif

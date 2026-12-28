@@ -1,19 +1,19 @@
 #include "kernel.hpp"
-#include "dispatch_cache.hpp"
 #ifdef CTTR_INTERPRETED_DISC
 #include "disc_labels.hpp"
 #endif
 
 #include "hw.hpp"
 #include "iop/sif.hpp"
-#include "ps2/generated.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/system.hpp"
+#include "guest.hpp"
+#include "ee_runtime.hpp"
+#include "bus.hpp"
+#include "platform/system.hpp"
 
-#include "ps2/state.hpp"
-#include "ps2/pace.hpp"
+#include "platform/state.hpp"
+#include "platform/pace.hpp"
 #include "ipu/ipu.hpp"
-#include "ps2/crash.hpp"
+#include "platform/crash.hpp"
 
 #include <algorithm>
 #include <array>
@@ -26,16 +26,16 @@
 #include <map>
 #include <vector>
 
-namespace ps2::kernel {
+namespace cttr::machine::kernel {
 
 // PS2_TRACE_INTC=1: the EE interrupt side in the log. Off by default; every place that traces tests this one flag.
-// ps2::read_switches() sets it at the start of main(), after the switches of switches.txt are in the environment.
+// cttr::machine::read_switches() sets it at the start of main(), after the switches of switches.txt are in the environment.
 bool g_trace_irq = false;
 
 namespace {
 
 enum Status { kRun = 1, kReady = 2, kWait = 4, kSuspend = 8, kWaitSuspend = 12, kDormant = 16 };
-// kWaitPace: held by the picture pace (ps2/pace.hpp) until the vertical blank in wait_id. On a PS2 the thread would still be
+// kWaitPace: held by the picture pace (platform/pace.hpp) until the vertical blank in wait_id. On a PS2 the thread would still be
 // working, so the game sees it as ready, never as waiting.
 enum WaitType { kWaitNone, kWaitSleep, kWaitSema, kWaitPace };
 
@@ -133,7 +133,7 @@ bool g_reschedule = false;
 std::vector<int> g_pending_alarms;
 std::uint32_t g_vsync_flag = 0, g_vsync_data = 0;
 std::uint32_t g_osd_config = 0;
-// The picture pace (ps2/pace.hpp). A hold that is due is noted here and served at the next safe point (service()), where the
+// The picture pace (platform/pace.hpp). A hold that is due is noted here and served at the next safe point (service()), where the
 // thread's place in its code is exact: the thread that changed the shown buffer, or, for a change made in an interrupt handler,
 // the thread that runs after the handler (-1 until then). g_pace_until is 0 when no hold is due.
 pace::Hold g_pace;
@@ -1447,7 +1447,7 @@ void handle_syscall(Cpu &c, std::uint32_t pc) {
     case 0x64: case 0x68:
         // FlushCache(2) invalidates instructions; (3) invalidates both caches.
         // A rewritten window must be matched again before its native code runs.
-        if (arg(c, 0) == 2 || arg(c, 0) == 3) invalidate_window_instances();
+        if (arg(c, 0) == 2 || arg(c, 0) == 3) refresh_code();
         ret(c, 0);
         break;
     // KSeg0 (0x60), EnableCache (0x61), DisableCache (0x62): cache and segment controls. The numbers are those of
@@ -1593,7 +1593,7 @@ const char *syscall_name(std::uint32_t n) {
 
 }
 
-namespace ps2 {
+namespace cttr::machine {
 
 void syscall(Cpu &c, std::uint32_t pc) {
     ++hw::g_slow_seq;  // a system call is something a waiting loop is not skipped over (hw.cpp, spin_watch)
@@ -1640,13 +1640,13 @@ void set_interrupts(Cpu &c, bool enabled) {
 
 }
 
-namespace ps2::kernel {
+namespace cttr::machine::kernel {
 
 std::function<void()> alarm_action(int id) {
     return [id]() { fire_alarm(id); };
 }
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("eekern");
     if (s.saving() && (g_in_handler || !g_guest_calls.empty())) throw std::runtime_error("the EE is inside an interrupt handler");
     s.map(g_threads);

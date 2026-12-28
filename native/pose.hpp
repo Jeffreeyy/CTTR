@@ -118,7 +118,9 @@ inline Pose snapshot(const unsigned char* ram) {
         else {
             for (unsigned i=0x700000;i<0x850000;++i)
                 if (ram[i]=='a' && read(i)) {offset=i;break;}
-            if (!offset) retry=29;
+            // One snapshot per field. Retry after the same 15 fields
+            // as when both present and vblank captured the scene.
+            if (!offset) retry=14;
         }
     }
     // Carry the phase with the display list. The window can already be

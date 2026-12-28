@@ -13,11 +13,11 @@
 
 #include "../gs.hpp"
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
 
-namespace ps2::gs::gpu::hwcache {
+namespace cttr::machine::gs::gpu::hwcache {
 
 bool g_on = false;
 
@@ -79,7 +79,7 @@ int fmt_class(u32 psm) {
 
 void build_formats() {
     std::vector<u32> t;
-    ps2::gs::swizzle_tables(t);
+    cttr::machine::gs::swizzle_tables(t);
     static const u32 off[8] = {0, 2048, 4096, 8192, 12288, 16384, 20480, 28672};
     static const u32 dims[8][4] = {{64, 32, 8, 8}, {64, 32, 8, 8}, {64, 64, 16, 8}, {64, 64, 16, 8}, {64, 64, 16, 8}, {64, 64, 16, 8}, {128, 64, 16, 16}, {128, 128, 32, 16}};
     for (int c = 0; c < 8; ++c) {
@@ -790,4 +790,4 @@ void report() {
 }
 
 
-} // namespace ps2::gs::gpu::hwcache
+} // namespace cttr::machine::gs::gpu::hwcache

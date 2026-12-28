@@ -15,7 +15,7 @@ import time
 import zipfile
 import zlib
 
-from player import mcformat as mc
+from player import card as mc
 
 ROOT = Path(__file__).resolve().parent
 SAVES = ROOT / "saves"
@@ -108,8 +108,7 @@ def card_files(raw):
 
 
 def make_card(files):
-    items = [("file", name, data) for name, data in checked_files(files).items()]
-    return mc.make_card(time.gmtime(time.time()+9*3600), items=items)
+    return mc.make_card(time.gmtime(time.time()+9*3600), checked_files(files))
 
 
 def digest(files):

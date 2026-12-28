@@ -3,6 +3,7 @@
 
 #include "GS/GSState.h"
 #include "native/hud.hpp"
+#include "native/clash.hpp"
 #include "native/movie.hpp"
 #include "GS/GSDump.h"
 #include "GS/GSGL.h"
@@ -2591,6 +2592,9 @@ void GSState::FlushPrim()
 		// Update scissor, it may have been modified by a previous draw
 		m_env.CTXT[PRIM->CTXT].UpdateScissor();
 		const int height = m_context->scissor.in.height();
+		const GSVector4i original_clip = m_context->scissor.in;
+		const bool mirror = m_context->FRAME.FBW == 10 && cttr::layoutMirror(vtx_buff.buff, vtx_buff.tail,
+			m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, m_context->scissor.in);
 		if (m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && (height == 448 || height == 480))
 		{
 			const auto& output = cttr::view();
@@ -2655,8 +2659,9 @@ void GSState::FlushPrim()
 			}
 		}
 
-		// Skip draw if Z test is enabled, but set to fail all pixels.
-		const bool skip_draw = (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER);
+		// Skip a guaranteed depth failure or the low-resolution clash blur.
+		const bool skip_draw = (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER) ||
+			(PRIM->PRIM == GS_SPRITE && cttr::clashBlur(*m_context, *PRIM));
 		m_quad_check_valid = false;
 		m_quad_check_valid_shuffle = false;
 		m_drawlist.clear();
@@ -2678,6 +2683,8 @@ void GSState::FlushPrim()
 
 		if (!skip_draw)
 			Draw();
+		if (mirror)
+			m_context->scissor.in = original_clip;
 
 		g_perfmon.Put(GSPerfMon::Draw, 1);
 		g_perfmon.Put(GSPerfMon::Prim, idx_buff.tail / GSUtil::GetVertexCount(PRIM->PRIM));

@@ -3,10 +3,10 @@
 #include "overlay.hpp"
 #include "setup.hpp"
 #include "tiles.hpp"
-#include "ps2/hitch.hpp"
-#include "ps2/os.hpp"
-#include "ps2/system.hpp"
-#include "ps2/video.hpp"
+#include "platform/hitch.hpp"
+#include "platform/os.hpp"
+#include "platform/system.hpp"
+#include "platform/video.hpp"
 
 #include <webgpu/webgpu.h>
 #ifndef __EMSCRIPTEN__
@@ -49,11 +49,11 @@
 extern const char kGsShader[];
 extern const char kBlitShader[];
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 void swizzle_tables(std::vector<std::uint32_t> &out);
 }
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 namespace {
 
@@ -309,7 +309,7 @@ void restart() {
     for (int k = 0; k < kKinds; ++k) g_ns[k] = g_cpu[k] = g_calls[k] = 0;
     g_bytes = g_submits = 0;
     g_since = std::chrono::steady_clock::now();
-    g_cpu_since = ps2::hitch::thread_cpu_ms();
+    g_cpu_since = cttr::machine::hitch::thread_cpu_ms();
     post_totals(g_post_ns, g_post_jobs);
 }
 // One line per block: wall ms a vblank, the thread's processor ms a vblank (GetThreadTimes / CLOCK_THREAD_CPUTIME_ID), and per kind of call
@@ -323,7 +323,7 @@ void frame() {
     }
     if (g_frames % g_every) return;
     const double f = g_every, wall = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_since).count() / f;
-    const double thread = (ps2::hitch::thread_cpu_ms() - g_cpu_since) / f, rate = ticks_per_ns();
+    const double thread = (cttr::machine::hitch::thread_cpu_ms() - g_cpu_since) / f, rate = ticks_per_ns();
     double sum = 0, sum_cpu = 0;
     for (int k = 0; k < kKinds; ++k) {
         sum += static_cast<double>(g_ns[k]) / 1e6 / f;
@@ -3807,7 +3807,7 @@ Job &slot() {
     if (!g_state) {
         g_state = new State;
         std::thread(loop).detach();
-        ps2::os::at_exit([] { drain(); });  // the last picture is submitted before the library is torn down
+        cttr::machine::os::at_exit([] { drain(); });  // the last picture is submitted before the library is torn down
     }
     drain();
     return g_state->job;
@@ -4109,7 +4109,7 @@ void submit(WGPUTextureView present_view = nullptr) {
     ensure_capacity();
     const bool card_work = g_live && hw::live_pending();
     if (card_work) hw::live_prepare();
-    if (ps2::hitch::on()) {
+    if (cttr::machine::hitch::on()) {
         for (const Command &c : g_commands) {
             ++g_hitch_now.commands[c.pipeline];
             g_hitch_now.groups[c.pipeline] += static_cast<std::uint64_t>(c.x) * c.y;
@@ -4118,7 +4118,7 @@ void submit(WGPUTextureView present_view = nullptr) {
         ++g_hitch_now.submits;
     }
     // the submit thread takes the writes, finish, submit and present (post above); a present only with its surface texture (present())
-    const bool async = post::enabled() && !g_live && !hwcache::g_on && !ps2::hitch::on() && !g_bench.configured && !hw::g_memlog
+    const bool async = post::enabled() && !g_live && !hwcache::g_on && !cttr::machine::hitch::on() && !g_bench.configured && !hw::g_memlog
         && (!present_view || post::g_present_texture);
     post::g_presented_async = false;
     const bool post_writes = async && post::mode() == 1;
@@ -5067,9 +5067,9 @@ bool drawn_under(const Batch &b, const int rect[4]) {
 }
 
 // PS2_EXACT_SELFTEST=1 (any program will do, no disc): runs sprite_taps and exact_clear on random sprites in 32-bit colour (half the
-// rounds also writing a 32-bit depth buffer that lies over the texture's pages, its words from ps2::gs::address_z32) against a
+// rounds also writing a 32-bit depth buffer that lies over the texture's pages, its words from cttr::machine::gs::address_z32) against a
 // look at every pixel, the way the draw program samples (the float arithmetic of shade_at with and without a fused multiply-add, every sub-sample of the pixel, every tap of
-// the bilinear filter, the wrap modes) and the addresses of ps2::gs::address32, which this code does not share. A sprite that the word sets let join although a pixel reads a word
+// the bilinear filter, the wrap modes) and the addresses of cttr::machine::gs::address32, which this code does not share. A sprite that the word sets let join although a pixel reads a word
 // an earlier sprite of the batch wrote, or a tap outside the range sprite_taps gives, is a failure; a sprite kept out without a shared word is only counted.
 void exact_selftest() {
     std::uint64_t seed = 0x9E3779B97F4A7C15ull;
@@ -5507,7 +5507,7 @@ bool init(Mode m, std::uint32_t wanted_scale) {
     }
     if (const char *scale = std::getenv("PS2_SCALE")) g_scale = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(scale)), 1u, 4u);
     if (wanted_scale) g_scale = std::clamp<std::uint32_t>(wanted_scale, 1u, 4u);
-    ps2::set_video_scale(g_scale);
+    cttr::machine::set_video_scale(g_scale);
     // PS2_SHARP_2D: how upscaled 2D art (text, icons, menus) is filtered, see SHARP in gs.wgsl: 0 plain bilinear, 1 sharp (the
     // default), 2 sharpest
     if (const char *sharp = std::getenv("PS2_SHARP_2D")) g_sharp_2d = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::atoi(sharp)), 0u, 2u);
@@ -5720,7 +5720,7 @@ static bool compile_pipelines() {
         g_raster_mip_ready.store(false, std::memory_order_release);
         g_raster_mip_said.store(false);
         g_raster_mip_thread = new std::thread(build_mip);
-        ps2::os::at_exit(say_mip_line);  // the thread's line is said at the end of the run if no batch had to wait for it
+        cttr::machine::os::at_exit(say_mip_line);  // the thread's line is said at the end of the run if no batch had to wait for it
     }
 #endif
     for (int i = 0; i < kPipelines; ++i) {
@@ -7087,7 +7087,7 @@ bool can_suspend() { return !hw::enabled() && !g_live && !hwcache::g_on && !g_be
 struct PresentLog {
     using Clock = std::chrono::steady_clock;
     bool report = std::getenv("PS2_PRESENT_LOG") != nullptr;
-    bool on = report || ps2::hitch::on();  // PS2_HITCH_LOG times the steps of every picture too
+    bool on = report || cttr::machine::hitch::on();  // PS2_HITCH_LOG times the steps of every picture too
     Clock::time_point since = Clock::now(), mark = since;
     double flush = 0, acquire = 0, submit = 0, present = 0;
     std::uint32_t pictures = 0, same = 0;  // `same`: pictures not presented because nothing changed (SamePicture)
@@ -7211,14 +7211,14 @@ std::uint32_t scale() { return g_scale; }
 void set_scale(std::uint32_t new_scale) {
     new_scale = std::clamp<std::uint32_t>(new_scale, 1u, 4u);
     if (new_scale == g_scale || g_mode == Mode::off || !g_device) {
-        ps2::set_video_scale(g_scale);
+        cttr::machine::set_video_scale(g_scale);
         return;
     }
     // the card path (PS2_GPU_HW=1) holds its own handles to the graphics memory and draws at scale 1 only, and the bench keeps a copy of it:
     // both keep the scale they started with
     if (hw::enabled() || g_live || hwcache::g_on || g_bench.configured) {
         std::fprintf(stderr, "[gpu] the resolution stays %ux: it cannot change while the card path (PS2_GPU_HW) or the bench runs\n", g_scale);
-        ps2::set_video_scale(g_scale);
+        cttr::machine::set_video_scale(g_scale);
         return;
     }
     finish_downloads();
@@ -7230,7 +7230,7 @@ void set_scale(std::uint32_t new_scale) {
     // the depth round trip's copies stay: each knows its scale, so a read still gives the game its bytes and a put-back at the new scale is refused
 
     g_scale = new_scale;
-    ps2::set_video_scale(g_scale);
+    cttr::machine::set_video_scale(g_scale);
     g_copy_words = (1u << 20) * g_scale * g_scale;
     g_field_words = (1u << 19) * g_scale * g_scale;
     tiles::configure(static_cast<int>(g_scale), g_tile, g_strips, g_strip_ratio);
@@ -7271,7 +7271,7 @@ void set_scale(std::uint32_t new_scale) {
         const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
         const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
         const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-        const std::uint32_t blit[8] = {g_last_src.width * g_scale, g_last_src.height * g_scale, current, previous, 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+        const std::uint32_t blit[8] = {g_last_src.width * g_scale, g_last_src.height * g_scale, current, previous, 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), cttr::machine::video_options()};
         wgpuQueueWriteBuffer(g_queue, g_blit_params, 0, blit, sizeof blit);
         ++g_field;
         g_have_previous = true;
@@ -7282,7 +7282,7 @@ void set_scale(std::uint32_t new_scale) {
 }
 
 void apply_pending_scale() {
-    const std::uint32_t wanted = std::clamp<std::uint32_t>(ps2::video_scale(), 1u, 4u);
+    const std::uint32_t wanted = std::clamp<std::uint32_t>(cttr::machine::video_scale(), 1u, 4u);
     if (wanted == g_scale) return;
     // the calling thread (the window's) waits for it either way; with while_busy it takes the window's messages meanwhile (system.hpp)
     if (g_options.while_busy) g_options.while_busy([wanted] { set_scale(wanted); });
@@ -7314,7 +7314,7 @@ void picture_key(const DisplaySource &src, std::uint32_t (&key)[29]) {
     const DisplayOverlay &o = src.overlay;
     const std::uint32_t words[29] = {src.fbp, src.fbw, src.psm, src.dbx, src.dby, src.width, src.height, src.halved ? 1u : 0u, o.active ? 1u : 0u, o.fbp, o.fbw, o.psm, o.dbx, o.dby,
                                      static_cast<std::uint32_t>(o.x), static_cast<std::uint32_t>(o.y), o.width, o.height, g_surface_width, g_surface_height,
-                                     g_options.widescreen ? 1u : 0u, ps2::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
+                                     g_options.widescreen ? 1u : 0u, cttr::machine::video_options(), g_scale, g_overlay.on ? 1u : 0u, g_overlay.x, g_overlay.y, g_overlay.width, g_overlay.height, g_picture_epoch};
     std::memcpy(key, words, sizeof words);
 }
 
@@ -7371,7 +7371,7 @@ bool present(const DisplaySource &src) {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t blit[8] = {src.width * g_scale, src.height * g_scale, current, previous, blend ? 1u : 0u, static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), cttr::machine::video_options()};
     post::drain();  // the last picture is presented before this one's acquire
     std::memcpy(post::g_blit, blit, sizeof blit);  // written by the next submit (its job with the submit thread), before the frame's other writes
     post::g_blit_pending = true;
@@ -7383,7 +7383,7 @@ bool present(const DisplaySource &src) {
     static FakeStatus fake;
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     const auto acquire_from = PresentLog::Clock::now();
-    ps2::hitch::enter_present_stage("waiting for the next screen picture (wgpuSurfaceGetCurrentTexture)");
+    cttr::machine::hitch::enter_present_stage("waiting for the next screen picture (wgpuSurfaceGetCurrentTexture)");
     const bool faked = fake.hit();
     if (faked && !fake.status) std::this_thread::sleep_for(std::chrono::seconds(12));
     if (faked && fake.status) st.status = static_cast<WGPUSurfaceGetCurrentTextureStatus>(fake.status);
@@ -7391,7 +7391,7 @@ bool present(const DisplaySource &src) {
         wt::Scope s(wt::kAcquire);
         wgpuSurfaceGetCurrentTexture(g_surface, &st);
     }
-    ps2::hitch::enter_present_stage(nullptr);
+    cttr::machine::hitch::enter_present_stage(nullptr);
     const double acquire_ms = std::chrono::duration<double, std::milli>(PresentLog::Clock::now() - acquire_from).count();
     if (log.on) log.lap(log.acquire);
     const bool reconfigure = note_acquire(st.status, acquire_ms);
@@ -7404,20 +7404,20 @@ bool present(const DisplaySource &src) {
     }
     WGPUTextureView target = wgpuTextureCreateView(st.texture, nullptr);
     const auto submit_from = PresentLog::Clock::now();
-    ps2::hitch::enter_present_stage("submitting the picture (submit)");
+    cttr::machine::hitch::enter_present_stage("submitting the picture (submit)");
     post::g_present_texture = st.texture;
     submit(target);
     post::g_present_texture = nullptr;
     if (log.on) log.lap(log.submit);
     if (!post::g_presented_async) {  // else the submit thread presents it and releases the texture (post)
 #ifndef __EMSCRIPTEN__
-        ps2::hitch::enter_present_stage("presenting the picture (wgpuSurfacePresent)");
+        cttr::machine::hitch::enter_present_stage("presenting the picture (wgpuSurfacePresent)");
         {
             wt::Scope s(wt::kPresent);
             wgpuSurfacePresent(g_surface);
         }
 #endif
-        ps2::hitch::enter_present_stage(nullptr);
+        cttr::machine::hitch::enter_present_stage(nullptr);
         if (log.on) log.lap(log.present);
         if (const double ms = std::chrono::duration<double, std::milli>(PresentLog::Clock::now() - submit_from).count(); ms > kSlowMs) {
             static unsigned slow = 0;
@@ -7427,13 +7427,13 @@ bool present(const DisplaySource &src) {
         wgpuTextureViewRelease(target);
         wgpuTextureRelease(st.texture);
     }
-    ps2::hitch::enter_present_stage(nullptr);
-    if (ps2::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a picture whose hand-over took long, with the steps of it (docs/hitches.md)
+    cttr::machine::hitch::enter_present_stage(nullptr);
+    if (cttr::machine::hitch::on()) {  // PS2_HITCH_LOG=<ms>: a picture whose hand-over took long, with the steps of it (docs/hitches.md)
         const double f = log.flush - flush0, a = log.acquire - acquire0, s = log.submit - submit0, p = log.present - present0;
-        ps2::hitch::picture_times() = {f, a, s, p};
-        if (f + a + s + p > ps2::hitch::threshold_ms())
+        cttr::machine::hitch::picture_times() = {f, a, s, p};
+        if (f + a + s + p > cttr::machine::hitch::threshold_ms())
             std::fprintf(stderr, "[hitch] hand-over of a picture took %.1f ms: flush %.1f, waiting for the next screen picture %.1f, submit %.1f, present %.1f\n", f + a + s + p, f, a, s, p);
-        if (f + a + s + p > ps2::hitch::threshold_ms()) {
+        if (f + a + s + p > cttr::machine::hitch::threshold_ms()) {
             const HitchWork *pictures[4] = {&g_hitch_now, &g_hitch_before[0], &g_hitch_before[1], &g_hitch_before[2]};
             for (int i = 0; i < 4; ++i) {
                 const HitchWork &w = *pictures[i];
@@ -7571,7 +7571,7 @@ bool present_again() {
     const float sw = static_cast<float>(g_surface_width), sh = static_cast<float>(g_surface_height);
     const float aspect = g_options.widescreen ? 16.0f / 9.0f : 4.0f / 3.0f;
     const float vw = std::min(sw, sh * aspect), vh = vw / aspect;
-    const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), ps2::video_options()};
+    const std::uint32_t tail[3] = {static_cast<std::uint32_t>(vw), static_cast<std::uint32_t>(vh), cttr::machine::video_options()};
     wgpuQueueWriteBuffer(g_queue, g_blit_params, 20, tail, sizeof tail);
     WGPUSurfaceTexture st = WGPU_SURFACE_TEXTURE_INIT;
     wgpuSurfaceGetCurrentTexture(g_surface, &st);
@@ -7749,7 +7749,7 @@ bool resume(std::uint32_t wanted_scale) {
     if (!g_vram || !g_scratch || !g_decoded || !g_readback) return false;
     dec_reset();
     ensure_capacity();
-    ps2::set_video_scale(g_scale);
+    cttr::machine::set_video_scale(g_scale);
     g_mode = g_current_mode = Mode::primary;
     g_suspended = false;
     return true;

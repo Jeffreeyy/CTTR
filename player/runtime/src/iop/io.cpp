@@ -1,16 +1,16 @@
 #include "io.hpp"
 #include "kernel.hpp"
 
-#include "ps2/disc.hpp"
+#include "iso.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <map>
 
-namespace ps2::iop::io {
+namespace cttr::machine::iop::io {
 
 namespace {
 
@@ -55,10 +55,10 @@ std::string device_of(const std::string &path) {
 // Europe; SLPS, SCPS, SLPM, PAPX: Japan; SLKA, SCKA: Korea (K); SLAJ, SCAJ: Asia (H)). A game reads it to pick its language or video mode.
 // Without a disc or a name this tells nothing and the European one stays, as before.
 char disc_region() {
-    const auto cnf = disc::find("SYSTEM.CNF");
+    const auto cnf = disc::image.find("SYSTEM.CNF");
     if (!cnf || cnf->directory || cnf->size == 0 || cnf->size > 65536) return 'E';
     std::vector<std::uint8_t> bytes((cnf->size + disc::kSector - 1) / disc::kSector * disc::kSector);
-    if (!disc::read(cnf->sector, static_cast<std::uint32_t>(bytes.size() / disc::kSector), bytes.data())) return 'E';
+    if (!disc::image.read(cnf->sector, static_cast<std::uint32_t>(bytes.size() / disc::kSector), bytes.data())) return 'E';
     std::string text(bytes.begin(), bytes.begin() + cnf->size);
     for (char &ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     const auto boot = text.find("BOOT2");
@@ -88,7 +88,7 @@ int open(const std::string &path, std::uint32_t flags) {
     const std::string device = device_of(path);
     File f;
     if (device == "cdrom") {
-        const auto entry = disc::find(path);
+        const auto entry = disc::image.find(path);
         if (!entry || entry->directory) return kNoEntry;
         f.sector = entry->sector;
         f.size = entry->size;
@@ -133,7 +133,7 @@ int read(int fd, std::uint8_t *out, std::uint32_t size) {
         const std::uint32_t first = static_cast<std::uint32_t>(start / disc::kSector);
         const std::uint32_t last = static_cast<std::uint32_t>((end + disc::kSector - 1) / disc::kSector);
         std::vector<std::uint8_t> buffer(static_cast<std::size_t>(last - first) * disc::kSector);
-        disc::read(f.sector + first, last - first, buffer.data());
+        disc::image.read(f.sector + first, last - first, buffer.data());
         std::memcpy(out, buffer.data() + (start - static_cast<std::uint64_t>(first) * disc::kSector), n);
     }
     f.position += n;
@@ -157,7 +157,7 @@ std::int64_t seek(int fd, std::int64_t offset, int whence) {
 
 bool stat(const std::string &path, std::uint32_t &mode, std::uint32_t &size) {
     if (device_of(path) != "cdrom") return false;
-    const auto entry = disc::find(path);
+    const auto entry = disc::image.find(path);
     if (!entry) return false;
     mode = entry->directory ? 0x0027u : 0x0017u;
     size = entry->size;
@@ -171,13 +171,13 @@ void reset() {
 
 }
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 // libs.cpp: a guest size that reaches past the end of memory is said (rate-limited), and a fill stays inside the IOP's memory.
 void bad_span(const char *what, std::uint32_t address, std::uint64_t size, const char *outcome);
 void fill_ram(const char *what, std::uint32_t dst, std::uint8_t value, std::uint64_t n);
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
 namespace {
 
@@ -330,9 +330,9 @@ void plan_io_stubs(std::vector<std::pair<std::uint32_t, std::uint32_t>> &moves, 
 
 }
 
-namespace ps2::iop::io {
+namespace cttr::machine::iop::io {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("iopio");
     s.map(g_files, [&s](File &f) {
         s.pod(f.sector);

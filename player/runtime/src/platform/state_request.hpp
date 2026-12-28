@@ -1,6 +1,6 @@
 #pragma once
 
-namespace ps2 {
+namespace cttr::machine {
 
 // Queue a state operation from the UI thread. It runs after generated code has
 // unwound, on the emulation thread. Only one request may be outstanding.

@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace ps2::cost {
+namespace cttr::machine::cost {
 
 enum Part { kSync, kIopRun, kIopExec, kIopJobs, kSpuTick, kSifPump, kDisc, kParts };
 

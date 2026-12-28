@@ -5,11 +5,11 @@
 #include <cstdint>
 #include <string>
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 struct Backend;
 }
 
-namespace ps2::gs::pcsx2 {
+namespace cttr::machine::gs::pcsx2 {
 
 // PCSX2's renderer behind our drawing thread (gs/backend.hpp, wire.cpp).
 const Backend& backend();
@@ -22,10 +22,6 @@ void set_window(Window type, void* display, void* handle, std::uint32_t width, s
 // Where compiled shaders are kept between runs; "" (the default) keeps none.
 void set_cache_folder(std::string folder);
 
-// Serial ("SCUS-97399") and checksum of the game's program: names the folder of replacement textures and goes into dumps. backend()'s
-// open also looks the game up in PCSX2's list of fixes by it (game_list.hpp), so it has to be known before that.
-void set_game(std::string serial, std::uint32_t crc, std::string title);
-
 // Our quick menu or a message over the shown picture (panel.cpp): straight alpha, red in the low byte, its top left corner at x, y in window
 // pixels. nullptr takes it away.
 void set_panel(const std::uint32_t* rgba, std::uint32_t width, std::uint32_t height, std::uint32_t x, std::uint32_t y);
@@ -33,7 +29,7 @@ void set_panel(const std::uint32_t* rgba, std::uint32_t width, std::uint32_t hei
 // The library's messages go to stderr as "[gs] ...": 0 none, 1 errors, 2 warnings, 3 information (the default), 4 more.
 void set_log_level(int level);
 
-}  // namespace ps2::gs::pcsx2
-
 // Opens a renderer by name: "null", "d3d11", "d3d12", "vulkan", "auto". `registers` is the 8 KiB block of the GS's privileged registers.
-extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers);
+bool open_renderer(const char* renderer, std::uint8_t* registers);
+
+} // namespace cttr::machine::gs::pcsx2

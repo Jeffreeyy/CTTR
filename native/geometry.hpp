@@ -25,6 +25,10 @@ struct ReplayMemory {
     }
     void restore() {
         if(first) {first=false;return;}
+        // VSync can leave the last draw to the back buffer pending. Finish
+        // it while its texture and palette are still resident. Restoring
+        // the pages first makes a new countdown glyph sample stale pixels.
+        g_gs_renderer->Flush(GSState::UPLOADDIRTYTEX);
         auto& mem=g_gs_renderer->m_mem;
         // Invalidate only sources and palettes on changed pages. Leave
         // hardware render targets (including the displayed image) alone.
@@ -83,7 +87,7 @@ struct Vertex {
     int next;
 };
 constexpr unsigned slots = 65536;
-static int heads[slots];
+static int heads[slots], uvHeads[slots];
 static std::vector<Vertex> before, after;
 static unsigned mix(unsigned x) {
     x ^= x >> 16;
@@ -94,8 +98,9 @@ static unsigned mix(unsigned x) {
 static void collect(const Frame& frame, std::vector<Vertex>& out) {
     out.clear();
     for (const auto& c : frame.commands) {
-        // The rear-view pass belongs to a different camera.
-        if (frame.pose.race && cttr::world::volumePacket(frame,c)) break;
+        // Only the clash close-up submits more vehicle parts after the
+        // mask. A normal race switches cameras for the rear-view pass.
+        if (frame.pose.race && !frame.pose.merging && cttr::world::volumePacket(frame,c)) break;
         if (c.path != 1 || c.count < 10) continue;
         const Quad* packet = frame.data.data() + c.start;
         const unsigned n = unsigned(packet->half[0] & 0x7fff);
@@ -208,8 +213,8 @@ static void configure() {
     unlocked=uncap;
     paths.clear();
     budget.reset();
-    std::fprintf(stderr,"[display] vsync=%d fifo=%d uncapped=%d\n",int(sync),
-                 int(g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO),int(uncap));
+    std::fprintf(stderr,"[display] vsync=%d fifo=%d uncapped=%d refresh=%d Hz\n",int(sync),
+                 int(g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO),int(uncap),cttr::display::refreshHz);
 }
 static void blendPose(Frame& sample,const cttr::Pose& next,float t) {
     auto& m=sample.pose;
@@ -296,8 +301,7 @@ static std::vector<int> stripSource;
 static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,unsigned newBegin) {
     stripSource.assign(after.size(),-1);
     materials.clear();
-    struct Strip {unsigned first,count;};
-    static std::vector<Strip> sources;
+    static cttr::render::StripIndex sources;
     sources.clear();
     auto visit=[](const auto& vertices,unsigned begin,auto fn) {
         for(unsigned i=0;i<vertices.size();) {
@@ -309,25 +313,11 @@ static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,un
             i+=n;
         }
     };
-    visit(before,oldBegin,[](unsigned i,unsigned n){sources.push_back({i,n});});
+    visit(before,oldBegin,[](unsigned i,unsigned n){
+        sources.add(i,n,before[i].x,before[i].y);
+    });
     visit(after,newBegin,[&](unsigned i,unsigned n) {
-        float best=1e9f;
-        int match=-1;
-        for(auto strip:sources) {
-            if(strip.count!=n) continue;
-            float score=0.f;
-            for(unsigned k:{0u,n/3,2*n/3,n-1}) {
-                const auto& a=before[strip.first+k];
-                const auto& b=after[i+k];
-                float dx=a.x-b.x,dy=a.y-b.y,dz=8192*(a.q/b.q-1);
-                float du=(a.u-b.u)*1600,dv=(a.v-b.v)*1600;
-                float error=dx*dx+dy*dy+dz*dz+du*du+dv*dv;
-                if(!(error<450*450)) {score=1e10f;break;}
-                score+=error;
-                if(score>=best) break;
-            }
-            if(score<best) {best=score;match=int(strip.first);}
-        }
+        const int match=sources.match(before,after,i,n);
         if(match<0) return;
         const size_t mark=materials.size();
         for(unsigned k=0;k<n;++k) {
@@ -389,7 +379,7 @@ static void sampleScenery(Frame& frame,const Vertex& v,const Camera& transform) 
     if (r>.4f && r<2.f) sampleVertex(frame,v,x,y,r,0.f);
 }
 static void subframes(const Frame& next,float start,u32 field) {
-    if(!unlocked || paths.empty()) return;
+    if(!unlocked || paths.empty() || cttr::display::interpolationLimit()!=cttr::display::Interpolation::full) return;
     using Clock=cttr::display::Budget::Clock;
     using Ms=cttr::display::Budget::Duration;
     // Subdivide both motion and wall time. Rendering the whole set in a
@@ -398,7 +388,8 @@ static void subframes(const Frame& next,float start,u32 field) {
     const auto span=budget.deadline-budget.origin;
     cttr::display::due=budget.deadline;
     const double available=budget.remaining(first);
-    const int count=budget.subdivisions(available,start==0.f);
+    const int syncHz=g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO ? cttr::display::refreshHz : 0;
+    const int count=budget.subdivisions(available,start==0.f,syncHz);
     if(cttr::view().trace) std::fprintf(stderr,"[sample] start=%.1f count=%d available=%.2f cost=%.2f\n",start,count,available,budget.cost);
     if(count<2) return;
     static Frame sample;
@@ -470,6 +461,7 @@ static bool interpolate() {
     const bool direct=(race || foot) && previous.pose.fx && current.pose.fx &&
                       !std::strcmp(previous.pose.level,current.pose.level);
     const bool aligned=foot && direct;
+    const bool clash=direct && current.pose.merging;
     if (direct) {
         const auto travel=current.pose.eye-previous.pose.eye;
         if (travel.dot(travel)>64 || current.pose.forward.dot(previous.pose.forward)<.85f ||
@@ -482,37 +474,26 @@ static bool interpolate() {
             if(cttr::world::volumePacket(frame,c)) return c.start;
         return unsigned(frame.data.size());
     };
-    const unsigned actorsBegin=foot ? boundary(current) : 0;
+    const unsigned actorsBegin=foot || clash ? boundary(current) : 0;
     const unsigned oldBegin=aligned ? boundary(previous) : 0;
     const unsigned newBegin=aligned ? actorsBegin : 0;
-    std::fill_n(heads,slots,-1);
-    for (int i=0;i<int(before.size());i++) {
-        auto& a=before[i];
-        if(a.offset<oldBegin) continue;
-        int& bucket=heads[a.key%slots];
-        a.next=bucket;
-        bucket=i;
-    }
-    static std::vector<int> matches;
-    matches.clear();
-    unsigned moved=0, matched=0;
-    for (const auto& b:after) {
-        if(b.offset<newBegin) {matches.push_back(-1);continue;}
-        // Strip restarts and material passes repeat exact vertices.
-        // Reuse the correspondence only for bit-identical attributes.
-        if(matches.size()) {
-            const auto& prev=after[matches.size()-1];
-            if(b.x==prev.x && b.y==prev.y && b.q==prev.q && b.u==prev.u && b.v==prev.v) {
-                int same=matches.back();
-                matches.push_back(same);
-                matched+=same>=0;
-                continue;
-            }
+    if (!clash) {
+        std::fill_n(uvHeads,slots,-1);
+        for (int i=0;i<int(before.size());i++) {
+            auto& a=before[i];
+            if(a.offset<oldBegin) continue;
+            int& bucket=uvHeads[a.key%slots];
+            a.next=bucket;
+            bucket=i;
         }
+    }
+    const bool kartTransforms=race && direct;
+    static cttr::render::SharedMatches kartMatches;
+    auto findMatch=[](const Vertex& b) {
         int best=-1;
         float score=2500.f*2500.f;
         int limit=40;
-        for (int i=heads[b.key%slots]; i>=0 && limit--; i=before[i].next) {
+        for (int i=uvHeads[b.key%slots]; i>=0 && limit--; i=before[i].next) {
             const auto& a=before[i];
             if (a.key!=b.key || std::abs(a.u-b.u)>.001f || std::abs(a.v-b.v)>.001f) continue;
             float depth=(a.q-b.q)/b.q;
@@ -521,8 +502,28 @@ static bool interpolate() {
             float dist=dx*dx+dy*dy+depth*depth*64000000.f;
             if (dist<score) { score=dist; best=i; if(dist==0) break; }
         }
-        matches.push_back(best);
-        if (best>=0) matched++;
+        return best;
+    };
+    static std::vector<int> matches;
+    unsigned moved=0, matched=0;
+    if (!kartTransforms) {
+        matches.clear();
+        for (const auto& b:after) {
+            if(b.offset<newBegin) {matches.push_back(-1);continue;}
+            // Strip restarts and material passes repeat exact vertices.
+            if(!matches.empty()) {
+                const auto& prev=after[matches.size()-1];
+                if(b.x==prev.x && b.y==prev.y && b.q==prev.q && b.u==prev.u && b.v==prev.v) {
+                    const int same=matches.back();
+                    matches.push_back(same);
+                    matched+=same>=0;
+                    continue;
+                }
+            }
+            const int best=findMatch(b);
+            matches.push_back(best);
+            if (best>=0) matched++;
+        }
     }
     if (!direct && matched*2<after.size()) return false;
     Camera camera;
@@ -551,10 +552,11 @@ static bool interpolate() {
         int j=heads[h];
         while(j>=0 && (b.x!=after[j].x || b.y!=after[j].y || (b.z>>5)!=(after[j].z>>5))) j=after[j].next;
         if (j<0) { b.next=heads[h]; heads[h]=i; j=i; }
-        else if (score(b,matches[i])<score(b,matches[j])) matches[j]=matches[i];
+        else if (!kartTransforms && score(b,matches[i])<score(b,matches[j])) matches[j]=matches[i];
         owners[i]=j;
     }
     captureMaterials(owners,oldBegin,newBegin);
+    if (kartTransforms && !clash) kartMatches.reset(owners);
     Camera halfway;
     if (aligned) halfway.fromPoses(current.pose,middle.pose);
     if (foot && !rigid) return false;
@@ -584,7 +586,7 @@ static bool interpolate() {
         // rigid kart through its previous simulation transform, including
         // unmatched vertices. Keep ground geometry on the camera solution.
         bool body=false;
-        if (direct && race && current.pose.count) {
+        if (kartTransforms && current.pose.count) {
             const auto& now=current.pose;
             const auto& old=previous.pose;
             if (i>=packetEnd) {
@@ -610,12 +612,14 @@ static bool interpolate() {
             }
         }
         const int strip=stripSource[owners[i]];
-        int match=body && strip>=0 ? strip : matches[owners[i]];
-        if (race && direct && !body) match=-1;
+        int match=-1;
+        if (!kartTransforms) match=matches[owners[i]];
+        else if (body && !clash) match=strip>=0 ? strip : kartMatches.resolve(owners[i],after,findMatch,score);
         if (foot && b.offset<actorsBegin) match=-1;
-        if (foot && b.offset>actorsBegin && strip>=0) {
-            // Use one trajectory across every copy of a joint, including
-            // strip restarts, face seams and repeated material passes.
+        // A detached panel can move farther than a wheel or driver. Share
+        // one verified strip across its seams, avoiding UV matches to the
+        // other car. Unmatched pieces keep the rigid motion.
+        if (strip>=0 && ((foot && b.offset>actorsBegin) || (clash && (body || b.offset>actorsBegin)))) {
             const auto& a=before[strip];
             ax=a.x; ay=a.y; r=b.q/a.q;
             world=true;
@@ -683,11 +687,17 @@ static void present(u32 field) {
     current.pose=delayed ? queuedPose : live;
     queuedPose=live;
     originals++;
-    // Clash animations split and rebuild both vehicles. Physics poses
-    // cannot describe those pieces or their changing shadow masks.
-    const bool transition=current.pose.merging || previous.pose.merging ||
+    // Phase 3 includes a few ordinary racing frames at either end.
+    // Only switch packet layouts once the close-up is in this list.
+    if (current.pose.merging)
+        current.pose.merging=std::any_of(current.data.rbegin(),current.data.rend(),cttr::clashScissor<Quad>);
+    // Never match a rear-view packet to a newly assembled vehicle.
+    const bool transition=current.pose.merging!=previous.pose.merging ||
                           current.pose.race!=previous.pose.race;
-    if (enabled() && gap && !transition && !previous.data.empty() && interpolate()) {
+    // Finish any pending original above. A low audio reserve means the
+    // producer needs this refresh more than an optional replay does.
+    if (enabled() && gap && !transition && !previous.data.empty() &&
+        cttr::display::interpolationLimit()!=cttr::display::Interpolation::original && interpolate()) {
         replay.begin();
         subframes(current,0.f,field);
         middle.draw(true);

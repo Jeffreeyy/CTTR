@@ -6,13 +6,13 @@
 #include "gs/gs.hpp"
 #include "ipu/ipu.hpp"
 #include "hw.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/os.hpp"
-#include "ps2/system.hpp"
+#include "bus.hpp"
+#include "platform/os.hpp"
+#include "platform/system.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -20,7 +20,7 @@
 #include <cstring>
 #include <vector>
 
-namespace ps2::dmac {
+namespace cttr::machine::dmac {
 
 namespace {
 
@@ -886,9 +886,9 @@ void write(std::uint32_t a, std::uint32_t v) {
 
 }
 
-namespace ps2::dmac {
+namespace cttr::machine::dmac {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     if (!s.loading() && g_vif1_deferred) flush_vif1();
     if (s.loading()) g_vif1_deferred = false;
     s.tag("dmac");

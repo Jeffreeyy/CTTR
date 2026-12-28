@@ -8,14 +8,14 @@
 //           layout), the FAT reached through the indirect FAT (read_fat_cluster, read_fat, lookup_fat), the chains (fat_chain),
 //           folders (path_search, search_directory, _directory) and paths (pathname_split); ps2mc_dir.py for the entry layout
 //           (_dirent_fmt) and the mode bits.
-//   [nr]    this repository's scripts/mcformat.py, which checks a card by the same rules (check_file_system) and found that only the top
+//   [nr]    the upstream card checker (see NOTICE.txt) found that only the top
 //           folder's "." entry holds the entry count: a folder below it takes the count from its entry in the parent. Its checks also
 //           follow ps2sdk's mcman (AFL-2.0), as its docstring says.
 // The numbers: a page has 512 data bytes and 16 spare bytes ([mymc] _calculate_derived: 4 spare bytes per 128); a cluster is two
 // pages; the FAT has one 32-bit entry per allocatable cluster, bit 31 set for "in use", the other 31 bits the next cluster of the
 // chain, 0xFFFFFFFF its last cluster; a folder is a chain of 512-byte entries.
 
-namespace ps2::iop::mcfs {
+namespace cttr::machine::iop::mcfs {
 
 namespace {
 

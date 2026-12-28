@@ -1,17 +1,17 @@
 #pragma once
 
-#include "ps2/cpu.hpp"
-#include "ps2/system.hpp"
+#include "registers.hpp"
+#include "platform/system.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 
 inline constexpr std::uint32_t kMemorySize = 4u << 20;
 
@@ -48,7 +48,7 @@ extern std::uint32_t g_setup_generation;
 std::uint8_t *memory();
 
 void init();
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 void reset();
 void write(std::uint32_t reg, std::uint64_t value);
 void signal(std::uint32_t reg, std::uint64_t value);

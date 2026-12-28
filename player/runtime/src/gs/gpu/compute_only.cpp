@@ -1,7 +1,7 @@
 // The CTTR compute renderer uses the portable path and omits the experimental hardware benchmark.
 #include "hwdraw.hpp"
 
-namespace ps2::gs::gpu::hw {
+namespace cttr::machine::gs::gpu::hw {
 
 bool g_memlog = false;
 void read_switches() {}

@@ -5,6 +5,7 @@ param(
     [string]$Iso = (Join-Path $PSScriptRoot 'ISO/Crash Tag Team Racing (USA).iso'),
     [Parameter(ParameterSetName='Generic', Mandatory)]
     [switch]$Generic,
+    [switch]$NoLaunch,
     [ValidateRange(1,64)][int]$Jobs = 8,
     [Parameter(ParameterSetName='Accelerated')]
     [switch]$Verify
@@ -32,6 +33,7 @@ try {
     $build = "$PSScriptRoot/local/desktop-win"
     if ($Generic) { $build = "$PSScriptRoot/local/desktop-generic" }
     $options = @('player/package.py', '--build', $build, '--jobs', $Jobs)
+    if ($NoLaunch) { $options += '--no-launch' }
     if ($Generic) { $options += '--generic' } else { $options += $Iso }
     $sdl = "$PSScriptRoot/local/desktop-deps/SDL2-2.32.10"
     if (Test-Path -LiteralPath "$sdl/CMakeLists.txt") { $options += @('--sdl', $sdl) }
@@ -40,7 +42,9 @@ try {
     if ($LASTEXITCODE) { throw 'CTTR packaging failed.' }
     & cmake --build $build --parallel $Jobs
     if ($LASTEXITCODE) { throw 'Test build failed.' }
-    & ctest --test-dir $build --output-on-failure
+    $testOptions = @('--test-dir', $build, '--output-on-failure')
+    if ($NoLaunch) { $testOptions += @('-E', '^launch$') }
+    & ctest @testOptions
     if ($LASTEXITCODE) { throw 'CTTR tests failed.' }
     if ($Generic) {
         Write-Host "Interpreter ZIP ready in $build. The accelerated installation is unchanged."

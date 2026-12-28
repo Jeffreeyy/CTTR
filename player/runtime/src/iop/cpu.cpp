@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 alignas(64) std::uint8_t g_ram[kRamSize + 16];
 Cpu g_cpu;

@@ -1,17 +1,17 @@
 #pragma once
 
-#include "ps2/cpu.hpp"
+#include "registers.hpp"
 
 #include <cstdint>
 #include <string>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::vu {
+namespace cttr::machine::vu {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 void reset();
 void run(int unit, std::uint32_t address);

@@ -1,7 +1,7 @@
 #pragma once
 #include <cstdint>
 
-namespace ps2 {
+namespace cttr::machine {
 // Display-only options, independent of emulated GS state and save states.
 // bit 0: edge antialiasing.
 // bit 2: sharp enlargement (cubic plus light contrast-adaptive sharpening), the other two bits are not used with it.

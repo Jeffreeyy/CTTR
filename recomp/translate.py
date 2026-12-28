@@ -14,10 +14,10 @@ TEXT_SIZE = 0x404fc0
 JR_RA = 0x03e00008
 ERET = 0x42000018
 
-# The existing PC controls and widescreen code run at these US instruction
-# sites, including a branch-likely delay slot. Check the original encoding
-# before applying each hook. {original} keeps the instruction after the hook.
+# Check the original US encoding before applying each hook. {original}
+# keeps the instruction, {unwind} exits before it for a scheduler interrupt.
 HOOKS = {
+    0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}{original}'),
     0x21B054: (0xC66D01DC, 'cttr::input::orbit.apply(g_ram,c.r[19].w[0],c.f[0]);{original}'),
     0x21C5F8: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
     0x21C604: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
@@ -28,6 +28,7 @@ HOOKS = {
     0x2D91C0: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D91C0u,c.r[18].w[0],c.f[21]);'),
     0x2D9AC8: (0x46000346, 'c.f[13]=cttr::cameraAspect(c.f[0]);'),
     0x2DABB0: (0x46000306, 'c.f[12]=cttr::input::orbit.lens(c.f[0]);'),
+    0x2F1A00: (0x44040000, 'cttr::mirrorVisibility(c.f[1],c.f[0]);{original}'),
     0x2F25E0: (0xC60E0010, 'c.f[14]=ld32(c.r[16].w[0]+16);cttr::frontLens(g_ram,c.f[13],c.f[14],c.f[15]);'),
     0x30C508: (0xC621005C, 'cttr::prompts::draw.begin(g_ram,c.r[17].w[0]);{original}'),
     0x30C704: (0xC7B50058, 'cttr::prompts::draw.end(g_ram);{original}'),
@@ -142,7 +143,7 @@ def plain(word, pc):
         expected, hook = HOOKS[pc]
         if word != expected:
             raise ValueError(f'Unexpected instruction at PC hook {pc:08X}')
-        return hook.format(original=code)
+        return hook.format(original=code, unwind=f'{{c.pc={pc}u|kUnwind;return;}}')
     return code
 
 
@@ -197,7 +198,7 @@ def page_source(words, entries, base, end, disc_backed=False):
     limit = min(base+PAGE, end)
     start = (base-BASE)//4
     ids = [0]*(PAGE//4)
-    lines = ['#include "guest.hpp"', '#include "ee_mmi.hpp"', 'namespace cttr::recomp {', 'using namespace ps2;',
+    lines = ['#include "guest.hpp"', '#include "ee_mmi.hpp"', 'namespace cttr::recomp {', 'using namespace cttr::machine;',
              'static void run(Cpu& c,Address id,Address depth){', 'switch(id){']
     if any(base <= pc < limit+4 for pc in HOOKS):
         lines.insert(1, '#include "../native/camera.hpp"')

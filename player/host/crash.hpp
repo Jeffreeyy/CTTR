@@ -5,7 +5,7 @@
 // The crash report: when the program itself crashes (an access violation, an illegal instruction, a stack overflow, an abort, an
 // exception nobody caught) it writes a few lines to the log (standard error) that say what happened, in which thread, where in the
 // program (module + offset and the function name read from the program's own symbol table, so the lines make sense on the tester's
-// PC), whether that is game code the live compilers made, and where the game was. Then it calls `after` and lets the system end the
+// PC), and where the game was. Then it calls `after` and lets the system end the
 // program as it would have. Costs nothing while nothing crashes.
 namespace crash {
 

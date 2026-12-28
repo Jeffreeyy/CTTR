@@ -3,13 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::dmac {
+namespace cttr::machine::dmac {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 void reset();
 void stats();

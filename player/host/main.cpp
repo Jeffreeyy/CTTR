@@ -1,10 +1,11 @@
 #include "crash.hpp"
-#include "ps2/crash.hpp"
-#include "ps2/disc.hpp"
+#include "platform/crash.hpp"
+#include "iso.hpp"
 #include "start.hpp"
-#include "ps2/hide_home.hpp"
-#include "ps2/os.hpp"
-#include "ps2/system.hpp"
+#include "vector_runtime.hpp"
+#include "platform/hide_home.hpp"
+#include "platform/os.hpp"
+#include "platform/system.hpp"
 #include "switch_file.hpp"
 #ifdef PS2_GS_PCSX2
 #include "../runtime/src/gs/backend.hpp"
@@ -12,12 +13,7 @@
 #endif
 
 #include "big_stack_thread.hpp"
-#ifdef PS2_WINDOW
 #include "window.hpp"
-#endif
-#ifdef PS2_PROFILE
-#include "profile.hpp"
-#endif
 
 #include <functional>
 #include <algorithm>
@@ -42,10 +38,8 @@
 #if defined(__x86_64__) || defined(__i386__)
 #include <cpuid.h>
 #endif
-#ifdef PS2_WINDOW
 #include <deque>
 #include <mutex>
-#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -61,9 +55,7 @@
 #ifdef __GLIBC__
 #include <execinfo.h>
 #endif
-#ifdef PS2_WINDOW
 #include <fcntl.h>
-#endif
 #endif
 
 #ifndef _WIN32
@@ -86,7 +78,7 @@ unsigned language_number(const std::string &text) {
 
 int usage() {
     std::fprintf(stderr,
-                 "usage: CTTR [image.iso | --choose | --disc image.iso] [--check-iso | --prepare-cache] [--arg text]... [--frames n] [--ntsc] [--misses file]\n"
+                 "usage: CTTR [image.iso | --choose | --disc image.iso] [--check-iso | --prepare-cache] [--arg text]... [--frames n] [--ntsc]\n"
                  "              [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
@@ -96,7 +88,7 @@ int usage() {
 }
 
 #ifdef _WIN32
-// On Windows ps2run is a window (GUI) program, so a double-click or a shortcut opens no console window. Such a program starts
+// On Windows CTTR is a window (GUI) program, so a double-click or a shortcut opens no console window. Such a program starts
 // with no stdout or stderr unless its parent handed it a pipe or a file. This gives the output back where there is one:
 //   - a stream the parent passed (a pipe, a file, NUL: port.sh, report.py, autotests.py, `> log.txt`) is used as it is;
 //   - otherwise the program joins the console of its parent (cmd, PowerShell, Windows Terminal), so the log shows there;
@@ -132,7 +124,6 @@ void connect_output() {
 }
 #endif
 
-#ifdef PS2_WINDOW
 // While a window is open the runner's log (stderr) is kept in two more places: in memory (the last lines go into an F9 report) and
 // in a file, logs\cttr_<date>_<time>.log next to the memory card (the newest 10 are kept). A program started by a double-click or a
 // shortcut has no console, so without the file nobody could read what it said before it crashed. The log still reaches the
@@ -156,7 +147,7 @@ public:
             std::filesystem::create_directories(place, error);
             std::vector<std::filesystem::path> old;
             for (std::filesystem::directory_iterator it(place, error), end; !error && it != end; it.increment(error)) {
-                const std::string name = ps2::os::utf8(it->path().filename());
+                const std::string name = cttr::machine::os::utf8(it->path().filename());
                 if (name.rfind("cttr_", 0) == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, ".log") == 0) old.push_back(it->path());
             }
             std::sort(old.begin(), old.end());
@@ -173,9 +164,9 @@ public:
             // two runs that start in the same second must not share a file
             std::filesystem::path file = place / (std::string("cttr_") + stamp + ".log");
             for (int n = 2; std::filesystem::exists(file, error) && n < 100; ++n) file = place / (std::string("cttr_") + stamp + "_" + std::to_string(n) + ".log");
-            path_ = ps2::os::utf8(file);
+            path_ = cttr::machine::os::utf8(file);
             // "ab": every write goes to the end of the file, so a line written beside the copy thread (write_direct) is never written over
-            file_ = ps2::os::open(path_, "ab");
+            file_ = cttr::machine::os::open(path_, "ab");
         }
         int fds[2];
 #ifdef _WIN32
@@ -203,11 +194,11 @@ public:
 #endif
         read_fd_ = fds[0];
         write_fd_ = fds[1];
-        homes_ = &ps2::os::home_names();  // read now, before a crash handler may need it (it must not allocate)
+        homes_ = &cttr::machine::os::home_names();  // read now, before a crash handler may need it (it must not allocate)
         active_ = true;
         thread_ = std::thread([this] { pump(); });
-        if (!file_) std::fprintf(stderr, "[log] no log file could be made in %s or in the temporary folder: this log is not written to disk\n", ps2::os::utf8(folder).c_str());
-        else if (place != folder) std::fprintf(stderr, "[log] %s cannot be written to; this log is written to %s instead\n", ps2::os::utf8(folder).c_str(), path_.c_str());
+        if (!file_) std::fprintf(stderr, "[log] no log file could be made in %s or in the temporary folder: this log is not written to disk\n", cttr::machine::os::utf8(folder).c_str());
+        else if (place != folder) std::fprintf(stderr, "[log] %s cannot be written to; this log is written to %s instead\n", cttr::machine::os::utf8(folder).c_str(), path_.c_str());
         else std::fprintf(stderr, "[log] this log is also written to %s\n", path_.c_str());
         return true;
     }
@@ -220,9 +211,9 @@ public:
         if (flush(wait_ms)) return;
         if (path_.empty() || !size) return;
         char before = 0;
-        size = ps2::os::hide_home(last, size, *homes_, true, before).out;
+        size = cttr::machine::os::hide_home(last, size, *homes_, true, before).out;
 #ifdef _WIN32
-        const HANDLE h = CreateFileW(ps2::os::path(path_).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        const HANDLE h = CreateFileW(cttr::machine::os::path(path_).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (h == INVALID_HANDLE_VALUE) return;
         DWORD written = 0;
         WriteFile(h, last, static_cast<DWORD>(size), &written, nullptr);
@@ -288,7 +279,7 @@ public:
 
 private:
     // a line of its own that the reader takes out of the stream: it tells flush() that everything before it was handled
-    static constexpr char kMarker[] = "\x1e<ps2run-log-flush>\x1e\n";
+    static constexpr char kMarker[] = "\x1e<CTTR-log-flush>\x1e\n";
     static constexpr std::size_t kRingLines = 600, kHeadLines = 100;
     static constexpr std::size_t kFileLimit = 64u << 20;
 
@@ -306,9 +297,9 @@ private:
     }
 
     void pump() {
-        ps2::crash::enter_thread(ps2::crash::Thread::Log);
+        cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Log);
         char buffer[8192];
-        ps2::crash::test_here("tee");
+        cttr::machine::crash::test_here("tee");
         for (;;) {
 #ifdef _WIN32
             const int n = _read(read_fd_, buffer, sizeof buffer);
@@ -333,7 +324,7 @@ private:
     }
 
     // The player's home folder becomes "~" in everything the copy passes on, writes to the file and keeps in memory (the F9 report
-    // takes its log from there): a log is posted in public, and C:\Users\<name>\... names the player (ps2/hide_home.hpp).
+    // takes its log from there): a log is posted in public, and C:\Users\<name>\... names the player (platform/hide_home.hpp).
     // The pipe may cut a home folder in two, so an end of a piece that may still become one is held back until
     // the next piece decides it, or until a flush or the end of the pipe (`final`). A plain search, no regex: this runs for every piece.
     void take(std::string_view part, bool final) {
@@ -343,7 +334,7 @@ private:
         }
         held_.append(part);
         if (held_.empty()) return;
-        const ps2::os::Hidden r = ps2::os::hide_home(held_.data(), held_.size(), *homes_, final, prev_);
+        const cttr::machine::os::Hidden r = cttr::machine::os::hide_home(held_.data(), held_.size(), *homes_, final, prev_);
         if (r.out) record(std::string_view(held_.data(), r.out));
         held_.erase(0, r.used);
     }
@@ -374,7 +365,7 @@ private:
     int read_fd_ = -1, write_fd_ = -1, saved_ = -1, err_fd_ = 2;
     std::FILE *file_ = nullptr;
     std::string path_;
-    const ps2::os::HomeNames *homes_ = nullptr;
+    const cttr::machine::os::HomeNames *homes_ = nullptr;
     std::string held_;  // the end of the last piece, held back by take()
     char prev_ = 0;     // the last character take() looked at
     std::thread thread_;
@@ -387,7 +378,6 @@ private:
 };
 
 LogTee g_log;
-#endif
 
 // After a crash the card is never written over the card file (the card in memory may be half of a save, or damaged): the newest
 // card, if it changed since the file was last written, goes to "<card>.crash.ps2" beside it. This saves it and puts the line about
@@ -395,7 +385,7 @@ LogTee g_log;
 int crash_card_line(char *line, std::size_t size) {
     const char *where = nullptr;
     int length = 0;
-    switch (ps2::save_memory_card_after_crash(&where)) {
+    switch (cttr::machine::save_memory_card_after_crash(&where)) {
     case 1:
         length = std::snprintf(line, size, "[mc] the card changed less than a second before the crash; that newest card is kept in %s (the card file keeps the last card written normally)\n", where);
         break;
@@ -415,7 +405,7 @@ int crash_card_line(char *line, std::size_t size) {
 //     (crash_card_line, from after_crash).
 // Both then let the system do what it would have done anyway: the program ends.
 BOOL WINAPI on_console_event(DWORD) {
-    ps2::flush_memory_card(true);
+    cttr::machine::flush_memory_card(true);
     return FALSE;
 }
 #else
@@ -437,7 +427,7 @@ void card_helper() {
         if (got < 0 && errno == EINTR) continue;
         return;
     }
-    if (what == 'h') ps2::flush_memory_card(true);
+    if (what == 'h') cttr::machine::flush_memory_card(true);
     else {
         char line[640];
         const int length = crash_card_line(line, sizeof line);
@@ -478,7 +468,6 @@ void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *rep
     const int card_length = 0;  // the helper wrote its line itself
     const char *card = "";
 #endif
-#ifdef PS2_WINDOW
     length = std::min(size, sizeof all - 640);
     std::memcpy(all, report, length);
     if (card_length > 0) {
@@ -486,20 +475,8 @@ void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *rep
         length += static_cast<std::size_t>(card_length);
     }
     g_log.flush_or_write(1500, all, length);
-#else
-    (void)all, (void)length, (void)card;
-#endif
 }
 
-}
-
-// Work done after the window opened and before the game runs: with a window it runs while the window goes on answering (window.cpp,
-// while_window_answers), else here as it is.
-static void while_window_open([[maybe_unused]] bool window, const std::function<void()> &work) {
-#ifdef PS2_WINDOW
-    if (window) return while_window_answers(work);
-#endif
-    work();
 }
 
 // One line about the machine for the log, next to the [gpu] lines: a tester's log then says which processor (and how many cores) the speed
@@ -565,8 +542,8 @@ static std::string short_path(const std::string &text) {
     const auto cut = std::find_if(rest.rbegin(), rest.rend(), separator);
     std::string last = cut == rest.rend() ? rest : std::string(cut.base(), rest.end());
     if (last.empty()) last = rest;  // "/" alone
-    std::string user = ps2::os::env("USERNAME");
-    if (user.empty()) user = ps2::os::env("USER");
+    std::string user = cttr::machine::os::env("USERNAME");
+    if (user.empty()) user = cttr::machine::os::env("USER");
     if (!user.empty() && user.size() == last.size() &&
         std::equal(user.begin(), user.end(), last.begin(), [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); }))
         last = "<user>";
@@ -598,7 +575,7 @@ static std::vector<std::pair<std::string, std::string>> ps2_environment() {
     };
 #ifdef _WIN32
     if (wchar_t *block = GetEnvironmentStringsW()) {
-        for (const wchar_t *at = block; *at; at += std::wcslen(at) + 1) add(ps2::os::utf8(at));
+        for (const wchar_t *at = block; *at; at += std::wcslen(at) + 1) add(cttr::machine::os::utf8(at));
         FreeEnvironmentStringsW(block);
     }
 #else
@@ -616,7 +593,7 @@ static std::vector<std::pair<std::string, std::string>> ps2_environment() {
 static std::vector<std::string> g_switch_lines;
 
 [[maybe_unused]] static void apply_switch_file() {
-    std::filesystem::path file = ps2::os::path(ps2::quick_folder(switch_file::kName));
+    std::filesystem::path file = cttr::machine::os::path(cttr::machine::quick_folder(switch_file::kName));
     if (file.empty()) return;  // a runner without the quick keys has no game folder for it
     std::string shown = switch_file::kName;
     std::error_code error;
@@ -629,7 +606,7 @@ static std::vector<std::string> g_switch_lines;
         shown += ".txt";
     }
     std::string text;
-    std::FILE *f = ps2::os::open(ps2::os::utf8(file), "rb");
+    std::FILE *f = cttr::machine::os::open(cttr::machine::os::utf8(file), "rb");
     if (!f) {
         g_switch_lines.push_back("[switches] could not read " + shown);
         return;
@@ -641,8 +618,8 @@ static std::vector<std::string> g_switch_lines;
     std::string taken, ignored;
     const auto add = [](std::string &list, const std::string &item) { list += (list.empty() ? "" : "; ") + item; };
     for (const auto &[name, value] : parsed.switches) {
-        if (!ps2::os::env(name.c_str()).empty()) add(ignored, name + " (also set outside the file: that one counts)");
-        else if (!ps2::os::set_env(name.c_str(), value)) add(ignored, name + " (the system refused it)");
+        if (!cttr::machine::os::env(name.c_str()).empty()) add(ignored, name + " (also set outside the file: that one counts)");
+        else if (!cttr::machine::os::set_env(name.c_str(), value)) add(ignored, name + " (the system refused it)");
         else taken += (taken.empty() ? "" : " ") + name + "=" + for_log(short_path(value));
     }
     for (const std::string &note : parsed.ignored) add(ignored, note);
@@ -670,28 +647,28 @@ static void log_start_lines(int argc, char **argv) {
 // --frames-dir works too: the pictures are read back here, on the drawing side, at the same frames as in a run with one thread, under the
 // same names (a picture that cannot be shown, such as one while the display is off, is skipped).
 static int run_threads_headless(const std::function<int()> &emulate) {
-    ps2::init_graphics();
-    ps2::g_options.on_vblank = [] { ps2::post_present(); };
-    const std::string pictures = ps2::g_options.frames_dir;
-    ps2::g_options.frames_dir.clear();  // the emulation thread must not read the picture back itself
-    ps2::g_options.sync_pictures = true;
-    ps2::start_render_thread();
+    cttr::machine::init_graphics();
+    cttr::machine::g_options.on_vblank = [] { cttr::machine::post_present(); };
+    const std::string pictures = cttr::machine::g_options.frames_dir;
+    cttr::machine::g_options.frames_dir.clear();  // the emulation thread must not read the picture back itself
+    cttr::machine::g_options.sync_pictures = true;
+    cttr::machine::start_render_thread();
     if (!std::getenv("PS2_NO_VU_THREAD")) {
-        ps2::start_vu_thread();
-        std::thread(ps2::run_vu_thread).detach();
+        cttr::machine::start_vu_thread();
+        std::thread(cttr::machine::run_vu_thread).detach();
     }
     std::atomic<bool> done{false};
     int result = 0;
-    ps2::host::BigStackThread emulation([&] {
+    cttr::machine::host::BigStackThread emulation([&] {
         result = emulate();
         done.store(true);
-        ps2::wake_render_thread();
+        cttr::machine::wake_render_thread();
     });
     const std::function<void(const std::uint32_t *, std::uint32_t, std::uint32_t)> none, save = [&](const std::uint32_t *rgba, std::uint32_t width, std::uint32_t height) {
-        if (!ps2::frame_capture_requested(ps2::picture_frame())) return;
+        if (!cttr::machine::frame_capture_requested(cttr::machine::picture_frame())) return;
         char name[48];
-        std::snprintf(name, sizeof name, "/frame_%05u.ppm", ps2::picture_frame());
-        if (std::FILE *f = ps2::os::open(pictures + name, "wb")) {
+        std::snprintf(name, sizeof name, "/frame_%05u.ppm", cttr::machine::picture_frame());
+        if (std::FILE *f = cttr::machine::os::open(pictures + name, "wb")) {
             std::fprintf(f, "P6\n%u %u\n255\n", width, height);
             for (std::uint32_t i = 0; i < width * height; ++i) {
                 const std::uint8_t px[3] = {static_cast<std::uint8_t>(rgba[i]), static_cast<std::uint8_t>(rgba[i] >> 8), static_cast<std::uint8_t>(rgba[i] >> 16)};
@@ -701,40 +678,40 @@ static int run_threads_headless(const std::function<int()> &emulate) {
         }
     };
     while (!done.load())
-        if (ps2::render_pending(false, pictures.empty() ? none : save, nullptr, 8.0) == ps2::Rendered::idle) ps2::wait_render_work(4);
+        if (cttr::machine::render_pending(false, pictures.empty() ? none : save, nullptr, 8.0) == cttr::machine::Rendered::idle) cttr::machine::wait_render_work(4);
     emulation.join();
 #ifdef PS2_GS_PCSX2
-    ps2::gs::close_backend();
+    cttr::machine::gs::close_backend();
 #endif
     std::fflush(nullptr);
     std::_Exit(result);
 }
 
 // What this program was compiled for, read by host/cpu_check.cpp before anything else runs. Plain constants: nothing to execute.
-extern "C" const int ps2run_compiled_for_avx2, ps2run_compiled_for_fma;
+extern "C" const int cttr_compiled_for_avx2, cttr_compiled_for_fma;
 #ifdef __AVX2__
-const int ps2run_compiled_for_avx2 = 1;
+const int cttr_compiled_for_avx2 = 1;
 #else
-const int ps2run_compiled_for_avx2 = 0;
+const int cttr_compiled_for_avx2 = 0;
 #endif
 #ifdef __FMA__
-const int ps2run_compiled_for_fma = 1;
+const int cttr_compiled_for_fma = 1;
 #else
-const int ps2run_compiled_for_fma = 0;
+const int cttr_compiled_for_fma = 0;
 #endif
 
 int main(int argc, char **argv) {
     // first: what can go wrong from here on is reported (crash::install), and this thread keeps stack for the report
 #ifdef _WIN32
-    ps2::host::reserve_crash_stack();
+    cttr::machine::host::reserve_crash_stack();
 #endif
     crash::install(after_crash);
 #ifndef _WIN32
     start_card_helper();
 #endif
-    ps2::crash::enter_thread(ps2::crash::Thread::Main);
+    cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Main);
 #ifdef PS2_GS_PCSX2
-    ps2::gs::offer(ps2::gs::pcsx2::backend());  // PS2_GS=pcsx2 takes it
+    cttr::machine::gs::offer(cttr::machine::gs::pcsx2::backend());  // PS2_GS=pcsx2 takes it
 #endif
 #ifdef _WIN32
     // The runtime uses short SDL/condition-variable waits; request 1 ms timer granularity for Windows pacing.
@@ -745,7 +722,7 @@ int main(int argc, char **argv) {
     std::vector<char *> utf8_argv;
     int wide_argc = 0;
     if (wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &wide_argc)) {
-        for (int i = 0; i < wide_argc; ++i) utf8_args.push_back(ps2::os::utf8(wide[i]));
+        for (int i = 0; i < wide_argc; ++i) utf8_args.push_back(cttr::machine::os::utf8(wide[i]));
         LocalFree(wide);
         for (std::string &a : utf8_args) utf8_argv.push_back(a.data());
         utf8_argv.push_back(nullptr);
@@ -757,7 +734,6 @@ int main(int argc, char **argv) {
     if (const auto status = request.prepare(argc, argv); status >= 0) return status;
     std::string program;
     std::vector<std::uint8_t> disc_elf;
-#ifdef PS2_WINDOW
     // The log copy starts before anything else that can fail (the arguments, the window, the translation set-up, the disc), so
     // whatever ends the run later leaves a log file behind: the app points a player at it ("Logs are not being created", public
     // issue 42). Only the arguments that say where it goes are read here; main reads them all again below.
@@ -766,128 +742,121 @@ int main(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--window" || a == "--fullscreen") window_run = true;
-            else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
-            else if (a == "--quick-dir" && i + 1 < argc) ps2::g_options.quick_dir = argv[++i];
-            else if (a == "--game-dir" && i + 1 < argc) ps2::g_options.game_dir = argv[++i];
+            else if (a == "--memcard" && i + 1 < argc) cttr::machine::g_options.memcard_path = argv[++i];
+            else if (a == "--quick-dir" && i + 1 < argc) cttr::machine::g_options.quick_dir = argv[++i];
+            else if (a == "--game-dir" && i + 1 < argc) cttr::machine::g_options.game_dir = argv[++i];
         }
         // the switches of switches.txt (that folder is known now), before any switch is read: the log copy's own two come next
         apply_switch_file();
-        // PS2_CRASH_TEST=<thread>:<kind>[:<frame>]: a failure on purpose to look at the crash lines, off unless set (ps2/crash.hpp). Read
+        // PS2_CRASH_TEST=<thread>:<kind>[:<frame>]: a failure on purpose to look at the crash lines, off unless set (platform/crash.hpp). Read
         // after the switch file, so the file can hold it too, and before the log copy starts: its thread ("tee") checks the plan at once.
-        ps2::crash::test_parse(ps2::os::env("PS2_CRASH_TEST").c_str());
+        cttr::machine::crash::test_parse(cttr::machine::os::env("PS2_CRASH_TEST").c_str());
         // PS2_LOG_COPY=1 (a test aid): a headless run keeps the log copy too, so the log file can be tested without a window
-        if (ps2::os::env("PS2_LOG_COPY") == "1") window_run = true;
+        if (cttr::machine::os::env("PS2_LOG_COPY") == "1") window_run = true;
         // PS2_NO_LOG_COPY=1 leaves the log alone (no memory copy, no file): the way back if the pipe is ever in the way
-        if (window_run && ps2::os::env("PS2_NO_LOG_COPY").empty() && g_log.start(ps2::os::path(ps2::quick_folder("logs")))) {
-            ps2::g_options.recent_log = [](std::size_t lines) { return g_log.tail(lines); };
-            ps2::g_options.first_log = [](std::size_t lines) { return g_log.head(lines); };
-            ps2::g_options.on_exit = [] { g_log.stop(); };
-            ps2::os::at_exit([] { g_log.stop(); });  // the window run that returns from main
+        if (window_run && cttr::machine::os::env("PS2_NO_LOG_COPY").empty() && g_log.start(cttr::machine::os::path(cttr::machine::quick_folder("logs")))) {
+            cttr::machine::g_options.recent_log = [](std::size_t lines) { return g_log.tail(lines); };
+            cttr::machine::g_options.first_log = [](std::size_t lines) { return g_log.head(lines); };
+            cttr::machine::g_options.on_exit = [] { g_log.stop(); };
+            cttr::machine::os::at_exit([] { g_log.stop(); });  // the window run that returns from main
         }
     }
-#else
-    ps2::crash::test_parse(ps2::os::env("PS2_CRASH_TEST").c_str());  // as in the block above, a runner without a window
-#endif
     log_start_lines(argc, argv);  // the first lines of the log: the arguments and the PS2_* switches
     // the switches the runtime tests as plain flags, now that switches.txt is in the environment (a global filled when the program loads
     // would miss the file's switches); after the log's first lines, so the [interp] line lands in the log copy too
-    ps2::read_switches();
-    ps2::crash::test_here("main");
+    cttr::machine::read_switches();
+    cttr::machine::crash::test_here("main");
 #ifdef _WIN32
     SetConsoleCtrlHandler(on_console_event, TRUE);
 #endif
 #ifdef _WIN32
-    ps2::os::at_exit([] { timeEndPeriod(1); ps2::flush_memory_card(); });
+    cttr::machine::os::at_exit([] { timeEndPeriod(1); cttr::machine::flush_memory_card(); });
 #else
-    ps2::os::at_exit([] { ps2::flush_memory_card(); });
+    cttr::machine::os::at_exit([] { cttr::machine::flush_memory_card(); });
 #endif
     std::vector<std::string> args(1);
     [[maybe_unused]] bool window = false, fullscreen = false;
     std::string load_path;
     bool no_record = false, patches_given = false;
-    ps2::g_options.disc_program = true;
     for (int i = 0; i < argc; ++i) {
         const std::string a = argv[i];
-        ps2::g_options.command_line += (i ? " " : "") + (a.find_first_of(" \t") == std::string::npos ? a : "\"" + a + "\"");
+        cttr::machine::g_options.command_line += (i ? " " : "") + (a.find_first_of(" \t") == std::string::npos ? a : "\"" + a + "\"");
     }
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--arg" && i + 1 < argc) args.push_back(argv[++i]);
-        else if (a == "--frames" && i + 1 < argc) ps2::g_options.max_frames = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--frames" && i + 1 < argc) cttr::machine::g_options.max_frames = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--ntsc" || a == "--pal") {
-            ps2::g_options.pal = a == "--pal";
-            ps2::g_options.rate_forced = true;
+            cttr::machine::g_options.pal = a == "--pal";
+            cttr::machine::g_options.rate_forced = true;
         }
-        else if (a == "--misses" && i + 1 < argc) ps2::g_options.misses_path = argv[++i];
-        else if (a == "--trace-syscalls") ps2::g_options.trace_syscalls = true;
-        else if (a == "--widescreen") ps2::g_options.widescreen = true;
+        else if (a == "--trace-syscalls") cttr::machine::g_options.trace_syscalls = true;
+        else if (a == "--widescreen") cttr::machine::g_options.widescreen = true;
         else if (a == "--language" && i + 1 < argc) {
             // the language the console is set to, which multi-language discs (Urban Reign PAL: en fr de es it) show their text in
-            ps2::g_options.language = language_number(argv[++i]);
-            if (!ps2::g_options.language) return usage();
+            cttr::machine::g_options.language = language_number(argv[++i]);
+            if (!cttr::machine::g_options.language) return usage();
         }
         else if (a == "--patches" && i + 1 < argc) {
-            if (!ps2::load_patches(argv[++i])) return usage();
+            if (!cttr::machine::load_patches(argv[++i])) return usage();
             patches_given = true;
         }
         else if (a == "--widescreen-patches" && i + 1 < argc) {
-            if (!ps2::load_widescreen_patches(argv[++i])) return usage();
+            if (!cttr::machine::load_widescreen_patches(argv[++i])) return usage();
         }
-        else if (a == "--trace-io") ps2::g_options.trace_io = true;
-        else if (a == "--trace-threads") ps2::g_options.trace_threads = true;
-        else if (a == "--disc" && i + 1 < argc) ps2::g_options.disc_path = argv[++i];
-        else if (a == "--game-dir" && i + 1 < argc) ps2::g_options.game_dir = argv[++i];
-        else if (a == "--memcard" && i + 1 < argc) ps2::g_options.memcard_path = argv[++i];
-        else if (a == "--trace-iop") ps2::g_options.trace_iop_modules = true;
-        else if (a == "--trace-iop-hle") ps2::g_options.trace_iop_hle = true;
-        else if (a == "--frames-dir" && i + 1 < argc) ps2::g_options.frames_dir = argv[++i];
-        else if (a == "--frame-at" && i + 1 < argc) ps2::g_options.frame_capture_frames.push_back(std::strtoull(argv[++i], nullptr, 10));
+        else if (a == "--trace-io") cttr::machine::g_options.trace_io = true;
+        else if (a == "--trace-threads") cttr::machine::g_options.trace_threads = true;
+        else if (a == "--disc" && i + 1 < argc) cttr::machine::g_options.disc_path = argv[++i];
+        else if (a == "--game-dir" && i + 1 < argc) cttr::machine::g_options.game_dir = argv[++i];
+        else if (a == "--memcard" && i + 1 < argc) cttr::machine::g_options.memcard_path = argv[++i];
+        else if (a == "--trace-iop") cttr::machine::g_options.trace_iop_modules = true;
+        else if (a == "--trace-iop-hle") cttr::machine::g_options.trace_iop_hle = true;
+        else if (a == "--frames-dir" && i + 1 < argc) cttr::machine::g_options.frames_dir = argv[++i];
+        else if (a == "--frame-at" && i + 1 < argc) cttr::machine::g_options.frame_capture_frames.push_back(std::strtoull(argv[++i], nullptr, 10));
         else if (a == "--press" && i + 1 < argc) {
-            ps2::Press press;
-            if (!ps2::parse_press(argv[++i], press)) return usage();
-            ps2::g_options.presses.push_back(press);
+            cttr::machine::Press press;
+            if (!cttr::machine::parse_press(argv[++i], press)) return usage();
+            cttr::machine::g_options.presses.push_back(press);
         }
         else if (a == "--axis" && i + 1 < argc) {
-            ps2::AxisPress press;
-            if (!ps2::parse_axis(argv[++i], press)) return usage();
-            ps2::g_options.axis_presses.push_back(press);
+            cttr::machine::AxisPress press;
+            if (!cttr::machine::parse_axis(argv[++i], press)) return usage();
+            cttr::machine::g_options.axis_presses.push_back(press);
         }
-#ifdef PS2_WINDOW
         else if (a == "--window") window = true;
         else if (a == "--fullscreen") window = fullscreen = true;
-#endif
-        else if (a == "--frame-every" && i + 1 < argc) ps2::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
+        else if (a == "--frame-every" && i + 1 < argc) cttr::machine::g_options.frame_every = static_cast<std::uint32_t>(std::strtoul(argv[++i], nullptr, 10));
         else if (a == "--save-state" && i + 1 < argc) {
             const std::string spec = argv[++i];
             const auto colon = spec.find(':');
             if (colon == std::string::npos) return usage();
-            ps2::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
-            ps2::g_options.save_state_path = spec.substr(colon + 1);
+            cttr::machine::g_options.save_state_frame = std::strtoull(spec.substr(0, colon).c_str(), nullptr, 10);
+            cttr::machine::g_options.save_state_path = spec.substr(colon + 1);
         }
         else if (a == "--load-state" && i + 1 < argc) load_path = argv[++i];
-        else if (a == "--record" && i + 1 < argc) ps2::g_options.record_path = argv[++i];
+        else if (a == "--record" && i + 1 < argc) cttr::machine::g_options.record_path = argv[++i];
         else if (a == "--no-record") no_record = true;
-        else if (a == "--replay" && i + 1 < argc) ps2::g_options.replay_path = argv[++i];
-        else if (a == "--replay-continue") ps2::g_options.replay_continue = true;
-        else if (a == "--rtc" && i + 1 < argc) ps2::g_options.rtc_epoch = std::strtoull(argv[++i], nullptr, 10);
-        else if (a == "--quick-dir" && i + 1 < argc) ps2::g_options.quick_dir = argv[++i];
+        else if (a == "--replay" && i + 1 < argc) cttr::machine::g_options.replay_path = argv[++i];
+        else if (a == "--replay-continue") cttr::machine::g_options.replay_continue = true;
+        else if (a == "--rtc" && i + 1 < argc) cttr::machine::g_options.rtc_epoch = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--quick-dir" && i + 1 < argc) cttr::machine::g_options.quick_dir = argv[++i];
         else return usage();
     }
     // A 16:9 picture that comes with a patch list but with no words of its own to switch is built into the game (Options::widescreen_built).
-    ps2::g_options.widescreen_built = ps2::g_options.widescreen && patches_given && ps2::g_options.wide_patches.empty();
-    if (ps2::g_options.widescreen_built) std::fprintf(stderr, "[wide] the 16:9 picture comes with this game's patches: the widescreen switch is off\n");
-    std::sort(ps2::g_options.frame_capture_frames.begin(), ps2::g_options.frame_capture_frames.end());
-    ps2::g_options.frame_capture_frames.erase(
-        std::unique(ps2::g_options.frame_capture_frames.begin(), ps2::g_options.frame_capture_frames.end()),
-        ps2::g_options.frame_capture_frames.end());
+    cttr::machine::g_options.widescreen_built = cttr::machine::g_options.widescreen && patches_given && cttr::machine::g_options.wide_patches.empty();
+    if (cttr::machine::g_options.widescreen_built) std::fprintf(stderr, "[wide] the 16:9 picture comes with this game's patches: the widescreen switch is off\n");
+    std::sort(cttr::machine::g_options.frame_capture_frames.begin(), cttr::machine::g_options.frame_capture_frames.end());
+    cttr::machine::g_options.frame_capture_frames.erase(
+        std::unique(cttr::machine::g_options.frame_capture_frames.begin(), cttr::machine::g_options.frame_capture_frames.end()),
+        cttr::machine::g_options.frame_capture_frames.end());
 
     {
-        if (ps2::g_options.disc_path.empty()) return usage();
-        if (!ps2::disc::open(ps2::g_options.disc_path)) {
-            return request.fail("Cannot open this disc image. Select the US CTTR ISO with --choose.");
+        if (cttr::machine::g_options.disc_path.empty()) return usage();
+        if (!cttr::machine::disc::image.open(cttr::machine::os::path(cttr::machine::g_options.disc_path))) {
+            return request.fail("Invalid PS2 disc image. Select a readable US CTTR ISO with --choose.");
         }
         std::string why;
-        if (!ps2::disc::read_boot_elf(program, disc_elf, why)) {
+        if (!cttr::machine::disc::image.boot(program, disc_elf, why)) {
             return request.fail("Invalid PS2 disc image. " + why);
         }
         if (!request.accept(program, disc_elf)) return 1;
@@ -901,79 +870,63 @@ int main(int argc, char **argv) {
         std::replace(name.begin(), name.end(), '\\', '/');
         name = name.substr(name.find_last_of("/:") + 1);
         name = name.substr(0, name.find(';'));
-        ps2::g_options.program_path = ps2::os::utf8(ps2::os::path(ps2::g_options.game_dir) / ps2::os::path(name));
+        cttr::machine::g_options.program_path = cttr::machine::os::utf8(cttr::machine::os::path(cttr::machine::g_options.game_dir) / cttr::machine::os::path(name));
         std::fprintf(stderr, "[elf] read %s from disc (%zu bytes)\n", program.c_str(), disc_elf.size());
     }
 
-#ifdef PS2_WINDOW
-#ifdef PS2_GS_PCSX2
-    ps2::gs::pcsx2::set_game("SLUS-21191", 0, "");
-#endif
     if (window && !open_window(fullscreen)) return 1;
-    if (window) ps2::crash::enter_thread(ps2::crash::Thread::Gpu);  // this thread shows the pictures from now on
-#endif
+    if (window) cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Gpu);  // this thread shows the pictures from now on
     register_generated_code();
+    cttr::vectors::record_to(cttr::machine::os::path(cttr::machine::os::env("PS2_VU0_RECORD")),
+                             cttr::machine::os::path(cttr::machine::os::env("PS2_VU_RECORD")));
     register_generated_vu();
     const auto emulate = [&]() -> int {
-        ps2::crash::enter_thread(ps2::crash::Thread::Game);  // the emulation thread (named again in ps2::run, the same name)
-        ps2::crash::test_here("emu");
+        cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Game);  // the emulation thread (named again in cttr::machine::run, the same name)
+        cttr::machine::crash::test_here("emu");
         std::uint32_t entry = 0;
-        const bool loaded = ps2::load_elf(disc_elf, entry);
+        const bool loaded = cttr::machine::load_elf(disc_elf, entry);
         if (!loaded) {
             std::fprintf(stderr, "cannot load %s\n", program.c_str());
             return 1;
         }
         // Release the temporary disc buffer once the segments are in EE RAM.
         std::vector<std::uint8_t>().swap(disc_elf);
-        ps2::boot(entry, args);
+        cttr::machine::boot(entry, args);
         if (load_path == "newest") {  // the newest quick save (F5) of this game
-            load_path = ps2::quick_newest_state();
+            load_path = cttr::machine::quick_newest_state();
             if (load_path.empty()) std::fprintf(stderr, "[state] there is no quick save yet: starting from the beginning\n");
         }
-        if (!load_path.empty() && !ps2::load_state(load_path)) return 1;
-        ps2::g_options.load_state_path = load_path;
+        if (!load_path.empty() && !cttr::machine::load_state(load_path)) return 1;
+        cttr::machine::g_options.load_state_path = load_path;
         // A window run records the pad (docs/replay.md) unless PS2_RECORD=0 or --no-record; a replay never records.
-        const bool replaying = !ps2::g_options.replay_path.empty();
-        ps2::g_options.auto_record = window && !no_record && !replaying && ps2::os::env("PS2_RECORD") != "0";
+        const bool replaying = !cttr::machine::g_options.replay_path.empty();
+        cttr::machine::g_options.auto_record = window && !no_record && !replaying && cttr::machine::os::env("PS2_RECORD") != "0";
         if (replaying) {
-            if (!ps2::replay_begin()) return 5;
+            if (!cttr::machine::replay_begin()) return 5;
         } else {
-            ps2::record_begin_run();
+            cttr::machine::record_begin_run();
         }
-#ifdef PS2_PROFILE
-        const char *profile = std::getenv("PS2_PROFILE");
-        const char *profile_from = std::getenv("PS2_PROFILE_FROM");
-        if (profile) start_profile(profile_from ? std::strtoull(profile_from, nullptr, 10) : 0);
-        const int result = ps2::run();
-        if (profile) write_profile(profile);
-        ps2::flush_memory_card();
-        if (ps2::replay_active()) return ps2::replay_status();
-        return result;
-#else
         // run() ends however the game ends: the window was closed, --frames was reached, the program quit or stopped (halt)
-        const int result = ps2::run();
-        ps2::flush_memory_card();  // a save in the last 50 frames is not written by the usual timer yet
-        if (ps2::replay_active()) return ps2::replay_status();  // 0 same to the end, 3 another way, 4 the game ended early, 5 wrong start
+        const int result = cttr::machine::run();
+        cttr::machine::flush_memory_card();  // a save in the last 50 frames is not written by the usual timer yet
+        if (cttr::machine::replay_active()) return cttr::machine::replay_status();  // 0 same to the end, 3 another way, 4 the game ended early, 5 wrong start
         return result;
-#endif
     };
-#ifdef PS2_WINDOW
     if (window) {
         log_machine();
-        return ps2::os::end_of_run(run_window(emulate));
+        return run_window(emulate);
     }
-#endif
     // PS2_THREADS=1: a headless run with the three threads of a window run (emulation, vector units, drawing) so that replays and
     // tests can cover the path a player's window takes (docs/sh2.md).
-    if (ps2::os::env("PS2_THREADS") == "1") {
+    if (cttr::machine::os::env("PS2_THREADS") == "1") {
         log_machine();
         return run_threads_headless(emulate);
     }
 #ifdef PS2_GS_PCSX2
     const int result = emulate();
-    ps2::gs::close_backend();  // PCSX2's renderer lets go of its device before the live translations are stopped
-    return ps2::os::end_of_run(result);
+    cttr::machine::gs::close_backend();
+    return result;
 #else
-    return ps2::os::end_of_run(emulate());  // the live translations' threads stop before the program's globals go
+    return emulate();
 #endif
 }

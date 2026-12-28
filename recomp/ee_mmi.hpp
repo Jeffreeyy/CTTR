@@ -3,15 +3,15 @@
 // Emotion Engine integer and multimedia operations shared by the CTTR
 // translator and the live decoder. The CPU header supplies only register
 // storage. Evaluate whole vectors before writing a potentially aliased rd.
-#include "ps2/cpu.hpp"
+#include "registers.hpp"
 
 #include <bit>
 #include <cstdint>
 #include <initializer_list>
 
 namespace cttr::mmi {
-using ps2::Cpu;
-using ps2::Reg128;
+using cttr::machine::Cpu;
+using cttr::machine::Reg128;
 using In = const Reg128 &;
 
 // Each pipeline holds two sign-extended words, even for unsigned products.
@@ -190,10 +190,10 @@ inline void pmaxw(Reg128 &d, In a, In b) { d.sw4 = __builtin_elementwise_max(a.s
 inline void pminh(Reg128 &d, In a, In b) { d.sh8 = __builtin_elementwise_min(a.sh8, b.sh8); }
 inline void pminw(Reg128 &d, In a, In b) { d.sw4 = __builtin_elementwise_min(a.sw4, b.sw4); }
 inline void pabsh(Reg128 &d, In b) {
-    d.sh8 = __builtin_elementwise_max(b.sh8, __builtin_elementwise_sub_sat(ps2::s16x8{}, b.sh8));
+    d.sh8 = __builtin_elementwise_max(b.sh8, __builtin_elementwise_sub_sat(cttr::machine::s16x8{}, b.sh8));
 }
 inline void pabsw(Reg128 &d, In b) {
-    d.sw4 = __builtin_elementwise_max(b.sw4, __builtin_elementwise_sub_sat(ps2::s32x4{}, b.sw4));
+    d.sw4 = __builtin_elementwise_max(b.sw4, __builtin_elementwise_sub_sat(cttr::machine::s32x4{}, b.sw4));
 }
 
 inline void pand(Reg128 &d, In a, In b) { d.ud2 = a.ud2 & b.ud2; }

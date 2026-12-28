@@ -1,10 +1,10 @@
 #include "kernel.hpp"
 #include "sif.hpp"
 
-#include "ps2/disc.hpp"
+#include "iso.hpp"
 
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -13,7 +13,7 @@
 #include <map>
 #include <memory>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 // libs.cpp: a guest size that reaches past the end of memory is said there (rate-limited).
 void bad_span(const char *what, std::uint32_t address, std::uint64_t size, const char *outcome);
@@ -145,7 +145,7 @@ void write_clock(std::uint32_t p) {
 }
 
 std::vector<std::uint8_t> read_disc_file(const std::string &path) {
-    const auto entry = disc::find(path);
+    const auto entry = disc::image.find(path);
     if (!entry || entry->directory) return {};
     // The size comes from the image: a damaged one can say almost 4 GiB, which would wrap the sector count below and then grow the
     // vector to 4 GiB. What is read whole is a module or a small text file; the IOP has 2 MiB of memory.
@@ -155,7 +155,7 @@ std::vector<std::uint8_t> read_disc_file(const std::string &path) {
         return {};
     }
     std::vector<std::uint8_t> data((entry->size + disc::kSector - 1) / disc::kSector * disc::kSector);
-    disc::read(entry->sector, static_cast<std::uint32_t>(data.size() / disc::kSector), data.data());
+    disc::image.read(entry->sector, static_cast<std::uint32_t>(data.size() / disc::kSector), data.data());
     data.resize(entry->size);
     return data;
 }
@@ -172,7 +172,6 @@ bool start_read(std::uint32_t lsn, std::uint32_t sectors, std::uint32_t buffer, 
     g_cd.read_lsn = lsn;
     g_cd.read_thread = trace_thread();
     g_cd.read_next = lsn + sectors;
-    disc::ready(lsn, sectors);
     schedule(g_cd.read_start + read_cycles(sectors), Job{kJobCdRead, lsn, sectors, buffer});
     return true;
 }
@@ -189,12 +188,8 @@ void install_cdvd() {
             finish_read(4);  // SCECdFuncSeek
             return;
         }
-        if (!disc::ready(j.a, j.b)) {
-            schedule(now() + usec_to_cycles(1000), j);
-            return;
-        }
         std::vector<std::uint8_t> data(static_cast<std::size_t>(j.b) * disc::kSector);
-        disc::read(j.a, j.b, data.data());
+        disc::image.read(j.a, j.b, data.data());
         for (std::size_t i = 0; i < data.size(); ++i) write8(j.c + static_cast<std::uint32_t>(i), data[i]);
         finish_read(1);  // SCECdFuncRead
     });
@@ -234,7 +229,6 @@ void install_cdvd() {
             g_cd.read_lsn = lsn;
             g_cd.read_thread = trace_thread();
             g_cd.read_next = lsn;
-            disc::ready(lsn, 1);
             schedule(now() + std::max<std::uint64_t>(usec_to_cycles(400), far), Job{kJobCdRead, lsn, 0, 0, kSeekJob});
             c.r[2] = 1;
         }
@@ -250,7 +244,7 @@ void install_cdvd() {
     });
     def("cdvdman", 10, "sceCdSearchFile", [](Cpu &c) {
         const std::string name = ram_string(arg(c, 1), 256);
-        const auto entry = disc::find(name);
+        const auto entry = disc::image.find(name);
         if (!entry) { c.r[2] = 0; return; }
         const std::uint32_t p = arg(c, 0);
         write32(p, entry->sector);
@@ -394,7 +388,7 @@ void install_cdvd() {
         if (error) write32(error, 0);
         if (!g_st.active || sectors == 0 || (dst & 0x1FFFFFFFu) >= kRamSize) { c.r[2] = 0; return; }
         std::vector<std::uint8_t> data(static_cast<std::size_t>(sectors) * disc::kSector);
-        disc::read(g_st.position, sectors, data.data());
+        disc::image.read(g_st.position, sectors, data.data());
         for (std::size_t i = 0; i < data.size(); ++i) write8(dst + static_cast<std::uint32_t>(i), data[i]);
         g_st.position += sectors;
         c.r[2] = sectors;
@@ -402,14 +396,12 @@ void install_cdvd() {
     def("cdvdman", 58, "sceCdStSeek", [](Cpu &c) {
         if (trace_cd()) std::fprintf(stderr, "[cd] StSeek %u (was at %u)\n", arg(c, 0), g_st.position);
         g_st.position = arg(c, 0);
-        disc::ready(g_st.position, g_st.buffer_sectors ? g_st.buffer_sectors : 16u);
         c.r[2] = 1;
     });
     def("cdvdman", 59, "sceCdStStart", [](Cpu &c) {
         if (trace_cd()) std::fprintf(stderr, "[cd] StStart %u (was at %u)\n", arg(c, 0), g_st.position);
         g_st.position = arg(c, 0);
         g_st.active = true;
-        disc::ready(g_st.position, g_st.buffer_sectors ? g_st.buffer_sectors : 16u);
         c.r[2] = 1;
     });
     def("cdvdman", 60, "sceCdStStat", [](Cpu &c) {
@@ -427,18 +419,17 @@ void install_cdvd() {
     def("cdvdman", 77, "sceCdStSeekF", [](Cpu &c) {
         if (trace_cd()) std::fprintf(stderr, "[cd] StSeekF %u (was at %u)\n", arg(c, 0), g_st.position);
         g_st.position = arg(c, 0);
-        disc::ready(g_st.position, g_st.buffer_sectors ? g_st.buffer_sectors : 16u);
         c.r[2] = 1;
     });
     def("cdvdman", 78, "sceCdPOffCallback", [](Cpu &c) { c.r[2] = 0; });
     def("cdvdman", 83, "sceCdReadDvdDualInfo", [](Cpu &c) {
-        write32(arg(c, 0), disc::layer1_start() ? 1u : 0u);
-        write32(arg(c, 1), disc::layer1_start());
+        write32(arg(c, 0), 0u  /* single-layer US disc */);
+        write32(arg(c, 1), 0u);
         c.r[2] = 1;
     });
     def("cdvdman", 84, "sceCdLayerSearchFile", [](Cpu &c) {  // (file, path, layer)
         const std::string name = ram_string(arg(c, 1), 256);
-        const auto entry = disc::find(name, static_cast<int>(arg(c, 2)));
+        const auto entry = disc::image.find(name);
         if (!entry) { c.r[2] = 0; return; }
         write32(arg(c, 0), entry->sector);
         write32(arg(c, 0) + 4, entry->size);
@@ -472,7 +463,7 @@ std::int32_t load_module(const std::string &path, const std::string &args, std::
     if (data.empty() && lower.rfind("rom0:", 0) != 0) {
         // one word more for the log: a file that is not on the disc (a wrong name, or an image that lacks it) is not the same problem as
         // one that is there but has no bytes (a damaged image), and a name that is not a disc path (cdrom...) is read from nowhere
-        const auto entry = lower.rfind("cdrom", 0) == 0 ? disc::find(path) : std::nullopt;
+        const auto entry = lower.rfind("cdrom", 0) == 0 ? disc::image.find(path) : std::nullopt;
         const char *why = lower.rfind("cdrom", 0) != 0 ? "not a disc path" : !entry || entry->directory ? "file not found" : entry->size == 0 ? "file is empty" : "file could not be read";
         std::fprintf(stderr, "[iop] cannot read module %s: %s\n", path.c_str(), why);
     }
@@ -481,9 +472,9 @@ std::int32_t load_module(const std::string &path, const std::string &args, std::
 
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
-void cdvd_state(ps2::state::Stream &s) {
+void cdvd_state(cttr::machine::state::Stream &s) {
     s.tag("cdvd");
     s.pod(g_cd.busy);
     s.pod(g_cd.callback);

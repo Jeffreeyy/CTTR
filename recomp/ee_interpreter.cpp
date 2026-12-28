@@ -3,7 +3,6 @@
 #include "ee_decode.hpp"
 #include "ee_runtime.hpp"
 #include "guest.hpp"
-#include "ps2/system.hpp"
 #ifdef CTTR_INTERPRETED_DISC
 #include "disc_labels.hpp"
 #endif
@@ -17,7 +16,7 @@
 
 namespace cttr::ee {
 namespace {
-using namespace ps2;
+using namespace cttr::machine;
 using enum Op;
 
 struct Statistics {
@@ -34,7 +33,7 @@ void charge(Cpu &c, uint32_t count) {
 Instruction fetch(uint32_t pc) {
     // Always fetch the live word. A write to the same PC and a cache
     // collision both force a new decode. Branch targets remain PC-relative.
-    const auto word = recomp::read_guest<uint32_t>(pc);
+    const auto word = read_memory<uint32_t>(pc);
     static std::array<Instruction, 4096> cache{};
     auto &item = cache[(word ^ (word >> 12) ^ (word >> 24)) & 4095];
     if (item.word != word || item.op == Invalid) item = decode(word);
@@ -52,7 +51,7 @@ struct Boundaries {
 
     void refresh(uint32_t base) {
         const auto now = frame_count();
-        const auto published = modules_epoch();
+        const auto published = code_epoch();
         if (now == frame && published == epoch) return;
         frame = now;
         epoch = published;
@@ -83,7 +82,7 @@ struct Region {
 #ifdef CTTR_INTERPRETED_DISC
         if (cttr::disc::in_text(pc)) return cttr::disc::entry(pc);
 #endif
-        const auto published = modules_epoch();
+        const auto published = code_epoch();
         if ((pc & ~(page_size - 1)) != base || epoch != published) {
             base = pc & ~(page_size - 1);
             epoch = published;

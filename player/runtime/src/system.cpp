@@ -1,6 +1,5 @@
 #include "dmac.hpp"
 #include "native/slot_ui.hpp"
-#include "dispatch_cache.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
@@ -17,19 +16,19 @@
 #include "iop/spu2.hpp"
 #include "ipu/ipu.hpp"
 #include "program.hpp"
-#include "ps2/crash.hpp"
-#include "ps2/disc.hpp"
+#include "platform/crash.hpp"
+#include "iso.hpp"
 #include "kernel.hpp"
 #include "load_stats.hpp"
-#include "ps2/generated.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/hide_home.hpp"
-#include "ps2/os.hpp"
-#include "ps2/pace.hpp"
-#include "ps2/state.hpp"
-#include "ps2/state_request.hpp"
-#include "ps2/system.hpp"
-#include "ps2/video.hpp"
+#include "guest.hpp"
+#include "bus.hpp"
+#include "platform/hide_home.hpp"
+#include "platform/os.hpp"
+#include "platform/pace.hpp"
+#include "platform/state.hpp"
+#include "platform/state_request.hpp"
+#include "platform/system.hpp"
+#include "platform/video.hpp"
 #include "native/title_prompt.hpp"
 
 #ifdef __EMSCRIPTEN__
@@ -64,7 +63,7 @@
 #include <vector>
 #endif
 
-namespace ps2 {
+namespace cttr::machine {
 
 Cpu g_cpu;
 Options g_options;
@@ -388,91 +387,6 @@ void path1_vblank_hand_on();
 void vblank() {
     ++g_frames;
     crash::test_poll(crash::Thread::Game);
-    // Offline EE cache preparation: capture only explicitly requested frames.
-    // Disabled for normal runs; the filenames retain the frame and address so
-    // a headless preparer can associate each image with the scripted input.
-    static const auto aot_capture = [] {
-        struct Config {
-            std::string dir;
-            std::vector<std::uint64_t> frames;
-            std::vector<std::uint32_t> bases;
-        } config;
-        config.dir = os::env("PS2_CAPTURE_AOT_DIR");
-        const std::string list = os::env("PS2_CAPTURE_AOT_FRAMES");
-        const std::string base_list = os::env("PS2_CAPTURE_AOT_BASES");
-        if (config.dir.empty() || list.empty() || base_list.empty()) return config;
-        const auto parse_list = [](const std::string &text, bool addresses, auto &output) {
-            std::size_t at = 0;
-            while (at < text.size()) {
-                const std::size_t next = text.find(',', at);
-                const std::string token = text.substr(at, next == std::string::npos ? next : next - at);
-                const char *digits = token.c_str();
-                int radix = 10;
-                if (addresses && token.size() > 2 && token[0] == '0' &&
-                    (token[1] == 'x' || token[1] == 'X')) {
-                    digits += 2;
-                    radix = 16;
-                }
-                char *end = nullptr;
-                const auto value = std::strtoull(digits, &end, radix);
-                if (end == digits || *end) { output.clear(); return false; }
-                output.push_back(value);
-                if (next == std::string::npos) break;
-                at = next + 1;
-            }
-            return !output.empty();
-        };
-        if (!parse_list(list, false, config.frames)) {
-            std::fprintf(stderr, "[aot-capture] invalid PS2_CAPTURE_AOT_FRAMES list\n");
-            return config;
-        }
-        std::vector<std::uint64_t> parsed_bases;
-        if (!parse_list(base_list, true, parsed_bases)) {
-            std::fprintf(stderr, "[aot-capture] invalid PS2_CAPTURE_AOT_BASES list\n");
-            config.frames.clear();
-            return config;
-        }
-        for (const auto base : parsed_bases) {
-            constexpr std::uint32_t unit = 0x4000u;
-            if (base == 0 || base > kRamSize - unit || base % unit != 0) {
-                std::fprintf(stderr, "[aot-capture] invalid EE RAM base: %llX\n",
-                             static_cast<unsigned long long>(base));
-                config.frames.clear();
-                config.bases.clear();
-                return config;
-            }
-            config.bases.push_back(static_cast<std::uint32_t>(base));
-        }
-        std::sort(config.frames.begin(), config.frames.end());
-        config.frames.erase(std::unique(config.frames.begin(), config.frames.end()), config.frames.end());
-        std::sort(config.bases.begin(), config.bases.end());
-        config.bases.erase(std::unique(config.bases.begin(), config.bases.end()), config.bases.end());
-        return config;
-    }();
-    if (!aot_capture.frames.empty() &&
-        std::binary_search(aot_capture.frames.begin(), aot_capture.frames.end(), g_frames)) {
-        std::error_code error;
-        std::filesystem::create_directories(aot_capture.dir, error);
-        if (error) std::fprintf(stderr, "[aot-capture] cannot create directory: %s\n", error.message().c_str());
-        else for (const std::uint32_t base : aot_capture.bases) {
-            constexpr std::uint32_t unit = 0x4000u, cap = 0x400000u;
-            std::uint32_t size = 0;
-            while (size < cap && base + size + unit <= kRamSize &&
-                   std::any_of(g_ram + base + size, g_ram + base + size + unit,
-                               [](std::uint8_t byte) { return byte != 0; })) size += unit;
-            if (!size) continue;
-            char filename[80];
-            std::snprintf(filename, sizeof filename, "frame_%010llu_%08X.bin",
-                          static_cast<unsigned long long>(g_frames), base);
-            const auto path = (std::filesystem::path(aot_capture.dir) / filename).string();
-            if (std::FILE *file = os::open(path, "wb")) {
-                const auto written = std::fwrite(g_ram + base, 1, size, file);
-                std::fclose(file);
-                std::fprintf(stderr, "[aot-capture] frame %llu base %08X bytes %u written %zu\n",
-                             static_cast<unsigned long long>(g_frames), base, size, written);
-            } else std::fprintf(stderr, "[aot-capture] cannot write %s\n", path.c_str());
-        }
-    }
     report_load();
     time_frames();
     cttr::title::update(g_ram);
@@ -583,9 +497,6 @@ void halt(const std::string &reason) {
 }
 
 bool halted() { return g_halted; }
-namespace vu {
-const std::atomic<bool> *g_stop = &g_halted;  // compiled VU1 loops read the flag itself (vu_ops.hpp)
-}
 const std::string &halt_reason() { return g_halt_reason; }
 
 bool request_state_operation(bool loading, const char *path, void (*complete)(bool, bool)) {
@@ -675,7 +586,7 @@ void machine_state(state::Stream &s) {
     // 7 adds the SIF RPC endpoints kept per server (guest servers, their order) and the IOP-to-EE request packet ring (SIF RPC rework, PR #27);
     // 8 adds the IOP's low-level hardware timers (AllocHardTimer, SetTimerCompare, SetTimerMode) that raise an interrupt;
     // 9 adds the count of GS FINISH events that wait until the game has cleared CSR.FINISH;
-    // 10 adds the picture pace's last picture and a hold that is due (kernel.cpp, ps2/pace.hpp).
+    // 10 adds the picture pace's last picture and a hold that is due (kernel.cpp, platform/pace.hpp).
     // 11 preserves a VU0 program waiting for a VI write from the EE.
     // 12 adds the four host pads and the selected slot of the multitap (sio2.cpp); an older state has two pads and no slot.
     // 13 adds the HLE RPC calls that wait for their server's IOP thread (sif.cpp, g_hle_waiting); an older state has none.
@@ -713,7 +624,7 @@ void machine_state(state::Stream &s) {
     iop::state(s);
     sif::state(s);
     s.tag("end");
-    if (s.loading()) invalidate_window_instances();
+    if (s.loading()) refresh_code();
 }
 
 }
@@ -787,13 +698,6 @@ std::string quick_newest_state() { return {}; }
 
 std::uint64_t frame_count() { return g_frames; }
 
-bool load_elf(const std::string &path, std::uint32_t &entry) {
-    std::ifstream file(os::path(path), std::ios::binary);
-    if (!file) return false;
-    const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(file), {}};
-    return load_elf(data, entry);
-}
-
 namespace {
 
 // What is known of the program the console booted (the first load_elf), to tell it from a program it starts later.
@@ -838,7 +742,7 @@ bool load_elf(std::span<const std::uint8_t> data, std::uint32_t &entry) {
     }
     if (boot_program) note_boot_program(data);
     std::fprintf(stderr, "[cttr-recomp] mapped %zu bytes, entry=%08X\n", data.size(), entry);
-    if (boot_program) note_program_words();
+    if (boot_program) refresh_code();
     return true;
 }
 
@@ -853,7 +757,7 @@ void sync_iop() {
     sif::pump();
 }
 
-// Before the EE reads main memory through an uncached mirror (memory.cpp, load_fast). Bringing the IOP up to date costs a call
+// Before the EE reads main memory through an uncached mirror (memory.cpp). Bringing the IOP up to date costs a call
 // into its interpreter, and a film player reads through the mirrors thousands of times a frame, so nothing is done while the
 // IOP is at most kReadLag EE cycles (32 of its own) behind: no two writes of its code can be told apart at that distance.
 void sync_iop_for_read() {
@@ -878,10 +782,7 @@ static void setup_ee_speed() {
     std::fprintf(stderr, "[ee] speed %ld %% of the console's clock (PS2_EE_SPEED)\n", v);
 }
 
-// The picture pace (ps2/pace.hpp): PS2_PACE (a window run sets it from the game's keys.ini, PS2_PACE_FROM names the
-// file) wins over the built-in list of serials. A replay takes it from the recording instead (quick_keys.inc).
 static void setup_pace() {
-    const std::string serial = pace::serial_of(g_options.program_path);
     if (const std::string setting = os::env("PS2_PACE"); !setting.empty()) {
         if (const pace::Setting set = pace::parse_setting(setting); set.every) {
             const std::string from = os::env("PS2_PACE_FROM");
@@ -889,10 +790,6 @@ static void setup_pace() {
             return;
         }
         std::fprintf(stderr, "[pace] PS2_PACE=%s is not 30, 20, 15, 60 or off (or one of them with 'copy' after it): ignored\n", setting.c_str());
-    }
-    if (const pace::Listed *l = pace::listed(serial)) {
-        kernel::pace_setup(l->every, l->sign, ("built-in list for " + serial + ", " + l->why).c_str());
-        return;
     }
     kernel::pace_setup(1, pace::Sign::flip, "");
 }
@@ -906,10 +803,8 @@ static void setup_pace() {
 // running as it is here, as it does when a game reboots it with an IOPRP image (iop/sif.cpp); the new program's start-up reboots it
 // and loads its modules again.
 //
-// The build's units serve the boot program's addresses without looking at memory, so they are switched off while another program runs
-// (set_program_units): its code is served by the build's module for it (port.sh translates a program the exploring runs saw started,
-// scripts/port.sh, recomp/main.cpp --programs), translated live (ee_live.cpp) or interpreted. Which program runs is part of a save state
-// without a new field: the argument list of a program another one started sits at kExecArgv, the boot program's at kBootArgv.
+// Only the boot executable has compiled pages. Other images use the
+// interpreter. The argv address distinguishes the two in old quick saves.
 
 namespace {
 
@@ -934,16 +829,6 @@ std::string upper_text(std::string s) {
     return s;
 }
 
-// The name the build gives a program on the disc (scripts/port.sh, recomp/main.cpp --programs): prog_ and the file name, every
-// character that is not a letter or digit made '_' ("cdrom0:\DATA\MAIN.ELF;1" is prog_MAIN_ELF).
-std::string program_module_name(const std::string &path) {
-    std::string name = path.substr(path.find_last_of(":\\/") + 1);
-    name = upper_text(name.substr(0, name.find(';')));
-    for (char &ch : name)
-        if (!std::isalnum(static_cast<unsigned char>(ch))) ch = '_';
-    return "prog_" + name;
-}
-
 // A file of the disc (cdrom0:\...), whole. False with why set when it is not there or is no program.
 bool read_disc_program(const std::string &path, std::vector<std::uint8_t> &bytes, std::string &why) {
     const auto colon = path.find(':');
@@ -956,18 +841,18 @@ bool read_disc_program(const std::string &path, std::vector<std::uint8_t> &bytes
         why = path + ": only programs on the disc (cdrom0:) can be started";
         return false;
     }
-    if (!disc::is_open()) {
+    if (!disc::image.is_open()) {
         why = path + ": no disc image is open";
         return false;
     }
-    const auto entry = disc::find(path);
+    const auto entry = disc::image.find(path);
     if (!entry || entry->directory || entry->size < 52 || entry->size > (128u << 20)) {
         why = path + ": not found on the disc";
         return false;
     }
     const std::uint32_t sectors = (entry->size + disc::kSector - 1) / disc::kSector;
     bytes.assign(std::size_t{sectors} * disc::kSector, 0);
-    if (!disc::read(entry->sector, sectors, bytes.data())) {
+    if (!disc::image.read(entry->sector, sectors, bytes.data())) {
         why = path + ": the disc cannot be read there";
         return false;
     }
@@ -977,20 +862,6 @@ bool read_disc_program(const std::string &path, std::vector<std::uint8_t> &bytes
         return false;
     }
     return true;
-}
-
-// A copy of a started program in the game folder's programs\ (made when there is a game folder), so that the next port.sh build
-// translates it ahead of time like the code windows the runner saves into overlays\ (ee_live.cpp). Game data: the folder stays local.
-void keep_program_copy(const std::string &module, const std::string &path, const std::vector<std::uint8_t> &bytes) {
-    if (g_options.game_dir.empty()) return;
-    std::error_code error;
-    const std::filesystem::path dir = os::path(g_options.game_dir) / "programs";
-    std::string file = path.substr(path.find_last_of(":\\/") + 1);
-    file = upper_text(file.substr(0, file.find(';')));
-    const std::filesystem::path target = dir / os::path(file);
-    if (std::filesystem::exists(target, error) || (!std::filesystem::create_directories(dir, error) && !std::filesystem::is_directory(dir, error))) return;
-    std::ofstream(target, std::ios::binary).write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    std::fprintf(stderr, "[exec] kept a copy of %s in %s for the next build (%s)\n", path.c_str(), os::utf8(dir).c_str(), module.c_str());
 }
 
 // Is the boot program's code what memory holds now, word for word? (ExecPS2 of code already in memory: the boot program itself, or not.)
@@ -1006,14 +877,9 @@ bool inside_boot_code(std::uint32_t pc) {
     return std::any_of(g_boot_program.code.begin(), g_boot_program.code.end(), [&](const BootProgram::Code &c) { return pc - c.address < c.size; });
 }
 
-// Which program's translation serves from now on: the boot program's (its units), or another's (ee_live is told its ELF, empty when
-// only memory knows it, and the build's module name for it).
-void switch_program(bool boot_itself, std::span<const std::uint8_t> elf, const std::string &module) {
-    set_program_units(boot_itself);
-    invalidate_window_instances();
-    g_other_program = !boot_itself;
-    (void)elf;
-    (void)module;
+void switch_program(bool boot_image) {
+    select_boot_image(boot_image);
+    g_other_program = !boot_image;
 }
 
 void start_program(Cpu &c, std::uint32_t entry, std::uint32_t gp, const std::vector<std::string> &args, bool boot_itself) {
@@ -1035,7 +901,6 @@ bool exec_file(Cpu &c, const std::string &path, const std::vector<std::string> &
     std::vector<std::uint8_t> bytes;
     if (!read_disc_program(path, bytes, why)) return false;
     const bool boot_itself = g_boot_program.known && fnv64(bytes.data(), bytes.size()) == g_boot_program.hash;
-    const std::string module = boot_itself ? std::string() : program_module_name(path);
     std::fill(g_ram + kUserMemory, g_ram + kRamSize, std::uint8_t{0});
     std::uint32_t entry = 0;
     if (!load_elf(bytes, entry)) {
@@ -1047,11 +912,9 @@ bool exec_file(Cpu &c, const std::string &path, const std::vector<std::string> &
     if (boot_itself)
         std::fprintf(stderr, "[exec] LoadExecPS2 started %s again, the boot program itself (entry 0x%08X, %zu arguments)\n", path.c_str(), entry, args.size());
     else
-        std::fprintf(stderr, "[exec] started %s as program %s (entry 0x%08X, %zu bytes, %zu arguments): the boot program's translation is off\n", path.c_str(),
-                     module.c_str(), entry, bytes.size(), args.size());
+        std::fprintf(stderr, "[exec] interpreting %s at 0x%08X\n", path.c_str(), entry);
     start_program(c, entry, 0, list, boot_itself);
-    switch_program(boot_itself, bytes, module);
-    if (!boot_itself) keep_program_copy(module, path, bytes);
+    switch_program(boot_itself);
     return true;
 }
 
@@ -1060,11 +923,7 @@ void exec_entry(Cpu &c, std::uint32_t entry, std::uint32_t gp, const std::vector
     std::fprintf(stderr, "[exec] ExecPS2 starts the code at 0x%08X (gp 0x%08X, %zu arguments)%s\n", entry, gp, args.size(),
                  boot_itself ? ": the boot program itself" : ": the boot program's translation is off");
     start_program(c, entry, gp, args, boot_itself);
-    // The argument list a loader passes usually names the program it loaded; a disc path gives the live translation its segments.
-    std::vector<std::uint8_t> bytes;
-    std::string why;
-    if (!boot_itself && !args.empty() && read_disc_program(args[0], bytes, why)) switch_program(false, bytes, program_module_name(args[0]));
-    else switch_program(boot_itself, {}, std::string());
+    switch_program(boot_itself);
 }
 
 namespace {
@@ -1072,23 +931,7 @@ namespace {
 // After a save state is loaded: the program it was saved in decides which translation serves (the address of its argument list).
 void program_after_load() {
     const bool other = kernel::boot_argv() == kExecArgv;
-    if (!other && !g_other_program) return;   // the boot program, as before: nothing to do
-    if (!other) {
-        switch_program(true, {}, std::string());
-        std::fprintf(stderr, "[exec] the state was saved in the boot program: its translation is on again\n");
-        return;
-    }
-    std::string path;
-    for (std::uint32_t at = ld32(kExecArgv), k = 0; at && k < 256; ++k) {
-        const char ch = static_cast<char>(ld8(at + k));
-        if (!ch) break;
-        path += ch;
-    }
-    std::vector<std::uint8_t> bytes;
-    std::string why;
-    const bool known = read_disc_program(path, bytes, why);
-    switch_program(false, known ? std::span<const std::uint8_t>(bytes) : std::span<const std::uint8_t>(), known ? program_module_name(path) : std::string());
-    std::fprintf(stderr, "[exec] the state was saved in a program the boot program started (%s): the boot program's translation is off\n", path.empty() ? "code in memory" : path.c_str());
+    if (other != g_other_program) switch_program(!other);
 }
 
 }  // namespace
@@ -1097,8 +940,6 @@ void boot(std::uint32_t entry, const std::vector<std::string> &args) {
     init_watch();
     hw::reset();
     kernel::reset();
-    if (!g_options.disc_path.empty() && (!g_options.disc_program || !disc::is_open()) && !disc::open(g_options.disc_path))
-        std::fprintf(stderr, "[ee] cannot open disc image %s\n", g_options.disc_path.c_str());
     iop::set_trace(g_options.trace_iop_modules, g_options.trace_iop_hle);
     iop::reset();
     std::vector<std::string> guest_args = args;
@@ -1607,8 +1448,6 @@ constexpr ThreadInfo kThreads[] = {
     {"vector unit (VU1)", "ps2 vu1", "vu"},
     {"window and drawing (GPU)", "ps2 gpu", "gpu"},
     {"sound", "ps2 sound", "sound"},
-    {"live compiler (EE code)", "ps2 live-ee", "live-ee"},
-    {"live compiler (VU programs)", "ps2 live-vu", "live-vu"},
     {"log copy", "ps2 log", "tee"},
     {"watchdog", "ps2 watchdog", "watchdog"},
     {"drawing helper (tiles)", "ps2 tiles", "tiles"},
@@ -1618,15 +1457,10 @@ static_assert(sizeof kThreads / sizeof kThreads[0] == static_cast<std::size_t>(T
 thread_local const char *t_name = nullptr;
 void (*g_hook)() = nullptr;
 
-enum class Kind { access, read, stack, divide, illegal, abort, thrown, param, live };
+enum class Kind { access, read, stack, divide, illegal, abort, thrown, param };
 std::uint64_t g_test_frame = 0;
 Kind g_test_kind = Kind::access;
 std::string g_test_here;  // main, emu or tee: PS2_CRASH_TEST's thread when it is one of the fixed places
-
-constexpr int kMaxLive = 1024;
-LiveLibrary g_live[kMaxLive];
-std::atomic<int> g_live_count{0};
-std::mutex g_live_mutex;  // only between two loaders; the report reads without it
 
 [[gnu::noinline]] int recurse(int depth) {
     // A frame this big is probed from the top down, so the overflow is found while most of a page is still left (under Wine the
@@ -1653,17 +1487,6 @@ std::mutex g_live_mutex;  // only between two loaders; the report reads without 
     case Kind::illegal: __builtin_trap();
     case Kind::abort: std::abort();
     case Kind::thrown: throw std::runtime_error("PS2_CRASH_TEST");
-    case Kind::live: {
-        // a fault inside live-compiled code: the newest live library's init function (ps2_ee_live_init / ps2_vu_live_init) is called
-        // with null pointers, which it writes through (test_fire waits until a library is loaded)
-        int count = 0;
-        const LiveLibrary *libraries = live_libraries(count);
-        if (count > 0) {
-            using InitFn = const void *(*)(const void *, std::uint32_t *);
-            std::fprintf(stderr, "%p\n", reinterpret_cast<InitFn>(const_cast<void *>(libraries[count - 1].inside))(nullptr, nullptr));
-        }
-        break;
-    }
     case Kind::param:
 #ifdef _WIN32
         _close(12345);  // the C runtime calls its invalid-parameter handler for a file number that is not open
@@ -1710,24 +1533,6 @@ Where where() {
                  static_cast<std::uint32_t>(call), call != 0};
 }
 
-void note_live_library(Thread kind, const void *inside) {
-    std::lock_guard lock(g_live_mutex);
-    const int n = g_live_count.load(std::memory_order_relaxed);
-    if (n >= kMaxLive) return;
-    std::uint64_t base = 0;
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-    Dl_info info{};
-    if (dladdr(inside, &info) && info.dli_fbase) base = reinterpret_cast<std::uint64_t>(info.dli_fbase);
-#endif
-    g_live[n] = LiveLibrary{base, inside, kind};
-    g_live_count.store(n + 1, std::memory_order_release);
-}
-
-const LiveLibrary *live_libraries(int &count) {
-    count = g_live_count.load(std::memory_order_acquire);
-    return g_live;
-}
-
 void test_parse(const char *spec) {
     if (!spec || !*spec) return;
     const char *colon = std::strchr(spec, ':');
@@ -1737,8 +1542,7 @@ void test_parse(const char *spec) {
     g_test_frame = second ? std::strtoull(second + 1, nullptr, 10) : 0;
     static const std::pair<const char *, Kind> kinds[] = {{"access", Kind::access}, {"write", Kind::access}, {"read", Kind::read},
                                                           {"stack", Kind::stack},   {"divide", Kind::divide}, {"illegal", Kind::illegal},
-                                                          {"abort", Kind::abort},   {"throw", Kind::thrown},  {"param", Kind::param},
-                                                          {"live", Kind::live}};
+                                                          {"abort", Kind::abort},   {"throw", Kind::thrown},  {"param", Kind::param}};
     bool known_kind = what.empty();
     for (const auto &[name, kind] : kinds)
         if (what == name) {
@@ -1753,8 +1557,7 @@ void test_parse(const char *spec) {
             if (key == kThreads[i].test) which = static_cast<int>(i);
     if ((which < 0 && g_test_here.empty()) || !known_kind) {
         g_test_here.clear();
-        std::fprintf(stderr, "[crash-test] PS2_CRASH_TEST=%s not understood: <thread>:<kind>[:<frame>], thread main, emu, game, vu, gpu, sound, live-ee, "
-                             "live-vu, tee; kind access, read, stack, divide, illegal, abort, throw, param, live\n", spec);
+        std::fprintf(stderr, "[crash-test] PS2_CRASH_TEST=%s not understood: <thread>:<kind>[:<frame>], thread main, emu, game, vu, gpu, sound, tee. Kind access, read, stack, divide, illegal, abort, throw, param\n", spec);
         return;
     }
     g_test_thread = which;
@@ -1765,7 +1568,6 @@ void test_parse(const char *spec) {
 
 void test_fire(Thread thread) {
     if (g_frames < g_test_frame) return;
-    if (g_test_kind == Kind::live && g_live_count.load(std::memory_order_acquire) == 0) return;  // no live library yet
     g_test_thread = -1;  // once
     std::fprintf(stderr, "[crash-test] the %s thread fails on purpose now, frame %llu\n", kThreads[static_cast<std::size_t>(thread)].report,
                  static_cast<unsigned long long>(g_frames));

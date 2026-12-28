@@ -1,6 +1,6 @@
 #pragma once
 
-#include "cpu.hpp"
+#include "machine.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -8,11 +8,9 @@
 #include <span>
 #include <vector>
 
-namespace ps2 {
+namespace cttr::machine {
 
 inline constexpr std::uint64_t kEeClock = 294912000ull;
-inline constexpr std::uint32_t kHandlerReturn = 0x00001000u;
-inline constexpr std::uint32_t kIdle = 0x00001010u;
 
 extern Cpu g_cpu;
 
@@ -52,7 +50,6 @@ struct Options {
     unsigned language = 0;  // --language: the console's language the game reads (1 English ... 7 Portuguese); 0 leaves PS2_LANGUAGE in charge
     bool rate_forced = false;
     std::uint64_t max_frames = 0;
-    std::string misses_path;
     std::string disc_path;
     bool trace_iop_modules = false;
     bool trace_iop_hle = false;
@@ -69,21 +66,15 @@ struct Options {
     // right in either mode. set_widescreen() switches the picture's 16:9 stretch and these words together, at a frame boundary.
     std::vector<Patch> wide_patches;
     std::function<void()> on_vblank;
-    // Called about every 20 ms by the game's own thread while it waits for something long (a live translation, ee_live.cpp). Set by a window run
-    // that has the game on the window thread (--frames-dir, PS2_ONE_THREAD): that thread must go on taking window messages, or Windows marks the
-    // window "not responding" after 5 s and ends the program when the player closes it (no crash line: nothing crashed). Empty when the window has a thread of its own.
-    std::function<void()> keep_alive;
     // Runs one long stop of the drawing thread, the live resolution switch (gpu.cpp, apply_pending_scale: it rebuilds the graphics programs,
     // 37 s on one player's PC), so the window goes on answering meanwhile. Set by a Windows window run (window.cpp, while_window_answers: the
     // work on a helper thread while the calling thread takes the window's messages); empty elsewhere, and then the work runs where it is.
     std::function<void(const std::function<void()> &work)> while_busy;
-    std::function<void(const std::string &name, const std::uint8_t *code, std::size_t size)> on_vu_program;
     std::string memcard_path;
     std::function<void()> on_memcard_saved;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
     // for the keys of a window run (F5, F8, F9; docs/play-keys.md)
-    bool disc_program = false;                            // boots from SYSTEM.CNF in --disc; also written to input recordings
     std::string program_path;                                  // the game's program, set by the host
     std::string game_dir;                                      // --game-dir or the game folder found by the host; caches and build inputs
     std::string command_line;                                  // what the runner was started with, for reports
@@ -130,14 +121,12 @@ std::uint64_t scheduled_at(int event);
 bool preempt(Cpu &c);
 
 bool has_code(std::uint32_t pc);
-void filter_served_addrs(std::vector<std::uint32_t> &addrs, std::uint32_t base, std::uint32_t size, bool keep_served);
 void raise_intc(unsigned cause);
 void request_reschedule();
 void request_iop_sync();
 void sync_iop();
 void sync_iop_for_read();  // the same, unless the IOP is only a few cycles behind: before an uncached read of main memory
 
-bool load_elf(const std::string &path, std::uint32_t &entry);
 bool load_elf(std::span<const std::uint8_t> data, std::uint32_t &entry);
 // Reads the switches that hot paths test as plain flags (PS2_TRACE_INTC, PS2_INTERP_RANGE, PS2_GPU_HW_MEMLOG). A runner
 // calls it once at the start of main(), after it has put the switches of switches.txt into the environment and before anything runs:
@@ -145,13 +134,10 @@ bool load_elf(std::span<const std::uint8_t> data, std::uint32_t &entry);
 void read_switches();
 void boot(std::uint32_t entry, const std::vector<std::string> &args);
 int run();
-void halt(const std::string &reason);
 bool save_state(const std::string &path);
 bool load_state(const std::string &path);
 bool load_state(const std::uint8_t *data, std::size_t size);
-bool halted();
 const std::string &halt_reason();
-std::uint64_t frame_count();
 
 bool display_frame(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height);
 

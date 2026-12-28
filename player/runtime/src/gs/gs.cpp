@@ -11,12 +11,12 @@
 #include "gpu/gpu.hpp"
 #endif
 
-#include "ps2/hitch.hpp"
-#include "ps2/memory.hpp"
-#include "ps2/os.hpp"
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
-#include "ps2/video.hpp"
+#include "platform/hitch.hpp"
+#include "bus.hpp"
+#include "platform/os.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
+#include "platform/video.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -31,9 +31,9 @@
 #include <filesystem>
 #include <vector>
 
-namespace ps2::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
+namespace cttr::machine::vu { extern std::uint32_t g_trace_vu1_pc; void trace_dump(const char *path); }
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 
 namespace trace {  // defined further down (PS2_TRACE_DRAWS)
 extern std::uint64_t g_frame, g_number;
@@ -84,8 +84,8 @@ std::uint32_t shown_lines(std::uint32_t dh, std::uint32_t dy, std::uint64_t smod
     const std::uint32_t mode = hw::crt_mode();
     if (mode != 0u && mode != 2u && mode != 3u) return dh;
     const std::uint32_t scale = (smode2 & 1u) ? 2u : 1u;
-    const std::uint32_t lines = (ps2::g_options.pal ? 288u : 240u) * scale;
-    const std::uint32_t top = (ps2::g_options.pal ? 36u : 25u) * scale, span = (ps2::g_options.pal ? 256u : 224u) * scale;
+    const std::uint32_t lines = (cttr::machine::g_options.pal ? 288u : 240u) * scale;
+    const std::uint32_t top = (cttr::machine::g_options.pal ? 36u : 25u) * scale, span = (cttr::machine::g_options.pal ? 256u : 224u) * scale;
     const std::uint32_t below = dy > top ? std::min(dy - top, span) : 0u;
     return std::min({dh, lines, below ? span - below : lines});
 }
@@ -973,7 +973,7 @@ bool draw(const State &s, int needed) {
     static const std::uint64_t skip_first = skip ? std::strtoull(skip, nullptr, 10) : 1;
     static const std::uint64_t skip_last = skip && std::strchr(skip, ',') ? std::strtoull(std::strchr(skip, ',') + 1, nullptr, 10) : skip_first;
     const std::uint64_t n = g_number++;
-    if (static const char *vd = std::getenv("PS2_DUMP_VU1AT"); vd && std::strchr(vd, ',') && n == std::strtoull(vd, nullptr, 10)) ps2::vu::trace_dump(std::strchr(vd, ',') + 1);
+    if (static const char *vd = std::getenv("PS2_DUMP_VU1AT"); vd && std::strchr(vd, ',') && n == std::strtoull(vd, nullptr, 10)) cttr::machine::vu::trace_dump(std::strchr(vd, ',') + 1);
     static const char *dump_at = std::getenv("PS2_DUMP_TEXAT");
     if (dump_at && n == std::strtoull(dump_at, nullptr, 10)) dump_texture(s, s.prmodecont & 1u ? s.prim : (s.prim & 7u) | (s.prmode & ~7ull), dump_at);
     raster::g_probe = raster::Probe{std::getenv("PS2_TRACE_PIXEL") != nullptr, g_frame, n};
@@ -997,7 +997,7 @@ bool draw(const State &s, int needed) {
     std::string state = registers(s, attr);
     {
         char tail[80];
-        std::snprintf(tail, sizeof tail, "| ofs %.4g,%.4g | path %d | vu1pc %X ", ofx / 16.0, ofy / 16.0, g_path, ps2::vu::g_trace_vu1_pc);
+        std::snprintf(tail, sizeof tail, "| ofs %.4g,%.4g | path %d | vu1pc %X ", ofx / 16.0, ofy / 16.0, g_path, cttr::machine::vu::g_trace_vu1_pc);
         state += tail;
     }
     if (g_count && state == g_state && n == g_first + g_count) {
@@ -1206,7 +1206,7 @@ void write(std::uint32_t reg, std::uint64_t value) {
 // before: they merge into one. So a FINISH that arrives with the bit set waits and is raised, one by one, as the game clears the
 // bit (follows upstream 75ccb0b, where the FINISH is raised at the write itself).
 static bool trace_finish() {
-    static const bool on = !ps2::os::env("PS2_TRACE_FINISH").empty();   // debugging: one line for every FINISH event and every write to CSR
+    static const bool on = !cttr::machine::os::env("PS2_TRACE_FINISH").empty();   // debugging: one line for every FINISH event and every write to CSR
     return on;
 }
 
@@ -2159,21 +2159,31 @@ void write_privileged(std::uint32_t address, std::uint64_t value) {
     }
 }
 
+// The producer normally sends the camera, actors and GS registers just
+// before kPresent. A vblank without a present still needs one snapshot.
+// Keep this flag on the emulation thread. The renderer can lag two fields.
+static bool registers_posted = false;
+static void post_registers(bool field) {
+    if (registers_posted || !backend_on()) return;
+    const auto regs = priv_regs(field);
+    queue::post(queue::kRegisters, 0, 0, &regs, sizeof regs);
+    registers_posted = true;
+}
+
 void vblank(bool start) {
     if (start) {
         g_vblank_at = now();
         g_odd_field = !g_odd_field;
         raise(8);
-        if (backend_on()) {
-            const FrameRegs regs = priv_regs(g_odd_field);
-            if (queue::active()) queue::post(queue::kRegisters, 0, 0, &regs, sizeof regs);
-            else if (const Backend *b = backend()) {
-                backend_vsync(*b, regs);
-                g_backend_vsynced = false;
+        if (queue::active()) {
+            post_registers(g_odd_field);
+            registers_posted = false;
+            queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
+        } else {
+            if (!g_backend_vsynced && backend_on()) {
+                if (const Backend *b = backend()) backend_vsync(*b, priv_regs(g_odd_field));
             }
-        }
-        if (queue::active()) queue::post(queue::kVblank, static_cast<std::uint32_t>(frame_count()), 0, nullptr, 0);
-        else {
+            g_backend_vsynced = false;
             trace::frame_start(frame_count());
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
@@ -2237,7 +2247,7 @@ bool present() { return present(display_regs()); }
 
 bool present(const DisplayRegs &r) {
     if (const Backend *b = backend()) {
-        if (!queue::active()) backend_vsync(*b, priv_regs(!g_odd_field));  // with threads the registers came through the queue (kRegisters)
+        if (!queue::active() && !g_backend_vsynced) backend_vsync(*b, priv_regs(!g_odd_field));  // with threads the registers came through the queue (kRegisters)
         return true;
     }
 #ifdef PS2_GPU
@@ -2260,7 +2270,7 @@ bool display(std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32
 
 bool display(const DisplayRegs &r, std::vector<std::uint32_t> &rgba, std::uint32_t &width, std::uint32_t &height) {
     if (const Backend *b = backend()) {
-        if (!queue::active()) backend_vsync(*b, priv_regs(!g_odd_field));
+        if (!queue::active() && !g_backend_vsynced) backend_vsync(*b, priv_regs(!g_odd_field));
         return b->picture(rgba, width, height);
     }
     const int circuit = (r.pmode & 2u) ? 1 : (r.pmode & 1u) ? 0 : -1;
@@ -2398,10 +2408,7 @@ std::uint32_t present_frame() { return g_present_frame; }
 
 void post_present() {
     const DisplayRegs regs = display_regs();
-    if (backend_on()) {
-        const FrameRegs all = priv_regs(!g_odd_field);
-        queue::post(queue::kRegisters, 1, 0, &all, sizeof all);
-    }
+    post_registers(!g_odd_field);
     queue::post(queue::kPresent, static_cast<std::uint32_t>(frame_count()), 0, &regs, sizeof regs);
     ++g_posted_presents;
     queue::stats_vblank(static_cast<std::uint32_t>(frame_count()), g_posted_presents - g_presented.load(), kernel::pace_pictures(),
@@ -2446,18 +2453,18 @@ Rendered render_pending(const std::function<void(const DisplayRegs &)> &on_prese
         case queue::kReset: render_reset(); break;
         case queue::kSoftReset: soft_reset(); break;
         case queue::kVblank:
+            g_backend_vsynced = false;
             trace::frame_start(h.arg0);
             if (!backend_on()) frame_stats(nullptr);  // PS2_GS_STATS only
 #ifdef PS2_GPU
             if (gpu_on()) gpu::flush();
 #endif
             break;
-        case queue::kRegisters:  // another renderer's vertical blank, right before kPresent (arg0 1) or kVblank (0)
+        case queue::kRegisters:  // one snapshot per field, before kPresent or kVblank
             if (const Backend *b = backend()) {
                 FrameRegs regs;
                 std::memcpy(&regs, payload, sizeof regs);
                 backend_vsync(*b, regs);
-                if (!h.arg0) g_backend_vsynced = false;
             }
             break;
         case queue::kPresent: {
@@ -2617,7 +2624,7 @@ void stats() {
 
 }
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 
 namespace {
 
@@ -2658,7 +2665,7 @@ void extras_to_painter(const Extras &e) {
     std::memcpy(g_clut_cbp, e.clut_cbp, sizeof e.clut_cbp);
 }
 
-void render_state(ps2::state::Stream &s) {
+void render_state(cttr::machine::state::Stream &s) {
     flush_and_wait();
     if (s.loading()) {
         // What was read back from the picture memory of the program that has run on is not the picture memory that is loaded now: the
@@ -2912,7 +2919,7 @@ void serve_state(const void *payload) {
     std::uintptr_t target;
     std::memcpy(&target, payload, sizeof target);
     try {
-        render_state(*reinterpret_cast<ps2::state::Stream *>(target));
+        render_state(*reinterpret_cast<cttr::machine::state::Stream *>(target));
     } catch (const std::exception &e) {
         g_state_error = e.what();
     }
@@ -2920,7 +2927,7 @@ void serve_state(const void *payload) {
     queue::notify(g_state_done);
 }
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("gs");
     if (!queue::active()) {
         render_state(s);

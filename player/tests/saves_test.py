@@ -1,5 +1,6 @@
 """Run with --native for a 4K boot and card flush on each graphics API."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import sys
@@ -31,7 +32,7 @@ def native_test(tmp, files, api):
     flushed = []
 
     def inspect(raw):
-        if raw.startswith(b"ps2-native-recomp card flush test, frame 100", 4000*528):
+        if raw.startswith(b"CTTR card flush test, frame 100", 4000*528):
             flushed.append(True)
         return original_reader(raw)
 
@@ -55,8 +56,15 @@ def test(tmp, native):
     assert s.card_files(s.make_card({})) == {}
     game = "BASLUS-21191-C1/BASLUS-21191-C1"
     files = {game: b"original"*300}
-    raw = s.mc.make_card(time.gmtime(), items=[("file", "OTHER/secret", b"private"),
-                                              ("file", game, files[game])])
+    timestamp = time.gmtime(1700000000)
+    assert hashlib.sha256(s.mc.make_card(timestamp, {})).hexdigest() == (
+        "4cbce2538d3fc87dfb57a84ba2f98297d2f95423af1b710b0f03cd60fb8b5444")
+    page = bytes((i*i+17*i+7)%251 for i in range(512))
+    assert s.mc.ecc_page(page).hex() == "253d42072f5025730c22707000000000"
+    multiple = {f"BASLUS-21191-C{i//5}/data{i}": bytes([i])*(i*513) for i in range(12)}
+    assert s.card_files(s.make_card(multiple)) == multiple
+    rejects(ValueError, s.make_card, {game: bytes(s.LIMIT)})
+    raw = s.mc.make_card(timestamp, {"OTHER/secret": b"private", **files})
     assert s.card_files(raw) == files
     rejects(ValueError, s.card_files, raw[:-1])
     rejects(ValueError, s.card_files, raw[:200]+bytes([raw[200]^1])+raw[201:])

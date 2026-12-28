@@ -3,13 +3,13 @@
 #include <cstdint>
 #include <string>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop::io {
+namespace cttr::machine::iop::io {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 int open(const std::string &path, std::uint32_t flags);
 int close(int fd);

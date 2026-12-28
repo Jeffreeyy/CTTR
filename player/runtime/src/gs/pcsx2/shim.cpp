@@ -27,15 +27,12 @@
 #include <cstring>
 #include <thread>
 
-namespace ps2::gs::pcsx2 {
+namespace cttr::machine::gs::pcsx2 {
 
 struct ShaderFile { const char* name; const char* text; };
 extern const ShaderFile kShaderFiles[];
 
 static WindowInfo g_window;
-static std::string g_serial;
-static std::string g_title;
-static u32 g_crc = 0;
 
 void set_window(Window type, void* display, void* handle, std::uint32_t width, std::uint32_t height, float scale, float refresh_rate)
 {
@@ -66,16 +63,9 @@ static void log_line(LOGLEVEL, ConsoleColors, std::string_view message)
 	std::fprintf(stderr, "[gs] %.*s\n", static_cast<int>(message.size()), message.data());
 }
 
-void set_game(std::string serial, std::uint32_t crc, std::string title)
-{
-	g_serial = std::move(serial);
-	g_title = std::move(title);
-	g_crc = crc;
-}
+}  // namespace cttr::machine::gs::pcsx2
 
-}  // namespace ps2::gs::pcsx2
-
-using namespace ps2::gs::pcsx2;
+using namespace cttr::machine::gs::pcsx2;
 
 #if !defined(_WIN32) && !defined(__APPLE__)
 #include <dlfcn.h>
@@ -97,7 +87,7 @@ const char* ps2_shaderc_library()
 
 static const std::uint8_t* g_registers = nullptr;
 
-extern "C" bool ps2_pcsx2_gs_open(const char* renderer, std::uint8_t* registers)
+bool cttr::machine::gs::pcsx2::open_renderer(const char* renderer, std::uint8_t* registers)
 {
 	g_registers = registers;
 	Log::SetHostOutputLevel(static_cast<LOGLEVEL>(g_log_level), log_line);
@@ -259,9 +249,9 @@ double GetVerticalFrequency() { return GSgetDisplayMode() == GSVideoMode::PAL ? 
 namespace VMManager
 {
 	bool HasValidVM() { return true; }
-	std::string GetDiscSerial() { return g_serial; }
-	u32 GetDiscCRC() { return g_crc; }
-	std::string GetTitle(bool) { return g_title; }
+	std::string GetDiscSerial() { return "SLUS-21191"; }
+	u32 GetDiscCRC() { return 0; }
+	std::string GetTitle(bool) { return "Crash Tag Team Racing"; }
 
 	const std::vector<u32>& Internal::GetSoftwareRendererProcessorList()
 	{

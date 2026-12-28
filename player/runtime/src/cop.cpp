@@ -3,13 +3,13 @@
 #include "hw.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
-#include "ps2/generated.hpp"
-#include "ps2/system.hpp"
-#include "ps2/vu_ops.hpp"
+#include "guest.hpp"
+#include "platform/system.hpp"
+#include "vector_programs.hpp"
 
 #include <cstdio>
 
-namespace ps2 {
+namespace cttr::machine {
 
 // FCR31 of the console: bit 0 and bit 24 (FS) always read 1, which is also its value after a reset (0x01000001), so
 // c.fcr31 (zero-initialised) only holds the bits that can change. These are the sticky flags (bits 3 to 6), the cause
@@ -88,7 +88,7 @@ void start_vu1(std::uint32_t address) {
     // The console lets a program without an E bit (garbage, or an empty memory) run forever beside the EE;
     // here it would stop the EE for good, so it does not start.
     bool ends = false;
-    for (const std::uint32_t pc : vu::reachable(g_vu1_code, 16383u, address * 8u))
+    for (const std::uint32_t pc : cttr::vectors::reachable(1, g_vu1_code, (address * 8u) & 16383u))
         if (g_vu1_code[pc + 7] & 0x40u) {
             ends = true;
             break;
@@ -155,7 +155,6 @@ void ctc2(Cpu &c, std::uint32_t reg, std::uint32_t value) {
 
 bool vu0_busy(Cpu &) { return vu::vu0_polling(); }
 void vu0_wait(Cpu &) {}
-std::uint8_t *vu0_data() { return g_vu0_mem; }
 
 bool cpcond0(Cpu &) { return dmac::cpcond0(); }
 

@@ -20,7 +20,7 @@
 #include <cstring>
 #include <memory>
 
-namespace ps2::gs::gpu::tiles {
+namespace cttr::machine::gs::gpu::tiles {
 
 constexpr std::uint32_t kPrimWords = 28;  // 32-bit words of one shape record (gpu.cpp checks that it has the same number)
 constexpr std::uint32_t kKindMask = 0xFFu;

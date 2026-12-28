@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-namespace ps2::gs {
+namespace cttr::machine::gs {
 
 struct State;
 

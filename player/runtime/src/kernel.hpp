@@ -1,20 +1,20 @@
 #pragma once
 
-#include "ps2/cpu.hpp"
-#include "ps2/pace.hpp"
+#include "registers.hpp"
+#include "platform/pace.hpp"
 
 #include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::kernel {
+namespace cttr::machine::kernel {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 std::function<void()> alarm_action(int id);
 
 void reset();
@@ -51,7 +51,7 @@ std::string interrupt_report(const char *prefix);
 // `prefix`, or nothing when it is inside none. Safe from any thread: the F9 report written by the window uses it.
 std::string routine_report(const char *prefix);
 
-// The picture pace (ps2/pace.hpp). pace_setup sets the refreshes per picture (1 = off) and says where it came from
+// The picture pace (platform/pace.hpp). pace_setup sets the refreshes per picture (1 = off) and says where it came from
 // in the log, `sign` which sign of a new picture the hold follows; pace_picture is called when the game changes the buffer the TV shows
 // (DISPFB1/2), pace_copy when it starts drawing into a shown buffer (FRAME_1/2 there, pace::into_shown); pace_report
 // prints the end-of-run line.
@@ -69,7 +69,7 @@ std::uint64_t pace_copies();
 
 }
 
-namespace ps2 {
+namespace cttr::machine {
 
 // LoadExecPS2 and ExecPS2 (EE system calls 0x06 and 0x07, runtime/src/system.cpp). Both end the running program and
 // start another: exec_file reads `path` (cdrom0:\...) from the disc, clears user memory and loads it; exec_entry starts code already in

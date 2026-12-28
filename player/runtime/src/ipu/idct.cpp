@@ -7,7 +7,7 @@
 #include <immintrin.h>
 #endif
 
-namespace ps2::ipu {
+namespace cttr::machine::ipu {
 
 namespace {
 
@@ -132,4 +132,4 @@ void idct(const int *in, std::int16_t *out) { idct_plain(in, out); }
 
 #endif
 
-}  // namespace ps2::ipu
+}  // namespace cttr::machine::ipu

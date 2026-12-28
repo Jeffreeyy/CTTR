@@ -11,10 +11,17 @@ inline Device device=Device::keyboard;
 inline int player=0, players=2, contrast=0, pauseAway=0, prompts=0, savedHud=0;
 inline bool native=false, postAvailable=false, profile=false, dirty=false, hudLocked=false;
 inline int savedSync=-1,savedUncap=-1;
-inline bool geometry=false;
+inline bool geometry=false, rateOverride=false;
 inline int launchPost=0,savedPost=-1,savedBase=-1;
 inline std::string slot, notice;
 inline Controller saved[4];
+
+// With no explicit frame limit, VSync can use the monitor's full refresh
+// rate. A saved 60 FPS choice or a launcher override stays independent.
+inline void setVSync(bool enabled) {
+    display::vsync=enabled;
+    if (geometry && savedUncap<0 && !rateOverride) display::uncapped=enabled;
+}
 
 inline int postMask() {
     int selection=live::post.load();
@@ -59,7 +66,7 @@ inline bool restore(std::istream& s) {
         } else return false;
     }
     savedSync=sync; savedUncap=uncap;
-    if(native && sync>=0) display::vsync=sync!=0;
+    if(native && sync>=0) setVSync(sync!=0);
     if(native && geometry && uncap>=0) display::uncapped=uncap!=0;
     savedPost=mask; savedBase=base;
     if (postAvailable && base==launchPost) live::post=mask;

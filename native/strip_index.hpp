@@ -1,0 +1,62 @@
+#pragma once
+#include <array>
+#include <vector>
+
+namespace cttr::render {
+// A strip can only match another of the same length whose first vertex
+// is less than 450 GS units away. With 512-unit cells, all candidates
+// are in the same cell or one of its eight neighbors.
+class StripIndex {
+    struct Node { unsigned key, first; int next; };
+    std::array<int, 4096> heads;
+    std::vector<Node> nodes;
+
+    static int cell(float position) { return (int(position) + 32768) / 512; }
+    static unsigned key(unsigned n, int x, int y) { return (n << 14) | (unsigned(y) << 7) | unsigned(x); }
+    static unsigned bucket(unsigned id) { return (id * 0x9e3779b9u) >> 20; }
+
+public:
+    StripIndex() { clear(); }
+    void clear() { nodes.clear(); heads.fill(-1); }
+    void add(unsigned first, unsigned length, float x, float y) {
+        const auto id = key(length, cell(x), cell(y));
+        int &head = heads[bucket(id)];
+        nodes.push_back({id, first, head});
+        head = int(nodes.size()) - 1;
+    }
+
+    template<class Vertices>
+    int match(const Vertices &before, const Vertices &after, unsigned i, unsigned n) const {
+        const int x = cell(after[i].x), y = cell(after[i].y);
+        float best = 1e9f;
+        int match = -1;
+        for (int row = y-1; row <= y+1; ++row) {
+            for (int col = x-1; col <= x+1; ++col) {
+                if (unsigned(row) >= 128 || unsigned(col) >= 128) continue;
+                const auto id = key(n, col, row);
+                for (int j = heads[bucket(id)]; j >= 0; j = nodes[j].next) {
+                    const auto &strip = nodes[j];
+                    if (strip.key != id) continue;
+                    float score = 0;
+                    for (unsigned k : {0u, n/3, 2*n/3, n-1}) {
+                        const auto &a = before[strip.first+k];
+                        const auto &b = after[i+k];
+                        float dx = a.x-b.x, dy = a.y-b.y, dz = 8192*(a.q/b.q-1);
+                        float du = (a.u-b.u)*1600, dv = (a.v-b.v)*1600;
+                        float error = dx*dx + dy*dy + dz*dz + du*du + dv*dv;
+                        if (!(error < 450*450)) { score = 1e10f; break; }
+                        score += error;
+                        if (score > best) break;
+                    }
+                    // Restore submission order on exact ties, even across cells.
+                    if (score < best || (score == best && int(strip.first) < match)) {
+                        best = score;
+                        match = int(strip.first);
+                    }
+                }
+            }
+        }
+        return match;
+    }
+};
+}

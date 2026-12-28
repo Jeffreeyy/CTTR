@@ -1,8 +1,8 @@
 // The quick keys of a window run: F5 saves a state, F8 loads the newest one, F9 writes a problem report (docs/play-keys.md).
 //
-// This is not a header of its own. system.cpp includes it once, inside namespace ps2, after the machine state code it uses
+// This is not a header of its own. system.cpp includes it once, inside namespace cttr::machine, after the machine state code it uses
 // (machine_state, g_frames, g_options); it is kept in a file apart only because system.cpp is long. Everything here that is not
-// in namespace quick is the small public interface declared at the end of ps2/system.hpp.
+// in namespace quick is the small public interface declared at the end of platform/system.hpp.
 //
 // Who does what. The window thread only sets a request (quick_request) and shows the answer (quick_notice). The emulation thread
 // does the work at the first frame boundary after the request, the same safe point `--save-state` uses (a request makes vblank
@@ -116,7 +116,7 @@ fs::path with_suffix(fs::path p, const char *suffix) {
 
 // ---- files ----
 
-// The finished file appears in one step (os::replace_file in ps2/os.hpp): the bytes go to "<file>.tmp", are forced to the disk, and
+// The finished file appears in one step (os::replace_file in platform/os.hpp): the bytes go to "<file>.tmp", are forced to the disk, and
 // the finished file then replaces the target, with a few retries when a virus scanner holds it for a moment. A reader (F8, another
 // program) never sees half a file, and a crash in the middle leaves no broken state behind.
 bool write_whole(const fs::path &target, const void *data, std::size_t size, std::string &why) {
@@ -331,14 +331,14 @@ void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
     g_rec.buffer = "ps2-inputs 1\ncheck-every " + std::to_string(kCheckEvery) + " slices " + std::to_string(kSlices) + "\n";
     g_rec.buffer += std::string("pal ") + (g_options.pal ? "1" : "0") + "\n";
     if (!g_options.program_path.empty()) g_rec.buffer += "program " + g_options.program_path + "\n";
-    if (g_options.disc_program) g_rec.buffer += "disc-program 1\n";
+    g_rec.buffer += "disc-program 1\n";
     if (!g_options.game_dir.empty()) g_rec.buffer += "game-dir " + g_options.game_dir + "\n";
     if (!g_options.disc_path.empty()) g_rec.buffer += "disc " + g_options.disc_path + "\n";
     if (state.empty()) g_rec.buffer += "start power-on frame 0\n";
     else g_rec.buffer += "start state " + os::utf8(state.filename()) + " frame " + std::to_string(g_frames) + "\n";
     g_rec.buffer += "recorded " + stamp() + "\n";
     if (g_options.rtc_epoch) g_rec.buffer += "rtc " + std::to_string(g_options.rtc_epoch) + "\n";
-    // refreshes per picture (ps2/pace.hpp), with 'copy' when the hold follows the game's drawing into the shown buffer; a replay holds the
+    // refreshes per picture (platform/pace.hpp), with 'copy' when the hold follows the game's drawing into the shown buffer; a replay holds the
     // game the same way
     g_rec.buffer += "pace " + std::to_string(kernel::pace_every()) + (kernel::pace_sign() == pace::Sign::copy ? " copy" : "") + "\n";
     const char *card_line = "card none\n";
@@ -409,7 +409,7 @@ void pads_hook(PadSample (&pads)[kPads], unsigned &apply) {
     }
     if (!g_rec.file) return;
     // With the multitap off a recording is the two controller ports it always was: same lines, same replays.
-    const int ports = ps2::pad_count();
+    const int ports = cttr::machine::pad_count();
     if (g_rec.first) apply = ports == 4 ? 15u : 3u;  // the first frame gives the game the whole state, whatever the state it was loaded from held
     char line[96];
     for (int p = 0; p < ports; ++p) {
@@ -823,7 +823,7 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
         t.append(label.size() < 18 ? 18 - label.size() : 1, ' ');
         t += value + "\n";
     };
-    t += "Problem report of ps2run (pressed F9 in the game window)\n\n";
+    t += "Problem report of CTTR (pressed F9 in the game window)\n\n";
     add("written:", stamp() + " (local time)");
     const double fps_target = g_options.pal ? 50.0 : 60000.0 / 1001.0;
     add("frame:", std::to_string(g_frames) + " (about " + minutes_text(static_cast<double>(g_frames) / fps_target) + " of game time)");
@@ -839,7 +839,7 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
     add("memory card:", g_options.memcard_path.empty() ? "none" : g_options.memcard_path);
     add("report folder:", os::utf8(dir));
     t += "\nfiles:\n";
-    t += has_state ? "    report.state       the machine at that moment (ps2run <program> --load-state report.state)\n" : "    (no save state)\n";
+    t += has_state ? "    report.state       the machine at that moment (CTTR <program> --load-state report.state)\n" : "    (no save state)\n";
     t += has_card ? "    report.state.ps2   the memory card at that moment\n" : "    (no memory card copy)\n";
     t += has_picture ? "    picture.png        the picture on the screen\n" : "    (no picture)\n";
     t += "    log.txt            the last lines of the runner's log\n";
@@ -909,7 +909,7 @@ void report(bool emergency) {
             inputs_card = with_suffix(g_rec.path, ".ps2");  // the recording's own card copy, if it has one (header line "card file")
         }
     }
-    // The home folder shows as "~" in the text files of the report (ps2/hide_home.hpp): a report is posted in public,
+    // The home folder shows as "~" in the text files of the report (platform/hide_home.hpp): a report is posted in public,
     // and the paths in it would name the player. The log copy has it already; the paths of info.txt and the recording's header do not.
     const std::string log = os::hide_home(g_options.recent_log ? g_options.recent_log(kReportLines) : std::string("(the log was not captured in this run)\n"));
     const std::string info = os::hide_home(report_info(emergency, dir, has_state, has_card, has_picture, state.size()));

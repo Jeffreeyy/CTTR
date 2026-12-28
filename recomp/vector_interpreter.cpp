@@ -1,14 +1,10 @@
+#include "machine.hpp"
 // Runtime execution of vector uploads that did not have a native entry at
 // build time. An instruction pair reads both halves before the upper write.
 // A branch changes the successor of its delay slot, including at a bank wrap.
 #include "vector.hpp"
 #include "vector_runtime.hpp"
 
-#include "hw.hpp"
-#include "ps2/system.hpp"
-#include "ps2/vu_cut.hpp"
-#include "vif.hpp"
-#include "vu_micro.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -84,15 +80,15 @@ struct Upper {
     uint32_t lane(uint32_t x, uint32_t y, uint32_t acc) const {
         auto product = [](uint32_t a, uint32_t b) {
             if constexpr (Precise) return fp::mul(a, b);
-            else return fout(vucut::mul_cut(fin(a), fin(b)));
+            else return truncated_product(a, b);
         };
         auto plus = [](uint32_t a, uint32_t b) {
             if constexpr (Precise) return fp::add(a, b);
-            else return fout(vucut::add_cut(fin(a), fin(b)));
+            else return truncated_sum(a, b);
         };
         auto minus = [](uint32_t a, uint32_t b) {
             if constexpr (Precise) return fp::sub(a, b);
-            else return fout(vucut::sub_cut(fin(a), fin(b)));
+            else return truncated_sum(a, b ^ fp::kSign);
         };
         switch (op) {
         case Math::Add:  return plus(x, y);
@@ -100,8 +96,8 @@ struct Upper {
         case Math::Mul:  return product(x, y);
         case Math::Madd: return plus(acc, product(x, y));
         case Math::Msub: return minus(acc, product(x, y));
-        case Math::Max:  return fp::max(x, y);
-        case Math::Min:  return fp::min(x, y);
+        case Math::Max:  return Precise ? fp::max(x, y) : fp::vu_max(x, y);
+        case Math::Min:  return Precise ? fp::min(x, y) : fp::vu_min(x, y);
         case Math::Abs:  return x & fp::kAbs;
         case Math::Itof: return fp::from_fixed(int32_t(x), param);
         case Math::Ftoi: return fp::to_fixed(x, param);
@@ -165,15 +161,11 @@ Words fetch(const uint8_t *code, uint32_t pc) {
 struct Pair {
     Words words;
     Upper upper;
-    vu::VfUse use;
+    vu::Dependencies use;
     unsigned delayed;
-    // Q visibility depends on the path from the current program entry.
-    uint32_t q_entry = ~0u;
-    uint64_t q_version = 0;
-    vu::QRead q = vu::kQDynamic;
 
-    explicit Pair(Words w = {0, nop}) : words(w), upper(w.hi), use(vu::vf_use(w.lo, w.hi)),
-        delayed(vu::branch_delay_exempt(w.lo) ? 0u : vu::vi_written_reg(w.lo, w.hi)) {}
+    explicit Pair(Words w = {0, nop}) : words(w), upper(w.hi), use(w.lo, w.hi),
+        delayed(use.delayed ? use.integer : 0) {}
 };
 
 struct Bank {
@@ -183,17 +175,13 @@ struct Bank {
     unsigned mask;
     std::vector<Pair> decoded;
     bool flags_read = false;
-    uint64_t version = 0;
-    unsigned reach_entry = ~0u, lost_runs = 0, unknown = 0;
-    std::vector<uint32_t> pcs;
+    unsigned lost_runs = 0, unknown = 0;
 
     Bank(int unit, const uint8_t *code, uint8_t *data, unsigned mask)
         : unit(unit), code(code), data(data), mask(mask), decoded((mask + 1) / 8) {}
 
     void uploaded() {
-        ++version;
         flags_read = false;
-        reach_entry = ~0u;
         for (unsigned pc = 0; pc <= mask && !flags_read; pc += 8) {
             auto words = fetch(code, pc);
             if (words.hi & immediate) continue;
@@ -208,19 +196,6 @@ struct Bank {
         const auto words = fetch(code, pc);
         if (pair.words != words) pair = Pair(words);
         return pair;
-    }
-
-    vu::QRead quotient(Pair &pair, unsigned entry, unsigned pc) {
-        if (pair.q_version != version || pair.q_entry != entry) {
-            if (reach_entry != entry) {
-                pcs = reachable(unit, code, entry);
-                reach_entry = entry;
-            }
-            pair.q = vu::q_read_kind(code, mask, pcs, entry, pc);
-            pair.q_entry = entry;
-            pair.q_version = version;
-        }
-        return pair.q;
     }
 };
 
@@ -254,7 +229,7 @@ struct Execution {
     Vu0Regs &r;
     unsigned entry;
     FlagPipe pipe;
-    uint32_t vectors[32][4]{}, integers[16]{};
+    vu::Scoreboard timing;
     Transfer transfer;
     BranchReads reads;
     unsigned poll_branch = ~0u, poll_step = 0;
@@ -263,16 +238,9 @@ struct Execution {
         pipe.start(r);
     }
 
-    void issue(Pair &pair, unsigned pc) {
-        const auto &use = pair.use;
-        pipe.t = vu::issue_cycle(use, pipe.t + 1, vectors, integers, pipe.q_ready, pipe.p_ready);
-        vu::retire(use, pipe.t, vectors, integers);
-        if (use.p_set) pipe.p_ready = pipe.t + use.p_set;
-        if (pipe.q_pending && vu::reads_q(pair.words.hi)) {
-            auto kind = bank.quotient(pair, entry, pc);
-            if (kind == vu::kQNew) pipe.flush_q(r);
-            if (kind == vu::kQDynamic) pipe.sync_q(r);
-        }
+    void issue(const Pair &pair) {
+        pipe.t += 1 + timing.issue(pair.use);
+        if (vu::reads_q(pair.words.hi)) pipe.sync_q(r);
     }
 
     void integer(unsigned index, unsigned value) {
@@ -457,7 +425,7 @@ struct Execution {
             if (!(step & 255) && vu::stopped()) return;
             auto &pair = bank.decode(pc);
             const auto [lo, hi] = pair.words;
-            issue(pair, pc);
+            issue(pair);
             const auto result = pair.upper.evaluate<Precise>(r);
             const auto prev = r.vi[pair.delayed];
             unsigned successor = (next + 8) & mask;

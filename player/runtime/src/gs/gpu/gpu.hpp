@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-namespace ps2::gs::gpu {
+namespace cttr::machine::gs::gpu {
 
 enum class Mode { off, mirror, primary };
 

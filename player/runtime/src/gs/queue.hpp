@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <memory>
 
-namespace ps2::gs::queue {
+namespace cttr::machine::gs::queue {
 
 enum Type : std::uint32_t { kWrap, kGif, kGifReset, kReset, kSoftReset, kVblank, kPresent, kDownload, kVif1, kVif1Write, kVuReset, kState, kVuFence, kDownloadAsync, kPath3Idle, kDownloadTrip, kIdle, kRegisters, kRenderer };
 

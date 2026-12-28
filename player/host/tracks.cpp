@@ -1,8 +1,8 @@
 // Read the US disc's Pure3D track meshes for Enhanced shadows. This implements
 // the same CTS1 tile format as build_casters.py without a Python runtime.
 #include "start.hpp"
-#include "ps2/disc.hpp"
-#include "ps2/os.hpp"
+#include "iso.hpp"
+#include "platform/os.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -125,7 +125,7 @@ struct Mesh {
             out.write(reinterpret_cast<const char*>(tile.data()), tile.size() * sizeof(Face));
         }
         out.close();
-        if (!ps2::os::move_replacing(ps2::os::utf8(temp), ps2::os::utf8(file)))
+        if (!cttr::machine::os::move_replacing(cttr::machine::os::utf8(temp), cttr::machine::os::utf8(file)))
             throw std::runtime_error("cannot install track cache file");
     }
 };
@@ -174,12 +174,12 @@ void cache_tracks(const std::filesystem::path& iso, const std::filesystem::path&
     std::set<std::string> seen;
     std::ifstream disc(iso, std::ios::binary);
     disc.exceptions(std::ios::failbit | std::ios::badbit);
-    for (const auto& name : ps2::disc::files()) {
+    for (const auto& name : cttr::machine::disc::image.files()) {
         if (!name.ends_with(".RCF")) continue;
         const auto world = name.substr(0, name.find('/'));
         if (world != "ADVENT" && world != "DINO" && world != "EGYPT" &&
             world != "FAIRY" && world != "SOLAR" && world != "ONFOOT") continue;
-        auto entry = ps2::disc::find(name);
+        auto entry = cttr::machine::disc::image.find(name);
         require(entry && entry->size >= 60 && entry->size <= 100000000 && seen.size() < 26);
         std::string archive(entry->size, '\0');
         disc.seekg(std::uint64_t(entry->sector) * 2048);

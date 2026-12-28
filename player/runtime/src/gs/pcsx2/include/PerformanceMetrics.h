@@ -2,6 +2,7 @@
 #pragma once
 
 #include "common/Threading.h"
+#include "native/display.hpp"
 
 // Our runner counts frames itself.
 namespace PerformanceMetrics
@@ -11,7 +12,11 @@ namespace PerformanceMetrics
 	inline void Update(bool, bool, bool) {}
 	// The chip's time of the pictures shown in a window goes here, not to whoever asks the device for it (wire.cpp, stats)
 	inline double g_presented_gpu_ms = 0.0;
-	inline void OnGPUPresent(float gpu_ms, u64, u64) { g_presented_gpu_ms += gpu_ms; }
+	inline void OnGPUPresent(float gpu_ms, u64, u64)
+	{
+		g_presented_gpu_ms += gpu_ms;
+		++cttr::display::presented;
+	}
 	inline InternalFPSMethod GetInternalFPSMethod() { return InternalFPSMethod::GSPrivilegedRegister; }
 	inline void SetGSSWThreadCount(u32) {}
 	inline void SetGSSWThread(u32, Threading::ThreadHandle) {}

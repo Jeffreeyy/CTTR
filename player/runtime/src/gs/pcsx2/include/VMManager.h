@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-// The runner sets these with ps2::gs::pcsx2::set_game.
+// Fixed disc metadata for the CTTR renderer.
 namespace VMManager
 {
 	bool HasValidVM();

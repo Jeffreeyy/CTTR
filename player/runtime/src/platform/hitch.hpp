@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 
-namespace ps2::hitch {
+namespace cttr::machine::hitch {
 
 inline double threshold_ms() {
     static const double value = [] {
@@ -63,4 +63,4 @@ inline void enter_present_stage(const char *name) {
 // it in clock ticks of about 15.6 ms, so it only says "the thread was running the whole time" or "it was not" for steps of 50 ms and more.
 double thread_cpu_ms();
 
-}  // namespace ps2::hitch
+}  // namespace cttr::machine::hitch

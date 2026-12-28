@@ -3,7 +3,7 @@
 #include <cstdint>
 
 // adapted from Play! (BSD-2-Clause), see NOTICE in this directory
-namespace ps2::ipu::tables {
+namespace cttr::machine::ipu::tables {
 
 struct Vlc {
     std::uint16_t code;

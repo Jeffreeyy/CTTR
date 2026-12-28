@@ -7,7 +7,7 @@
 
 #include "common/RedtapeWindows.h"
 
-namespace ps2::gs::pcsx2 {
+namespace cttr::machine::gs::pcsx2 {
 
 struct PlaceholderMemory
 {
@@ -32,11 +32,11 @@ inline const PlaceholderMemory& placeholder_memory()
 	return functions;
 }
 
-} // namespace ps2::gs::pcsx2
+} // namespace cttr::machine::gs::pcsx2
 
-// ps2_pcsx2_gs_open refuses before any of them is called on a Windows without them.
-#define VirtualAlloc2 ps2::gs::pcsx2::placeholder_memory().alloc
-#define MapViewOfFile3 ps2::gs::pcsx2::placeholder_memory().map
-#define UnmapViewOfFile2 ps2::gs::pcsx2::placeholder_memory().unmap
+// open_renderer refuses before any of them is called on a Windows without them.
+#define VirtualAlloc2 cttr::machine::gs::pcsx2::placeholder_memory().alloc
+#define MapViewOfFile3 cttr::machine::gs::pcsx2::placeholder_memory().map
+#define UnmapViewOfFile2 cttr::machine::gs::pcsx2::placeholder_memory().unmap
 
 #endif

@@ -8,16 +8,16 @@
 #include <string>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
-void state(ps2::state::Stream &s);
-void libs_state(ps2::state::Stream &s);
-void cdvd_state(ps2::state::Stream &s);
-void cdvdfsv_state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
+void libs_state(cttr::machine::state::Stream &s);
+void cdvd_state(cttr::machine::state::Stream &s);
+void cdvdfsv_state(cttr::machine::state::Stream &s);
 
 enum Status { kRun = 1, kReady = 2, kWait = 4, kSuspend = 8, kWaitSuspend = 12, kDormant = 16 };
 enum WaitKind { kWaitNone, kWaitSleep, kWaitDelay, kWaitSema, kWaitEvent, kWaitMbx, kWaitFpl, kWaitVblank, kWaitRpc, kWaitHle, kWaitVpl };

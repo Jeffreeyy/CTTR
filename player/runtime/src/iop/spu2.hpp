@@ -4,13 +4,13 @@
 #include <functional>
 #include <string>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop::spu2 {
+namespace cttr::machine::iop::spu2 {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 void reset();
 // The IOP queue that held the next sound tick was emptied (an IOP reset): the next register access schedules a new one.

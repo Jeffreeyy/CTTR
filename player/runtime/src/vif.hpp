@@ -2,16 +2,16 @@
 
 #include <cstdint>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
-namespace ps2::gs {
+namespace cttr::machine::gs {
 struct TripTicket;
 }
 
-namespace ps2::vif {
+namespace cttr::machine::vif {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 void reset();
 void reset_vu_side();

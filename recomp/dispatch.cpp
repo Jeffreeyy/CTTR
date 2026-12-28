@@ -1,9 +1,8 @@
-#include "program.hpp"
+#include "machine.hpp"
+#include "guest.hpp"
 #include "ee_runtime.hpp"
 #include "vector_runtime.hpp"
-#include "dispatch_cache.hpp"
 #include <cstring>
-#include "ps2/system.hpp"
 #include <cstdio>
 #include <cstdlib>
 
@@ -26,8 +25,8 @@ void register_pages(std::span<const Page> pages) {
 
 // Direct calls keep the caller's observable PC. Indirect transfers set it
 // before entering here. Both paths use the same validated page table.
-void enter(ps2::Cpu& cpu, Address target, Address depth) {
-    if (!ps2::interp_forced(target)) {
+void enter(cttr::machine::Cpu& cpu, Address target, Address depth) {
+    if (!cttr::machine::interp_forced(target)) {
         if (const auto* page=game.lookup(target)) {
             const auto id=page->entries[(target-page->base)>>2];
             if (id) {
@@ -50,22 +49,20 @@ void report() {
 }
 }
 
-namespace ps2 {
+namespace cttr::machine {
 using cttr::recomp::game;
 using cttr::recomp::Address;
 
 namespace {
 Address first=0,limit=0,epoch=0;
 }
-void check_program_units() {
+void refresh_code() {
     ++epoch;
     game.refresh({g_ram,kRamSize});
 }
-void note_program_words() { check_program_units(); }
-bool program_units_on() { return game.active(); }
-void set_program_units(bool on) {
+void select_boot_image(bool on) {
     game.enable(on);
-    if (on) check_program_units();
+    refresh_code();
 }
 bool same_image(Address from,Address to) {
     bool a=game.contains(from),b=game.contains(to);
@@ -80,12 +77,8 @@ void read_dispatch_switches() {
     if(!std::strcmp(text,"all")) limit=~0u;
     else if(std::sscanf(text,"%x,%x",&first,&limit)!=2 || first>=limit) first=limit=0;
 }
-bool interp_forced_any(){return first!=limit;}
 bool interp_forced(Address pc){return first<=pc && pc<limit;}
-Address modules_epoch(){return epoch;}
-void invalidate_window_instances() {
-    check_program_units();
-}
+Address code_epoch(){return epoch;}
 bool has_code(Address pc) {
     auto page=game.lookup(pc);
     return page && page->entries[(pc-page->base)>>2];

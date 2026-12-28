@@ -6,13 +6,13 @@
 #include <string>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
 inline constexpr std::uint32_t kRamSize = 2u << 20;
 inline constexpr std::uint32_t kClockDivider = 8;

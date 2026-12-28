@@ -1,26 +1,21 @@
 #pragma once
 
-#include "ps2/cpu.hpp"
+#include "machine.hpp"
 
 #include <cstdint>
 #include <functional>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2 {
-
-extern std::uint8_t g_vu0_code[4096];
-extern std::uint8_t g_vu0_mem[4096];
-extern std::uint8_t g_vu1_code[16384];
-extern std::uint8_t g_vu1_mem[16384];
+namespace cttr::machine {
 
 std::uint32_t physical(std::uint32_t a);
 
 namespace hw {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 std::function<void()> event_action(int id, std::uint64_t at);
 
 enum Event {

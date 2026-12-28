@@ -38,7 +38,7 @@
 #define PS2_SETUP_NO_FMA
 #endif
 
-namespace ps2::gs::gpu::prim_setup {
+namespace cttr::machine::gs::gpu::prim_setup {
 
 inline std::uint32_t bits_of(float f) {
     std::uint32_t v;
@@ -222,4 +222,4 @@ inline void corner_attrs3(std::uint32_t *rec, const Vertex *v, bool fst, bool ii
     return true;
 }
 
-}  // namespace ps2::gs::gpu::prim_setup
+}  // namespace cttr::machine::gs::gpu::prim_setup

@@ -120,6 +120,11 @@ void Menu::draw_panel(int window_width,int window_height,const Values& values,Pi
         const char* help=page_==Page::display?"Changes apply when play resumes.":
             page_==Page::pad && profile?"Controller file stays unchanged.":
             "Changes apply immediately.";
+        if (geometry && (line.command==Command::vsync || line.command==Command::uncapped)) {
+            if (!cttr::display::uncapped) help="Choose Uncapped to go above 60 FPS.";
+            else if (cttr::display::vsync) help="VSync limits FPS to the display refresh rate.";
+            else help="Extra frames depend on the scene and GPU.";
+        }
         text(16,bottom+30,help,muted);
     }
 }

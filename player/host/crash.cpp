@@ -5,7 +5,7 @@
 #endif
 #include "crash.hpp"
 
-#include "ps2/crash.hpp"
+#include "platform/crash.hpp"
 
 #include <cstdint>
 #include <initializer_list>
@@ -56,7 +56,6 @@ struct Frame {
     char name[kNameMax + 1];   // empty when unknown
     std::uint64_t name_at;     // address of the function the name belongs to
     std::uint64_t base;        // load address of its module (0 when unknown)
-    const char *live;          // "live EE code" / "live VU code" when the module is a library the live compilers made, else null
 };
 
 struct State {
@@ -64,7 +63,7 @@ struct State {
     char what[400];            // the exception in words
     char thread[40];
     unsigned long tid;
-    ps2::crash::Where where;
+    cttr::machine::crash::Where where;
     Frame frames[kMaxFrames];
     int count;
     crash::After after;
@@ -214,7 +213,7 @@ void consider(std::uint64_t address, std::uint32_t name_offset, const char *shor
     }
 }
 
-// Turns a C++ symbol into the name of its function ("_ZN3ps22vu9interpretEv" -> "ps2::vu::interpret"), without the parameter types.
+// Turns a C++ symbol into the name of its function ("_ZN3ps22vu9interpretEv" -> "cttr::machine::vu::interpret"), without the parameter types.
 // Written here because the library demangler allocates (and may realloc a buffer): a crash inside the allocator would hang it. Names it
 // cannot read (templates, operators, lambdas) end where it stops, followed by "...", or stay as they are.
 void demangle(char *name) {
@@ -298,31 +297,7 @@ void finish_queries(const File &file, std::uint64_t string_table) {
     }
 }
 
-std::uint64_t module_base_of(const void *address);
-
-// Marks a frame whose module is one of the libraries the live compilers made (ps2::crash::note_live_library): game code compiled while
-// the game ran, not part of the program.
-void mark_live(Frame &f) {
-    f.live = nullptr;
-    if (f.exe || !f.base) return;
-    int count = 0;
-    const ps2::crash::LiveLibrary *libraries = ps2::crash::live_libraries(count);
-    for (int i = 0; i < count; ++i) {
-        const std::uint64_t base = libraries[i].base ? libraries[i].base : module_base_of(libraries[i].inside);
-        if (base == f.base) {
-            f.live = libraries[i].kind == ps2::crash::Thread::LiveVu ? "live VU code" : "live EE code";
-            return;
-        }
-    }
-}
-
 #ifdef _WIN32
-
-std::uint64_t module_base_of(const void *address) {
-    MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(address, &info, sizeof info)) return 0;
-    return reinterpret_cast<std::uint64_t>(info.AllocationBase);
-}
 
 // The program's symbol table is the COFF one the linker leaves in the .exe (llvm-mingw's lld keeps it unless the program is stripped):
 // 18 bytes a symbol, names longer than 8 characters in a string table behind it. Nothing is built for this and nothing is read before
@@ -418,7 +393,6 @@ void fill_module(Frame &f) {
     f.base = 0;
     f.name[0] = 0;
     f.name_at = 0;
-    f.live = nullptr;
     copy_text(f.module, sizeof f.module, "?");
     if (!VirtualQuery(reinterpret_cast<void *>(f.pc), &info, sizeof info) || !info.AllocationBase) return;
     const std::uint64_t base = reinterpret_cast<std::uint64_t>(info.AllocationBase);
@@ -436,7 +410,6 @@ void fill_module(Frame &f) {
     std::size_t length = entry->base_name.Length / 2, i = 0;
     for (; i < length && i + 1 < sizeof f.module; ++i) f.module[i] = name[i] < 127 ? static_cast<char>(name[i]) : '?';
     f.module[i] = 0;
-    mark_live(f);
 }
 
 void resolve_names() {
@@ -523,8 +496,6 @@ void describe(const EXCEPTION_RECORD *r) {
 
 #elif defined(__linux__)  // ---------------------------------------------------------------------------------------------- Linux
 
-// Linux: the base comes from dladdr when the library is noted, so this is not needed in the report.
-std::uint64_t module_base_of(const void *) { return 0; }
 
 // The same on Linux, with the ELF symbol table (.symtab) of /proc/self/exe.
 bool resolve_program(std::uint64_t exe_start) {
@@ -630,12 +601,10 @@ void fill_module(Frame &f) {
     f.name[0] = 0;
     f.name_at = 0;
     f.base = 0;
-    f.live = nullptr;
     f.exe = f.pc >= start && f.pc < end;
     if (!f.exe) {
         module_from_maps(f);
-        mark_live(f);
-        // a library's exported functions (the live compilers export each translated function): dladdr knows them. It may take the
+        // Resolve exported library symbols with dladdr. It may take the
         // loader's lock; the alarm set in on_signal ends the program if that ever hangs.
         Dl_info info{};
         if (f.base && dladdr(reinterpret_cast<void *>(f.pc), &info) && info.dli_sname && info.dli_saddr) {
@@ -673,13 +642,11 @@ void resolve_names() {
 
 // macOS: the system's dladdr gives the module and the nearest symbol it knows (exported ones; a stripped program shows module +
 // offset). Not formally safe in a signal handler, but it takes no lock that the game's own code holds.
-std::uint64_t module_base_of(const void *) { return 0; }
 
 void fill_module(Frame &f) {
     f.name[0] = 0;
     f.name_at = 0;
     f.base = 0;
-    f.live = nullptr;
     f.exe = false;
     f.offset = f.pc;
     copy_text(f.module, sizeof f.module, "?");
@@ -696,7 +663,6 @@ void fill_module(Frame &f) {
         demangle(f.name);
         f.name_at = reinterpret_cast<std::uint64_t>(info.dli_saddr) - f.base;
     }
-    mark_live(f);
 }
 
 void resolve_names() {}
@@ -707,7 +673,7 @@ void resolve_names() {}
 
 // The name of the calling thread: the one the program gave it, else the system's (Linux keeps one for every thread, e.g. SDL's).
 void name_this_thread(char *to, std::size_t size) {
-    if (const char *name = ps2::crash::thread_name()) {
+    if (const char *name = cttr::machine::crash::thread_name()) {
         copy_text(to, size, name);
         return;
     }
@@ -730,7 +696,6 @@ void put_frame(Line &l, const Frame &f, bool return_address) {
         const std::uint64_t at = f.offset - (return_address ? 1 : 0);  // a return address points behind its call
         if (f.name_at && at >= f.name_at) l.put("+0x").hex(f.offset - f.name_at);
     }
-    if (f.live) l.put(" [").put(f.live).put("]");
 }
 
 void print_stack(int from) {
@@ -745,7 +710,7 @@ void print_stack(int from) {
 // head: how the first line starts ("the program crashed: "); s.what, s.thread, s.tid, s.where and the frames are filled in. A few lines:
 //   [crash] the program crashed: access violation writing address 0x0 [exception code 0xc0000005]
 //   [crash] thread: vector unit (VU1) (id 1234)
-//   [crash] at: ps2run.exe+0x1a2b3c ps2::vu::interpret+0x4c
+//   [crash] at: CTTR.exe+0x1a2b3c cttr::machine::vu::interpret+0x4c
 //   [crash] game: frame 56012, EE pc 0x0012a4c0 ra 0x0012a3f8 sp 0x01ffe2c0, game thread 3, last system call 0x3c from 0x00100a20
 //   [crash]   called from ...   (up to seven)
 // After abort() or an exception nobody caught, the innermost frames are the C library's own way to the end (raise, abort, terminate):
@@ -777,10 +742,9 @@ void write_report(const char *head, bool stack) {
     if (stack && s.count) {
         l.put("[crash] at: ");
         put_frame(l, s.frames[0], false);
-        if (s.frames[0].live) l.put(" (game code compiled while the game ran)");
         l.end();
     }
-    const ps2::crash::Where &w = s.where;
+    const cttr::machine::crash::Where &w = s.where;
     if (w.frame || w.pc || w.ra) {
         l.put("[crash] game: frame ").dec(w.frame).put(", EE pc 0x").hex(w.pc, 8).put(" ra 0x").hex(w.ra, 8).put(" sp 0x").hex(w.sp, 8);
         l.put(", game thread ").dec(static_cast<std::uint64_t>(w.ee_thread < 0 ? 0 : w.ee_thread));
@@ -806,7 +770,7 @@ void begin(const char *what) {
     s.stopped = what != nullptr;
     s.count = 0;
     name_this_thread(s.thread, sizeof s.thread);
-    s.where = ps2::crash::where();
+    s.where = cttr::machine::crash::where();
     if (what) copy_text(s.what, sizeof s.what, what);
 }
 
@@ -1067,7 +1031,7 @@ namespace crash {
 
 void install(After after) {
     s.after = after;
-    ps2::crash::set_thread_hook(thread_hook);
+    cttr::machine::crash::set_thread_hook(thread_hook);
     thread_hook();  // the thread that installs (the main thread)
 #ifdef _WIN32
     s.ask = CreateEventW(nullptr, FALSE, FALSE, nullptr);

@@ -7,8 +7,8 @@
 #include "hw.hpp"
 #include "vu_micro.hpp"
 
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -21,7 +21,7 @@
 #include <immintrin.h>
 #endif
 
-namespace ps2::vif {
+namespace cttr::machine::vif {
 
 namespace {
 
@@ -831,9 +831,9 @@ void flush(int unit) { flush_vu(unit); }
 
 }
 
-namespace ps2::vif {
+namespace cttr::machine::vif {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     if (!s.loading()) flush_vu(1);
     s.tag("vif");
     for (Unit *u : {&g_units[0], &g_units[1], &g_vu_side}) {

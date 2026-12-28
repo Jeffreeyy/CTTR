@@ -39,12 +39,12 @@ def emit(word, pc=0):
             return f'{{Reg128 tmp; ld128(({addr})&~15u,tmp);}}'
         return f'ld128(({addr})&~15u,{reg});'
     if op == 49:
-        return f'c.f[{rt}]=read_guest<std::uint32_t>({addr});'
+        return f'c.f[{rt}]=read_memory<std::uint32_t>({addr});'
     if op == 57:
         return f'st32({addr},c.f[{rt}]);'
     if op in (32, 33, 35, 36, 37, 39, 55):
         size = {32:8, 33:16, 35:32, 36:8, 37:16, 39:32, 55:64}[op]
-        value = f'read_guest<std::uint{size}_t>({addr})'
+        value = f'read_memory<std::uint{size}_t>({addr})'
         if op in (32, 33, 35):
             value = f'std::int{size}_t({value})'
         # A device read can have side effects even if the destination is zero.
@@ -229,24 +229,24 @@ def vector(fmt, ft, fs, fd, fn, word):
         return f'vcallms(c,{(word >> 6 & 32767)*8}u);'
     if fn in (40, 43, 44):
         name = {40:'add', 43:'max', 44:'sub'}[fn]
-        return f'vu::{name}(c.vu0,{mask},{fd},{fs},{ft});'
+        return f'vu::calculate<vu::{name}>(c.vu0,{mask},{fd},{fs},c.vu0.vf[{ft}]);'
     if fn == 46:
-        return f'vu::opmsub(c.vu0,{fd},{fs},{ft});'
+        return f'vu::cross(c.vu0,{fd},{fs},{ft});'
     if fn == 49 and max(fd, fs, ft) < 16:
         return f'vu::set_vi(c.vu0,{fd},c.vu0.vi[{fs}]-c.vu0.vi[{ft}]);'
     if fn == 31:
-        return f'vu::minibc(c.vu0,{mask},{fd},{fs},c.vu0.i);'
+        return f'vu::calculate<vu::mini>(c.vu0,{mask},{fd},{fs},c.vu0.i);'
     if fn < 28:
         name = ('add','sub','madd','msub','max','mini','mul')[fn//4]
-        return f'vu::{name}bc(c.vu0,{mask},{fd},{fs},c.vu0.vf[{ft}].w[{lane}]);'
+        return f'vu::calculate<vu::{name}>(c.vu0,{mask},{fd},{fs},c.vu0.vf[{ft}].w[{lane}]);'
     if fn >= 60:
         if fd in (2, 6):
-            name = 'maddabc' if fd == 2 else 'mulabc'
-            return f'vu::{name}(c.vu0,{mask},{fs},c.vu0.vf[{ft}].w[{lane}]);'
+            name = 'madd' if fd == 2 else 'mul'
+            return f'vu::calculate<vu::{name}>(c.vu0,{mask},vu::accumulator,{fs},c.vu0.vf[{ft}].w[{lane}]);'
         if (fn, fd) == (63, 11):
             return ''
         if (fn, fd) == (62, 11):
-            return f'vu::opmula(c.vu0,{fs},{ft});'
+            return f'vu::cross(c.vu0,vu::accumulator,{fs},{ft});'
         if (fn, fd) == (60, 15) and ft < 16:
             return f'vu::set_vi(c.vu0,{ft},c.vu0.vf[{fs}].w[{fmt & 3}]);'
         if fd == 13 and fn in (60, 61):

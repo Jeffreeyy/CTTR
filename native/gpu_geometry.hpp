@@ -57,7 +57,9 @@ struct Geometry {
     }
     void start(bool cut) {
         continuous=!cut && stamp!=0;
-        if (cut || !stamp) { cache.clear(); if(history) cache.resize(32768); }
+        // A flat screen has no triangles. Invalidate once and defer
+        // clearing the history buffer until a real caster arrives.
+        if (cut || !stamp) cache.clear();
         faces.clear();
         actorFaces=retained=submitted=unseen=0;
         shaded=false;
@@ -67,6 +69,7 @@ struct Geometry {
         if (faces.size()>=65536) return;
         faces.push_back({a,b,c});
         if (!history || !track.empty()) return;
+        if (cache.empty()) cache.resize(32768);
         // Reobserve the same triangle on different frames before treating it
         // as static. A bounded direct-mapped cache never holds GS pointers.
         Vec m=(a+b+c)*(1.f/3);

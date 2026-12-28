@@ -2,16 +2,16 @@
 
 #include <cstdint>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
-namespace ps2::gs {
+namespace cttr::machine::gs {
 struct TripTicket;
 }
 
-namespace ps2::gif {
+namespace cttr::machine::gif {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 void renderer_changed(bool other);  // gs.cpp, use_backend, on the drawing thread: our walk over the packets hands its place to the other renderer's, or takes it back
 
 void reset();

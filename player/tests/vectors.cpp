@@ -4,16 +4,17 @@
 #include "gs/gif.hpp"
 #include "gs/queue.hpp"
 #include "hw.hpp"
-#include "ps2/state.hpp"
-#include "ps2/system.hpp"
-#include "ps2/vu_ops.hpp"
+#include "platform/state.hpp"
+#include "platform/system.hpp"
+#include "vector_timing.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include <bit>
 
-namespace ps2 {
+namespace cttr::machine {
 Options g_options;
 Cpu g_cpu;
 bool halted() { return false; }
@@ -37,7 +38,7 @@ unsigned misses[2], refreshes[2], resumed;
 }
 
 bool cttr::vectors::execute_pairs(int unit, uint32_t pc, bool precise, bool changed) {
-    using namespace ps2::vu;
+    using namespace cttr::machine::vu;
     assert(precise == (unit == 0));
     ++misses[unit];
     if (changed) ++refreshes[unit];
@@ -46,7 +47,7 @@ bool cttr::vectors::execute_pairs(int unit, uint32_t pc, bool precise, bool chan
 }
 
 using namespace cttr::vectors;
-using namespace ps2;
+using namespace cttr::machine;
 
 static void put(uint8_t *code, uint32_t pc, uint32_t lo, uint32_t hi) {
     std::memcpy(code + pc, &lo, 4);
@@ -54,30 +55,33 @@ static void put(uint8_t *code, uint32_t pc, uint32_t lo, uint32_t hi) {
 }
 
 static uint64_t compare_key(int unit, const uint8_t *code, uint32_t entry) {
-    const auto mask = unit ? 16383u : 4095u;
-    auto pcs = vu::reachable(code, mask, entry);
-    assert(cttr::vectors::reachable(unit, code, entry) == pcs);
-    auto expected = unit ? vu::program_key_moved(code, pcs, entry, mask) : vu::program_key(code, pcs, entry);
-    assert(identity(unit, code, entry, pcs) == expected);
-    return expected;
+    auto pcs = reachable(unit, code, entry);
+    return identity(unit, code, entry, pcs);
 }
 
 static void control_flow() {
     // Include backward branches, wraparound, delay slots that are also
     // branch targets, and literal words that look like branch opcodes.
+    // Frozen digest from the original recording format. Keep old training
+    // captures usable after the standalone catalog and interpreter change.
+    uint64_t digest = 0;
     std::mt19937 random(171);
     constexpr uint32_t ops[]{0, 8, 32, 33, 36, 37, 40, 41, 44, 45, 46, 47, 64};
     for (int unit : {0, 1}) {
         const auto size = unit ? 16384u : 4096u;
         std::vector<uint8_t> code(size);
-        compare_key(unit, code.data(), size - 8);
+        digest = std::rotl(digest, 7) ^ compare_key(unit, code.data(), size - 8);
         for (int trial = 0; trial < 64; ++trial) {
-            for (unsigned pc = 0; pc < size; pc += 8)
-                put(code.data(), pc, (ops[random() % std::size(ops)] << 25) | (random() & 2047), random());
+            for (unsigned pc = 0; pc < size; pc += 8) {
+                const auto op = ops[random() % std::size(ops)];
+                const auto low = (op << 25) | (random() & 2047);
+                put(code.data(), pc, low, random());
+            }
             for (int i = 0; i < 16; ++i)
-                compare_key(unit, code.data(), random() & (size - 8));
+                digest = std::rotl(digest, 7) ^ compare_key(unit, code.data(), random() & (size - 8));
         }
     }
+    assert(digest == 0xf292973483202ddbull);
 }
 
 static uint32_t forward(Vu0Regs &, uint8_t *, const uint8_t *code, uint32_t pc) {
@@ -186,7 +190,7 @@ static void saves() {
     vu::kick(1, 1023);
     assert(gif::sent.size() == 16 && vu::runaway_kicks() == 1);
     assert(g_cpu.vu0.tpc == 0x210 && bank.vi[5] == 123 && vu::tpc(1) == 0x170);
-    assert(vu::top() == 5 && vu::itop() == 6 && vu::itop(0) == 77);
+    assert(vu::top() == 5 && vu::itop(1) == 6 && vu::itop(0) == 77);
     assert(g_vu0_mem[0] == 2 && g_vu1_mem[0] == 0xab);
     assert(g_vu0_code[32] == 80 && g_vu1_code[48] == 96);
     assert(vu::refreshes[0] == before0 && vu::refreshes[1] == before1);
@@ -223,7 +227,7 @@ static void queued_reset() {
     vu::reset();
     q::vu().pop(header);
     assert(vu::regs(1).vi[5] == 0 && vu::regs(1).vf[0].w[3] == 0x3f800000);
-    assert(vu::top() == 0 && vu::itop() == 0 && vu::tpc(0) == 0x210);
+    assert(vu::top() == 0 && vu::itop(1) == 0 && vu::tpc(0) == 0x210);
     assert(g_vu1_mem[0] == 0xab && g_vu1_code[48] == 96);
 }
 
@@ -264,10 +268,10 @@ int main() {
     // A changed delay slot invalidates the run. Record an unknown jump
     // destination just once even when the game moves it to another address.
     unsigned reported = 0;
-    g_options.on_vu_program = [&](const std::string &, const uint8_t *bytes, size_t size) {
+    record_to({}, {}, [&](const std::string &, const uint8_t *bytes, size_t size) {
         assert(bytes == one && size == 16384);
         ++reported;
-    };
+    });
     put(one, 104, 7, 0x2ff);
     invalidate(1);
     vu::run(1, 48);

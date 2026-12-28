@@ -5,15 +5,15 @@
 #include <string>
 #include <vector>
 
-namespace ps2::state {
+namespace cttr::machine::state {
 class Stream;
 }
 
-namespace ps2::iop::sio2 {
+namespace cttr::machine::iop::sio2 {
 
-void state(ps2::state::Stream &s);
+void state(cttr::machine::state::Stream &s);
 
-// PS2_MULTITAP=1, from ps2::read_switches() after switches.txt is in the environment: the first controller port has a
+// PS2_MULTITAP=1, from cttr::machine::read_switches() after switches.txt is in the environment: the first controller port has a
 // multitap with four slots, and the four host pads fill them. With the switch off the two controller ports work as before.
 void read_switches();
 bool multitap_enabled();

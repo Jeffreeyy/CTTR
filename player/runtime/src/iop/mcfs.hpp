@@ -2,13 +2,13 @@
 // Files on a PS2 memory card image, read the way the card's own file system lays them out: the superblock, the allocation table
 // (FAT) reached through the indirect FAT, folders of 512-byte entries and the cluster chains of files. Read only. The runtime uses it
 // where it has to read a card itself rather than leave that to a game's card driver: a program or an IOP image that starts from a card.
-// The rules are the ones scripts/mcformat.py checks a card by; where each comes from is in mcfs.cpp.
+// The format references are in mcfs.cpp.
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace ps2::iop::mcfs {
+namespace cttr::machine::iop::mcfs {
 
 // The mode bits of a folder entry that matter here ([mymc] ps2mc_dir.py DF_FILE, DF_DIR, DF_EXISTS).
 constexpr std::uint16_t kModeFile = 0x0010, kModeFolder = 0x0020, kModeExists = 0x8000;

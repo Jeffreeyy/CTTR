@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace ps2::iop::romdir {
+namespace cttr::machine::iop::romdir {
 
 namespace {
 

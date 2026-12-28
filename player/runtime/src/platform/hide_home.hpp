@@ -18,7 +18,7 @@
 #include <string>
 #include <string_view>
 
-namespace ps2::os {
+namespace cttr::machine::os {
 
 struct HomeNames {
     static constexpr int kMax = 4;  // the folder, its 8.3 short form, its Git Bash form (/c/Users/...)
@@ -152,4 +152,4 @@ const HomeNames &home_names();
 // hide_home with this process's home folders.
 inline std::string hide_home(std::string text) { return hide_home(std::move(text), home_names()); }
 
-}  // namespace ps2::os
+}  // namespace cttr::machine::os

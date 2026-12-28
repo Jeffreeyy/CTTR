@@ -39,9 +39,9 @@ void Menu::populate(const Values& v) {
                 toggle(C::detail,"Sharpen",postMask()&4);
                 toggle(C::grade,"Color grading",postMask()&8);
             }
-        }
-        if (native && !picture_entries_) {
-            toggle(C::vsync,"VSync",cttr::display::vsync.load());
+            const int hz=cttr::display::refreshHz;
+            if (cttr::display::vsync && hz>0) add(C::vsync,"VSync","On ("+std::to_string(hz)+" Hz)",true);
+            else toggle(C::vsync,"VSync",cttr::display::vsync.load());
             if (geometry) add(C::uncapped,"Frame rate",cttr::display::uncapped?"Uncapped":"60 FPS",true);
         }
         if (picture_entries_) {
@@ -96,7 +96,7 @@ void Menu::adjust(Command c,int step) {
     case C::invertL: case C::invertR: pad.invert[c==C::invertR]^=1; break;
     case C::vibrate: pad.rumble=change(pad.rumble,0,100); break;
     case C::vsync:
-        savedSync=int(!cttr::display::vsync.load()); cttr::display::vsync=savedSync!=0; break;
+        savedSync=int(!cttr::display::vsync.load()); setVSync(savedSync!=0); break;
     case C::uncapped:
         savedUncap=int(!cttr::display::uncapped.load()); cttr::display::uncapped=savedUncap!=0; break;
     case C::volume: cttr::live::volume=change(cttr::live::volume,0,100); break;

@@ -9,6 +9,12 @@ The player builds from an ordinary checkout. There are no submodules. Use Python
 | Interpreter | Reads the verified executable from the ISO at launch. Builds without a disc. | ISO, caches, captures, and profiles |
 | Accelerated | Translates CPU code and recorded vector programs to native code at build time. | All of the above plus the executable, package, recordings, and generated source |
 
+## Build without starting CTTR
+
+Run `./build-player.ps1 -NoLaunch -Jobs 4` in PowerShell. Add `-Generic` for the interpreter. On other platforms use `--no-launch` with `player/package.py`. These options skip both automatic recording and the launch checks. An accelerated build reuses complete local recordings if available. Otherwise it compiles the disc programs and interprets other vector uploads as needed.
+
+The execution core and generated programs build against the headers in `recomp/`. The desktop target supplies the device implementations. You can build both modes without a separate recompiler checkout or binary.
+
 ## Accelerated Windows build
 
 Install Python, CMake, and Ninja. The script also looks for CMake and Ninja in Visual Studio 2022 Build Tools. It downloads and verifies a portable LLVM-MinGW compiler under `local/` if needed.
@@ -22,7 +28,7 @@ Place your US disc at `ISO/Crash Tag Team Racing (USA).iso`. Run these commands 
 
 For a disc elsewhere, use `./build-player.ps1 -Iso "D:\Games\CTTR.iso" -Verify` and pass the same `-Iso` argument to the launcher. Use `-Jobs 4` on the build command to reduce peak memory use.
 
-The first build runs a short headless session with a temporary card to collect vector programs. Rebuilds reuse `local/desktop-win/training/`. The script tests and installs the player in `local/CTTR-Windows/`. Keep the accelerated ZIP in `local/desktop-win/` private.
+By default, the first build runs a short headless session with a temporary card to collect vector programs. Rebuilds reuse `local/desktop-win/training/`. The script tests and installs the player in `local/CTTR-Windows/`. Keep the accelerated ZIP in `local/desktop-win/` private.
 
 Both launchers use the same local profile. **Play CTTR.cmd** starts with the standard graphics settings. **Play CTTR Enhanced.cmd** uses the [enhanced preset](../native/gpu.psd1). Both request 3840 × 2160 with interpolation. For a lower resolution or another graphics API, try the following.
 
@@ -64,6 +70,12 @@ Open the player and choose the ISO. On Linux, drop it on the selection window. Y
 
 Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64 hardware builds target SSE4.1 or later. Set `PS2_GS_API=vulkan` to select Vulkan on Windows, or `PS2_GS=software` to try software rendering. Enhanced effects currently require Direct3D or Vulkan.
 
+## Menu and gameplay performance
+
+The title screen and main menus update once per game refresh. The hardware player keeps audio at normal speed by default. When the audio buffer runs low, the park and races temporarily skip extra high-refresh draws while keeping gameplay updates and the usual interpolated midpoint. Menus can also skip the midpoint until the buffer recovers. Set `PS2_AUDIO_STRETCH=1` to opt into adaptive playback throughout the game.
+
+The Windows launchers keep logs in `local/player-profile/logs/`. With geometry interpolation enabled, look for `[menu-time]` during slow sections. Each summary reports peak game processing time, time spent submitting frames, rendering time including presentation, and the lowest audio reserve. Processing and rendering can overlap.
+
 ## Verification
 
 The default CMake configuration builds an interpreter and the regression tests without a disc. Run from the repository root in a shell with the compiler and build tools on PATH.
@@ -74,7 +86,7 @@ cmake --build build --parallel 4
 ctest --test-dir build --output-on-failure
 ```
 
-The tests cover arithmetic, program loading, vector dispatch, controls, menus, presentation, world geometry, save recovery, and invalid disc handling. To check a real disc without opening a game window, run `CTTR.exe --check-iso --disc "D:\Games\CTTR.iso"`. Use `--prepare-cache` in place of `--check-iso` to populate the track cache.
+To keep the player closed, add `-E '^launch$'` to the CTest command. The remaining tests cover arithmetic, memory transfers, ISO parsing, program loading, vector timing and dispatch, controls, menus, presentation, world geometry, save recovery and packaging. The launch test starts the executable to check invalid disc handling. To check a real disc without opening a game window, run `CTTR.exe --check-iso --disc "D:\Games\CTTR.iso"`. Use `--prepare-cache` in place of `--check-iso` to populate the track cache.
 
 Startup validates the US boot executable. The Windows build’s optional `-Verify` checks the entire image against the tested US 1.00 SHA-256 digest.
 

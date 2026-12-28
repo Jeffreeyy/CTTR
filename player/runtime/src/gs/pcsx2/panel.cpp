@@ -11,7 +11,7 @@
 #include <cstring>
 #include <vector>
 
-namespace ps2::gs::pcsx2 {
+namespace cttr::machine::gs::pcsx2 {
 
 namespace {
 
@@ -60,9 +60,9 @@ void set_panel(const std::uint32_t* rgba, std::uint32_t width, std::uint32_t hei
 	upload();
 }
 
-} // namespace ps2::gs::pcsx2
+} // namespace cttr::machine::gs::pcsx2
 
-using namespace ps2::gs::pcsx2;
+using namespace cttr::machine::gs::pcsx2;
 
 // Before the device goes: its textures go with it.
 void ImGuiManager::Shutdown(bool) { drop_texture(); }

@@ -8,6 +8,7 @@ int main() {
     using namespace cttr::ui;
     using C=quickmenu::Command;
     native=true;
+    geometry=true;
     postAvailable=true;
     slot="3";
     quickmenu::Menu m;
@@ -26,7 +27,9 @@ int main() {
         device=d; draw(); pictures.insert(p.rgba);
     }
     assert(pictures.size()==6);
-    m.move(5); m.choose(); draw();
+    m.move(1); draw();
+    assert(!pictures.contains(p.rgba)); // moving the highlight changes the paused panel
+    m.move(4); m.choose(); draw();
     m.change(1); m.move(1); m.change(1);
     assert(player==1 && cttr::controllers[1].dead[0]==1 && !cttr::controllers[0].dead[0]);
     assert(m.back()); draw();
@@ -34,6 +37,25 @@ int main() {
     m.move(1); m.change(-1);
     assert(cttr::live::hud==95);
     m.move(1); m.change(1); assert(cttr::live::post==1);
+    m.move(4); draw(); // VSync
+    assert(m.side()==C::adjust && !cttr::display::uncapped);
+    m.change(1); draw();
+    assert(cttr::display::vsync && cttr::display::uncapped && savedUncap==-1);
+    std::istringstream autoSync(serialize());
+    m.change(-1);
+    assert(!cttr::display::vsync && !cttr::display::uncapped);
+    assert(restore(autoSync) && cttr::display::vsync && cttr::display::uncapped);
+    // Click Frame rate, then check an explicit cap survives VSync changes and a reload.
+    assert(m.select_at(p.x+p.width/2,p.y+(47+7*16)*p.width/316));
+    assert(m.choose()==C::adjust);
+    m.change(m.click_step()); draw();
+    assert(!cttr::display::uncapped && savedUncap==0);
+    m.move(-1); m.change(1); m.change(1);
+    assert(cttr::display::vsync && !cttr::display::uncapped);
+    std::istringstream capped(serialize());
+    m.move(1); m.change(1);
+    assert(cttr::display::uncapped);
+    assert(restore(capped) && cttr::display::vsync && !cttr::display::uncapped);
     assert(m.back()); draw(); m.move(3);
     assert(m.choose()==C::change_keys); draw();
     draw(320,240);

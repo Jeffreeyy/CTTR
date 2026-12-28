@@ -6,7 +6,7 @@
 #include "spu2.hpp"
 #include "../load_stats.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -17,7 +17,7 @@
 #include <set>
 #include <stdexcept>
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
 void execute(Cpu &c, std::int64_t &budget);
 
@@ -984,9 +984,9 @@ void set_trace(bool modules_on, bool hle_on) {
 
 }
 
-namespace ps2::iop::kernel {
+namespace cttr::machine::iop::kernel {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("iopkern");
     if (!s.saving()) {  // what ran before the load is not this machine's past
         for (RecentCall &r : g_recent_calls) r = RecentCall{};
@@ -1081,9 +1081,9 @@ void state(ps2::state::Stream &s) {
 
 }
 
-namespace ps2::iop {
+namespace cttr::machine::iop {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("iop");
     s.pod(g_cpu);
     s.bytes(g_ram, kRamSize);

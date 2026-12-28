@@ -2,10 +2,10 @@
 
 #include "hw.hpp"
 #include "iop.hpp"
-#include "ps2/os.hpp"
-#include "ps2/system.hpp"
+#include "platform/os.hpp"
+#include "platform/system.hpp"
 
-#include "ps2/state.hpp"
+#include "platform/state.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -29,7 +29,7 @@
 #include <unistd.h>
 #endif
 
-namespace ps2::iop::sio2 {
+namespace cttr::machine::iop::sio2 {
 
 namespace {
 
@@ -145,7 +145,7 @@ void log_pad_command(int port, int slot, std::uint8_t cmd, const std::vector<std
         ++polls[port_index][slot_index];
         if (last_poll_mode[port_index][slot_index] == mode) return;
         last_poll_mode[port_index][slot_index] = mode;
-        std::fprintf(stderr, "[pad] frame %llu %s poll: pad is in %s (id %02X), %llu polls so far\n", static_cast<unsigned long long>(ps2::frames_run()), where,
+        std::fprintf(stderr, "[pad] frame %llu %s poll: pad is in %s (id %02X), %llu polls so far\n", static_cast<unsigned long long>(cttr::machine::frames_run()), where,
                      pad_mode_name(p.mode, p.config), mode, static_cast<unsigned long long>(polls[port_index][slot_index]));
         return;
     }
@@ -153,7 +153,7 @@ void log_pad_command(int port, int slot, std::uint8_t cmd, const std::vector<std
                                          "0x47 query comb", "0x48 ?", "0x49 ?", "0x4A ?", "0x4B ?", "0x4C query mode", "0x4D motor mapping", "0x4E ?", "0x4F pressure mode"};
     char args[32] = {};
     for (std::size_t i = 3; i < in.size() && i < 9; ++i) std::snprintf(args + (i - 3) * 3, 4, "%02X ", in[i]);
-    std::fprintf(stderr, "[pad] frame %llu %s command %s %s-> %s%s\n", static_cast<unsigned long long>(ps2::frames_run()), where,
+    std::fprintf(stderr, "[pad] frame %llu %s command %s %s-> %s%s\n", static_cast<unsigned long long>(cttr::machine::frames_run()), where,
                  cmd >= 0x40 && cmd <= 0x4F ? kNames[cmd - 0x40] : "unknown", args, pad_mode_name(p.mode, p.config), p.locked ? ", locked" : "");
 }
 
@@ -278,8 +278,8 @@ bool exists(const std::string &file) {
 
 // ---- is a card whole? ----
 
-// The three ECC bytes of 128 bytes of a page ([mymc] ps2mc_ecc.py _ecc_calculate, [mcman] McDataChecksum; scripts/mcformat.py has
-// the same in Python, with the sources): column parity from 0x77 over the bits of every byte under the masks 55 33 0F / AA CC F0,
+// The three ECC bytes of 128 bytes of a page ([mymc] ps2mc_ecc.py _ecc_calculate, [mcman] McDataChecksum).
+// The corresponding Python writer is player/card.py. ECC uses column parity from 0x77 over the bits of every byte under the masks 55 33 0F / AA CC F0,
 // line parity from 0x7F over the index of every byte whose bits have odd parity (~index for the first byte, index for the second).
 void chunk_ecc(const std::uint8_t *chunk, std::uint8_t *ecc) {
     struct Tables {
@@ -311,7 +311,7 @@ void chunk_ecc(const std::uint8_t *chunk, std::uint8_t *ecc) {
 }
 
 // Whether 128 bytes still fit their stored ECC, allowing the one wrong bit a card repairs when it reads the page ([mymc] _ecc_check,
-// [mcman] mcman_correctdata; mcformat.py ecc_verdict).
+// [mcman] mcman_correctdata).
 bool chunk_readable(const std::uint8_t *chunk, const std::uint8_t *stored) {
     std::uint8_t computed[3];
     chunk_ecc(chunk, computed);
@@ -620,7 +620,7 @@ void memory_card(std::size_t at, std::uint32_t out_size) {
     case 0x21: case 0x22: case 0x23: {
         const std::uint32_t page = in.size() > 5 ? static_cast<std::uint32_t>(in[2] | (in[3] << 8) | (in[4] << 16) | (in[5] << 24)) : 0u;
         c.address = static_cast<std::size_t>(std::min(page, kPages - 1)) * kPageBytes;
-        if (trace) std::fprintf(stderr, "[mc] %s page %u (frame %llu)\n", cmd == 0x21 ? "erase" : cmd == 0x22 ? "write" : "read", page, static_cast<unsigned long long>(ps2::frames_run()));
+        if (trace) std::fprintf(stderr, "[mc] %s page %u (frame %llu)\n", cmd == 0x21 ? "erase" : cmd == 0x22 ? "write" : "read", page, static_cast<unsigned long long>(cttr::machine::frames_run()));
         if (cmd == 0x22) ++c.writes;
         if (cmd == 0x23) ++c.reads;
         ack(2);
@@ -835,20 +835,20 @@ void test_hook(Card &c) {
     static const std::string spec = os::env("PS2_TEST_CARD_DIRTY");
     if (spec.empty() || !c.present) return;
     const std::uint64_t at = std::strtoull(spec.c_str(), nullptr, 10);
-    if (ps2::frames_run() > at && spec.find(",hold") != std::string::npos) c.quiet = 0;
-    if (ps2::frames_run() != at) return;
+    if (cttr::machine::frames_run() > at && spec.find(",hold") != std::string::npos) c.quiet = 0;
+    if (cttr::machine::frames_run() != at) return;
     {
         std::lock_guard<std::mutex> hold(c.lock);
         char marker[64];
-        std::snprintf(marker, sizeof marker, "ps2-native-recomp card flush test, frame %llu", static_cast<unsigned long long>(ps2::frames_run()));
+        std::snprintf(marker, sizeof marker, "CTTR card flush test, frame %llu", static_cast<unsigned long long>(cttr::machine::frames_run()));
         std::uint8_t *page = c.data.data() + static_cast<std::size_t>(4000) * kPageBytes;
         std::memcpy(page, marker, std::strlen(marker) + 1);
         if (spec.find(",raw") == std::string::npos) page_ecc(page, page + 512);  // as mcman writes a page, so the card stays whole
         c.dirty = true;
         c.quiet = 0;
     }
-    std::fprintf(stderr, "[mc] test: card marked as changed at frame %llu\n", static_cast<unsigned long long>(ps2::frames_run()));
-    if (spec.find(",stop") != std::string::npos) ps2::halt("memory card test");
+    std::fprintf(stderr, "[mc] test: card marked as changed at frame %llu\n", static_cast<unsigned long long>(cttr::machine::frames_run()));
+    if (spec.find(",stop") != std::string::npos) cttr::machine::halt("memory card test");
     if (spec.find(",crash") != std::string::npos) {
         volatile int *nowhere = nullptr;
         *nowhere = 1;
@@ -1012,9 +1012,9 @@ std::uint16_t rumble(int pad) { return pad >= 0 && pad < kHostPads ? g_feel[pad]
 
 }
 
-namespace ps2::iop::sio2 {
+namespace cttr::machine::iop::sio2 {
 
-void state(ps2::state::Stream &s) {
+void state(cttr::machine::state::Stream &s) {
     s.tag("sio2");
     s.pod(g_send3);
     s.pod(g_ctrl1);
@@ -1048,7 +1048,7 @@ void state(ps2::state::Stream &s) {
 
 }
 
-namespace ps2 {
+namespace cttr::machine {
 
 // Writes the memory card file if the game changed the card since it was last written. The host calls this wherever the game can end
 // (after the emulation returns, when the window is closed, on Ctrl+C or a crash with hurry set) so that a save is never lost.

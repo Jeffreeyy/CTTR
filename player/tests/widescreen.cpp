@@ -82,6 +82,99 @@ void overlays() {
     assert(title[0].XYZ.X+title[1].XYZ.X==2*(left+320*16));
 }
 
+// Each tile arrives in a separate draw on the same HUD plane.
+Quad tile(int x,int y,int x1,int y1,int w,int h) {
+    auto draw=quad(x,y,x1,y1);
+    for (auto& v:draw) {
+        v.ST.S=v.XYZ.X==left+x*16 ? 2.f/w : 2.f-2.f/w;
+        v.ST.T=v.XYZ.Y==top+y*16 ? 2.f-2.f/h : 2.f/h;
+    }
+    layout(draw.data(),draw.size(),left,top);
+    return draw;
+}
+
+void loadingScreen() {
+    constexpr int x[]={150,404,466,496},y[]={5,237,352,379};
+    constexpr int widths[]={256,64,32},heights[]={256,128,32};
+    live::hud=50;
+    const HudScale menu(view(),true);
+    for (auto mode : {input::Mode::foot,input::Mode::race}) {
+        input::current=mode;
+        Quad art[3][3];
+        for (int r=0;r<3;++r) for (int c=0;c<3;++c) {
+            auto& draw=art[r][c];
+            draw=tile(x[c],y[r],x[c+1],y[r+1],widths[c],heights[r]);
+            const auto p=draw[0].XYZ;
+            if (c) assert(p.X==art[r][c-1][1].XYZ.X);
+            if (r) assert(p.Y==art[r-1][c][2].XYZ.Y);
+            assert(std::abs(p.X-left-320*16-(x[c]-320)*16*menu.x)<=1);
+            assert(std::abs(p.Y-top-224*16-(y[r]-224)*16*menu.y)<=1);
+        }
+        for (int start : {62,109,152}) {
+            auto indicator=quad(start,340,start+32,372);
+            layout(indicator.data(),indicator.size(),left,top);
+            assert(std::abs(indicator[0].XYZ.X-left-320*16-(start-320)*16*menu.x)<=1);
+        }
+    }
+    // The following gameplay HUD must immediately use the slider again.
+    auto gauge=quad(40,340,104,404);
+    layout(gauge.data(),gauge.size(),left,top);
+    assert(std::abs(gauge[0].XYZ.X-left-40*16*HudScale(view()).x)<=1);
+}
+
+void raceHud() {
+    input::current=input::Mode::race;
+    prompts::paused=false;
+    struct Clip { int x,y,z,w; };
+    for (auto [hud,paused] : {std::pair{50,false},{73,false},{100,false},{50,true}}) {
+        prompts::paused=paused;
+        live::hud=hud;
+        for (bool finish : {false,true}) {
+            const int x=finish?150:220, seam=finish?404:355, end=finish?530:420;
+            const int y=finish?67:141, mid=finish?123:264, bottom=finish?151:323;
+            const int w=finish?256:64;
+            auto a=tile(x,y,seam,mid,w,64), b=tile(seam,y,end,mid,w/2,64);
+            auto c=tile(x,mid,seam,bottom,w,32), d=tile(seam,mid,end,bottom,w/2,32);
+            assert(a[1].XYZ.X==b[0].XYZ.X && c[1].XYZ.X==d[0].XYZ.X);
+            assert(a[2].XYZ.Y==c[1].XYZ.Y && b[2].XYZ.Y==d[1].XYZ.Y);
+            assert(a[0].XYZ.Y==b[0].XYZ.Y && a[0].XYZ.X==c[0].XYZ.X);
+        }
+        if (!paused) {
+            const auto trophy=tile(50,67,87,107,64,64);
+            const HudScale size(view());
+            assert(std::abs(trophy[0].XYZ.X-left-50*16*size.x)<=1);
+        }
+
+        auto bezel=quad(185,-14,454,95);
+        layout(bezel.data(),bezel.size(),left,top);
+        auto glass=quad(192,33,447,90,0,.2f);
+        auto shadow=glass;
+        for (auto& v:shadow) { v.XYZ.X-=left; v.XYZ.Y-=top; }
+        Clip world{192,33,447,90},composite{192,33,448,92};
+        assert(layoutMirror(glass.data(),glass.size(),left,top,world));
+        assert(layoutMirror(shadow.data(),shadow.size(),0,0,composite));
+        assert(world.x==composite.x && world.z==composite.z && world.y==composite.y && world.w==composite.w);
+        for (unsigned i=0;i<glass.size();++i) {
+            const auto& p=glass[i].XYZ;
+            assert(p.X-left==shadow[i].XYZ.X && p.Y-top==shadow[i].XYZ.Y);
+            assert(p.X>=bezel[0].XYZ.X && p.X<=bezel[2].XYZ.X);
+            assert(p.Y>=bezel[0].XYZ.Y && p.Y<=bezel[2].XYZ.Y);
+            assert(std::min(std::abs(p.X-left-world.x*16),std::abs(p.X-left-world.z*16))<=9);
+            assert(std::min(std::abs(p.Y-top-world.y*16),std::abs(p.Y-top-world.w*16))<=9);
+        }
+        Clip main{0,0,640,448};
+        assert(!layoutMirror(glass.data(),glass.size(),left,top,main));
+    }
+    prompts::paused=false;
+    // Guard bands affect only the visibility calculation for the reflected lens.
+    for (float angle : {1.56593f,-1.56593f}) {
+        auto h=std::bit_cast<unsigned>(angle),v=std::bit_cast<unsigned>(.243f);
+        mirrorVisibility(h,v);
+        if (angle>0) assert(std::bit_cast<float>(h)==angle && std::bit_cast<float>(v)==.243f);
+        else assert(std::bit_cast<float>(h)<angle && std::bit_cast<float>(v)>.243f);
+    }
+}
+
 void video(int lines,bool inverted) {
     const int start=(448-lines)/2,end=start+lines,seam=inverted ? end-256 : start+256;
     int x[4]{},y[3]{};
@@ -115,6 +208,8 @@ int main() {
     assert(view().width);
     live::hud=50;
     overlays();
+    loadingScreen();
+    raceHud();
     for (int lines : {336,448}) for (bool inverted : {true,false}) video(lines,inverted);
     auto panel=quad(0,0,256,256);
     assert(!movie::layoutTile(panel.data(),panel.size(),left,top,view().expansion()));

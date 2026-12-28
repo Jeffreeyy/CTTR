@@ -34,7 +34,6 @@ class Program:
     key: str
     entry: int
     valid: int
-    start: int
     local_return: int
     pairs: dict = field(default_factory=dict)
     edges: dict = field(default_factory=dict)
@@ -54,10 +53,8 @@ class Program:
         except ValueError as error:
             raise UnsupportedProgram(f'at {p.pc:04x} {error}') from error
         parts = [f'pipe.t += 1+{choose(p.stalls)};']
-        if p.quotient == 0:
+        if p.quotient:
             parts.append('pipe.sync_q(r);')
-        elif p.quotient == 1:
-            parts.append('pipe.flush_q(r);')
         parts.append(before)
         if self.conditional:
             if p.delayed:
@@ -83,7 +80,7 @@ class Program:
         if self.conditional:
             lines.append('    BranchReads reads;')
         if self.edges:
-            lines.append(f'    unsigned state = {self.start};')
+            lines.append('    unsigned state = 0;')
         if self.unit:
             lines.append(f'    const unsigned shift = entry-{self.entry}u;')
         else:
@@ -164,11 +161,11 @@ class Program:
             return signature + ' {\n' + self.body() + '\n}\n'
         # Restore the host rounding mode before handing an indirect exit back
         # to the VU dispatch loop, including when it lands in another native body.
-        return f"""PS2_VU_BODY uint32_t {self.name}_run(Vu0Regs &r, uint8_t *mem, const uint8_t *code, uint32_t entry, VuDaz &daz) {{
+        return f"""[[gnu::noinline]] static uint32_t {self.name}_run(Vu0Regs &r, uint8_t *mem, const uint8_t *code, uint32_t entry, RoundingScope &daz) {{
 {self.body()}
 }}
 {signature} {{
-    VuDaz daz;
+    RoundingScope daz;
     return {self.name}_run(r,mem,code,entry,daz);
 }}
 """

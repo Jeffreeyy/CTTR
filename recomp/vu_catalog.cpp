@@ -1,5 +1,6 @@
 // Gather reachable instruction pairs using the same program identity as the VU runtime.
-#include "ps2/vu_ops.hpp"
+#include "vector_schedule.hpp"
+#include <cstdio>
 #include "vector_programs.hpp"
 #include <filesystem>
 #include <fstream>
@@ -10,7 +11,7 @@
 #include <tuple>
 
 namespace fs = std::filesystem;
-using namespace ps2;
+using namespace cttr::machine;
 struct Image {
     uint64_t key = 0;
     uint32_t entry = 0;
@@ -106,7 +107,7 @@ std::vector<uint32_t> local_returns(const Image &image, const std::vector<uint32
         // Clip comparisons always write VI01. The usual target field holds
         // part of the immediate mask instead.
         auto op = lo >> 25;
-        auto written = (op == 0x10 || op == 0x12 || op == 0x13) ? 1u : vu::vi_written_reg(lo, hi);
+        auto written = (op == 0x10 || op == 0x12 || op == 0x13) ? 1u : vu::Dependencies(lo, hi).integer;
         if (written == link) return {};
         if (!vu::is_branch(lo)) continue;
         if (lo >> 25 != 36 || ((lo >> 11) & 15) != link) return {};
@@ -165,25 +166,24 @@ int main(int argc, char **argv) try {
         auto code = image.code.data();
         auto pcs = cttr::vectors::reachable(image.unit, code, image.entry);
         auto returns = local_returns(image, pcs);
-        auto plan = vu::stall_plan(code, mask, pcs, image.entry, returns.empty() ? nullptr : &returns);
+        int local_return = returns.empty() ? -1 : int(returns.front());
+        cttr::vectors::Schedule plan(code, mask, image.entry, local_return);
         out << "P " << image.unit << ' ' << std::hex << std::setfill('0') << std::setw(16) << image.key
-            << std::dec << ' ' << image.entry << ' ' << plan.ok << ' ' << plan.start
-            << ' ' << (returns.empty() ? -1 : int(returns.front())) << '\n';
-        if (!plan.ok) continue;
-        for (auto &edge : plan.edges) {
-            out << "T " << edge.from << ' ' << edge.to;
-            for (auto next : edge.next) out << ' ' << unsigned(next);
+            << std::dec << ' ' << image.entry << ' ' << plan.valid << ' ' << local_return << '\n';
+        if (!plan.valid) continue;
+        for (auto &[edge, states] : plan.transitions) {
+            if (plan.sites.at(edge.first).arrivals.size() == 1 && plan.sites.at(edge.second).arrivals.size() == 1) continue;
+            out << "T " << edge.first << ' ' << edge.second;
+            for (auto next : states) out << ' ' << next;
             out << '\n';
         }
-        for (auto pc : pcs) {
+        for (auto &[pc, site] : plan.sites) {
             auto lo = word(image, pc), hi = word(image, pc + 4);
-            unsigned q = vu::reads_q(hi) ? vu::q_read_kind(code, mask, pcs, image.entry, pc) : 3;
             auto kick = !(hi >> 31) && vu::is_xgkick(lo) ? vu::kick_delay(code, mask, pc) : 0;
-            auto delayed = vu::branch_delay_exempt(lo) ? 0u : vu::vi_written_reg(lo, hi);
-            out << pc << ' ' << lo << ' ' << hi << ' ' << q << ' ' << kick << ' ' << delayed;
-            if (plan.tracked[pc / 8]) {
-                for (auto stall : plan.by_state[pc / 8]) out << ' ' << unsigned(stall);
-            } else out << ' ' << unsigned(plan.stall[pc / 8]);
+            auto deps = vu::Dependencies(lo, hi);
+            out << pc << ' ' << lo << ' ' << hi << ' ' << vu::reads_q(hi) << ' ' << kick
+                << ' ' << (deps.delayed ? deps.integer : 0);
+            for (auto stall : site.stalls) out << ' ' << stall;
             out << '\n';
         }
     }

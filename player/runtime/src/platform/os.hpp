@@ -21,7 +21,7 @@
 
 // Paths and environment values are UTF-8 inside the runner. Windows reads a char* path in the ANSI code page, so a name with
 // characters outside it (a Chinese folder name, say) breaks there; every file the runner opens for the user goes through these.
-namespace ps2::os {
+namespace cttr::machine::os {
 
 inline std::filesystem::path path(const std::string &text) {
     try {
@@ -65,8 +65,7 @@ namespace exit_detail {
 struct Work {
     std::mutex lock;
     std::vector<void (*)()> early;  // registered before end_before_driver_teardown: run by its handler, the last first
-    std::vector<void (*)()> late;   // registered after it: only end_of_run needs them by name
-    std::vector<bool (*)()> background;
+    std::vector<void (*)()> late;   // registered after it: the driver may be initialized again
     bool ending = false;
 };
 inline Work &work() {
@@ -93,39 +92,6 @@ inline void at_exit(void (*fn)()) {
     exit_detail::Work &w = exit_detail::work();
     std::lock_guard<std::mutex> hold(w.lock);
     (w.ending ? w.late : w.early).push_back(fn);  // a late one is run by std::atexit, before the handler below
-}
-
-// Threads that work in the background with objects that exit() destroys: the live translations. at_run_end registers a function that
-// tells such a thread to stop and returns true once it is idle (it is called again and again until then, so it must not wait itself).
-// main returns through end_of_run(status), before any exit handler or destructor runs: it asks all of them to stop and waits until they
-// are idle, `limit_ms` at most. A thread that is still busy then (a long translation cannot be broken off) would go on while exit()
-// destroys what it uses, which crashed the program; so the process ends here instead: the exit work runs, the
-// destructors do not.
-inline void at_run_end(bool (*stop)()) {
-    exit_detail::Work &w = exit_detail::work();
-    std::lock_guard<std::mutex> hold(w.lock);
-    w.background.push_back(stop);
-}
-
-inline int end_of_run(int status, int limit_ms = 3000) {
-    exit_detail::Work &w = exit_detail::work();
-    std::vector<bool (*)()> background;
-    {
-        std::lock_guard<std::mutex> hold(w.lock);
-        background = w.background;
-    }
-    const auto began = std::chrono::steady_clock::now();
-    for (;;) {
-        bool idle = true;
-        for (bool (*stop)() : background) idle = stop() && idle;  // every one is asked in every round
-        if (idle) return status;
-        if (std::chrono::steady_clock::now() - began >= std::chrono::milliseconds(limit_ms)) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    exit_detail::run_all(w.late);
-    exit_detail::run_all(w.early);
-    std::fflush(nullptr);
-    std::_Exit(status);
 }
 
 inline void end_before_driver_teardown() {

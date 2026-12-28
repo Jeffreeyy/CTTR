@@ -18,7 +18,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace ps2::gs::gpu::hwcache {
+namespace cttr::machine::gs::gpu::hwcache {
 
 using Pages = std::bitset<512>;
 

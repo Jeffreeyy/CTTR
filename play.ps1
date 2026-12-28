@@ -47,7 +47,8 @@ if ($Uncapped -and $Limit60) { throw 'Choose either -Uncapped or -Limit60.' }
 if ($VSync -or $NoVSync -or $Uncapped -or $Limit60) {
     if (!$PSBoundParameters.ContainsKey('Renderer')) { $Renderer='native' }
     if ($Renderer -ne 'native') { throw 'Presentation controls require the native renderer.' }
-    if ($Uncapped -or $Limit60) { $Fps60=$true }
+    # All presentation controls need the interpolation path, including VSync on high-refresh displays.
+    $Fps60=$true
 }
 if ($Fps60 -and $Renderer -eq 'classic') { throw '-Fps60 requires pcsx2 or native.' }
 $effectFlags = @{

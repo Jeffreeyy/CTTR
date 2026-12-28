@@ -6,14 +6,14 @@
 #include <unordered_map>
 #include <vector>
 
-namespace ps2 { struct Vu0Regs; }
+namespace cttr::machine { struct Vu0Regs; }
 
 namespace cttr::vectors {
 
 // All addresses are byte offsets. A native routine returns the next entry
 // for a register jump, or Done after publishing TPC and ending the run.
 inline constexpr uint32_t Done = ~0u;
-using Routine = uint32_t (*)(ps2::Vu0Regs &, uint8_t *, const uint8_t *, uint32_t);
+using Routine = uint32_t (*)(cttr::machine::Vu0Regs &, uint8_t *, const uint8_t *, uint32_t);
 
 struct Program {
     uint64_t key;

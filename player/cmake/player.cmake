@@ -1,18 +1,20 @@
+add_library(cttr_core INTERFACE)
+target_include_directories(cttr_core INTERFACE "${RECOMP}")
 add_library(cttr_config INTERFACE)
-target_include_directories(cttr_config INTERFACE runtime/include runtime/src host "${ROOT}" "${RECOMP}")
-target_compile_options(cttr_config INTERFACE -ffp-contract=off -fno-strict-aliasing)
-target_compile_definitions(cttr_config INTERFACE CTTR_RECOMP)
+target_link_libraries(cttr_config INTERFACE cttr_core)
+target_include_directories(cttr_config INTERFACE runtime/src host "${ROOT}")
+target_compile_options(cttr_core INTERFACE -ffp-contract=off -fno-strict-aliasing)
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
-    target_compile_options(cttr_config INTERFACE -msse4.1)
+    target_compile_options(cttr_core INTERFACE -msse4.1)
 endif()
 if(WIN32)
-    target_link_options(cttr_config INTERFACE -static)
+    target_link_options(cttr_core INTERFACE -static)
 endif()
 
 if(CTTR_ISO)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_executable(cttr_catalog "${RECOMP}/vu_catalog.cpp" "${RECOMP}/vector_programs.cpp")
-    target_link_libraries(cttr_catalog PRIVATE cttr_config)
+    target_link_libraries(cttr_catalog PRIVATE cttr_core)
     set(gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set(ee "${gen}/program_table.cpp")
     foreach(i RANGE 0 257)
@@ -36,7 +38,9 @@ if(CTTR_ISO)
         COMMAND cttr_catalog "${gen}" "${gen}/catalog.txt" ${catalog_args}
         COMMAND Python3::Interpreter "${RECOMP}/vectors.py" "${gen}/catalog.txt" "${gen}"
         DEPENDS cttr_catalog "${elf}" ${images} "${RECOMP}/vectors.py" "${RECOMP}/vector_ops.py" VERBATIM)
-    add_library(cttr_code OBJECT ${ee} ${vu})
+    add_library(cttr_code OBJECT ${ee})
+    add_library(cttr_microcode OBJECT ${vu})
+    target_link_libraries(cttr_microcode PRIVATE cttr_core)
 else()
     add_library(cttr_code OBJECT host/interpreted.cpp)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
@@ -49,18 +53,33 @@ else()
     set_source_files_properties(host/start.cpp runtime/src/kernel.cpp "${RECOMP}/ee_interpreter.cpp"
         "${RECOMP}/ee_execute.cpp" PROPERTIES COMPILE_DEFINITIONS CTTR_INTERPRETED_DISC)
 endif()
-target_link_libraries(cttr_code PRIVATE cttr_config)
+target_link_libraries(cttr_code PRIVATE cttr_core)
 
-file(GLOB services CONFIGURE_DEPENDS runtime/src/*.cpp runtime/src/gs/*.cpp runtime/src/iop/*.cpp runtime/src/ipu/*.cpp)
+# Only these device implementations are part of the player. Generated code
+# and the offline catalog have no access to the private device headers.
+set(services
+    runtime/src/cop.cpp runtime/src/iso.cpp runtime/src/dmac.cpp runtime/src/hw.cpp
+    runtime/src/kernel.cpp runtime/src/memory.cpp runtime/src/watch.cpp runtime/src/os.cpp runtime/src/system.cpp runtime/src/vif.cpp
+    runtime/src/gs/gif.cpp runtime/src/gs/gs.cpp runtime/src/gs/queue.cpp runtime/src/gs/raster.cpp
+    runtime/src/ipu/idct.cpp runtime/src/ipu/ipu.cpp
+    runtime/src/iop/cdvd.cpp runtime/src/iop/cdvdfsv.cpp runtime/src/iop/cpu.cpp runtime/src/iop/hw.cpp
+    runtime/src/iop/io.cpp runtime/src/iop/kernel.cpp runtime/src/iop/libs.cpp runtime/src/iop/mcfs.cpp
+    runtime/src/iop/romdir.cpp runtime/src/iop/sif.cpp runtime/src/iop/sio2.cpp runtime/src/iop/spu2.cpp)
 add_executable(CTTR WIN32 MACOSX_BUNDLE ${services}
     host/main.cpp host/crash.cpp host/cpu_check.cpp host/window.cpp host/keymap.cpp
     host/quickmenu.cpp host/stretch.cpp host/switch_file.cpp host/start.cpp host/tracks.cpp
+    runtime/src/vector_port.cpp)
+add_library(cttr_execution OBJECT
     "${RECOMP}/boot.cpp" "${RECOMP}/program.cpp" "${RECOMP}/dispatch.cpp"
     "${RECOMP}/ee_decode.cpp" "${RECOMP}/ee_execute.cpp" "${RECOMP}/ee_interpreter.cpp"
     "${RECOMP}/vector_programs.cpp" "${RECOMP}/vector_dispatch.cpp" "${RECOMP}/vector_interpreter.cpp"
-    "${RECOMP}/vector_state.cpp" "${RECOMP}/vector_packets.cpp")
-target_compile_definitions(CTTR PRIVATE PS2_WINDOW SDL_MAIN_HANDLED CTTR_VERSION="${PROJECT_VERSION}")
-target_link_libraries(CTTR PRIVATE cttr_code cttr_config SDL2-static Threads::Threads)
+    "${RECOMP}/vector_efu.cpp" "${RECOMP}/vector_packets.cpp")
+target_link_libraries(cttr_execution PRIVATE cttr_core)
+target_compile_definitions(CTTR PRIVATE SDL_MAIN_HANDLED CTTR_VERSION="${PROJECT_VERSION}")
+target_link_libraries(CTTR PRIVATE cttr_execution cttr_code cttr_config SDL2-static Threads::Threads)
+if(CTTR_ISO)
+    target_link_libraries(CTTR PRIVATE cttr_microcode)
+endif()
 if(CTTR_HARDWARE)
     target_compile_definitions(CTTR PRIVATE PS2_GS_PCSX2)
     ps2_link_pcsx2_gs(CTTR)

@@ -1,17 +1,18 @@
 // Called only from the SDL window thread.
 void load_preferences() {
     namespace ui=cttr::ui;
-    const auto on=[](const char* key){ return ps2::os::env(key)=="1"; };
+    const auto on=[](const char* key){ return cttr::machine::os::env(key)=="1"; };
     ui::native=on("CTTR_RENDER");
     ui::geometry=on("CTTR_GEOMETRY");
-    ui::profile=!ps2::os::env("CTTR_CONTROLLERS").empty();
+    ui::rateOverride=!cttr::machine::os::env("CTTR_UNCAPPED").empty();
+    ui::profile=!cttr::machine::os::env("CTTR_CONTROLLERS").empty();
     ui::hudLocked=on("CTTR_HUD_EXPLICIT");
     ui::launchPost=int(on("CTTR_FXAA"))+2*on("CTTR_SUBPIXEL")+4*on("CTTR_DETAIL")+8*on("CTTR_GRADE");
     ui::postAvailable=ui::launchPost || on("CTTR_SHADOWS") || on("CTTR_ADVANCED");
-    const auto slot=ps2::os::env("CTTR_PROFILE");
+    const auto slot=cttr::machine::os::env("CTTR_PROFILE");
     if (slot.size()==1 && slot[0]>='1' && slot[0]<='8') ui::slot=slot;
-    const auto path=ps2::os::env("CTTR_PREFS");
-    if (!path.empty()) if (auto* f=ps2::os::open(path,"rb")) {
+    const auto path=cttr::machine::os::env("CTTR_PREFS");
+    if (!path.empty()) if (auto* f=cttr::machine::os::open(path,"rb")) {
         char buffer[1024];
         const auto size=std::fread(buffer,1,sizeof(buffer),f);
         const bool ok=!std::ferror(f) && size<sizeof(buffer);
@@ -22,18 +23,18 @@ void load_preferences() {
         else std::fprintf(stderr,"[menu] restored preferences\n");
     }
     if(ui::native) {
-        if(!ps2::os::env("CTTR_VSYNC").empty()) cttr::display::vsync=on("CTTR_VSYNC");
-        if(ui::geometry && !ps2::os::env("CTTR_UNCAPPED").empty()) cttr::display::uncapped=on("CTTR_UNCAPPED");
+        if(!cttr::machine::os::env("CTTR_VSYNC").empty()) ui::setVSync(on("CTTR_VSYNC"));
+        if(ui::geometry && ui::rateOverride) cttr::display::uncapped=on("CTTR_UNCAPPED");
     }
 }
 
 void save_preferences() {
     namespace ui=cttr::ui;
     if (!ui::dirty) return;
-    const auto path=ps2::os::env("CTTR_PREFS");
+    const auto path=cttr::machine::os::env("CTTR_PREFS");
     if (path.empty()) return;
     const auto data=ui::serialize();
-    if (ps2::os::replace_file(path,data.data(),data.size())) {
+    if (cttr::machine::os::replace_file(path,data.data(),data.size())) {
         ui::dirty=false;
         std::fprintf(stderr,"[menu] saved preferences\n");
     } else {

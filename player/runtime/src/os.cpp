@@ -1,7 +1,7 @@
-// The parts of ps2/os.hpp that need the system's own headers, kept out of the header so that every file that includes it does
+// The parts of platform/os.hpp that need the system's own headers, kept out of the header so that every file that includes it does
 // not get windows.h too.
-#include "ps2/os.hpp"
-#include "ps2/hide_home.hpp"
+#include "platform/os.hpp"
+#include "platform/hide_home.hpp"
 
 #ifdef _WIN32
 #define NOMINMAX
@@ -16,7 +16,7 @@
 
 #include <cstdio>
 
-namespace ps2::os {
+namespace cttr::machine::os {
 
 namespace {
 
