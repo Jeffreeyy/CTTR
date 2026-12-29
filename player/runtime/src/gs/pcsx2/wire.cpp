@@ -441,7 +441,8 @@ bool open(const BackendOptions& options)
 	EmuConfig.CurrentAspectRatio = EmuConfig.GS.AspectRatio; // the one the present reads
 	cttr::render::pipeline.begin();
 	const auto& settings = cttr::render::pipeline.options;
-	EmuConfig.GS.FXAA = settings.fxaa;
+	// Prepare the shader even when all filters start disabled.
+	EmuConfig.GS.FXAA = settings.enabled;
 	if (settings.enabled)
 	{
 		EmuConfig.GS.MaxAnisotropy = static_cast<u8>(settings.anisotropy);

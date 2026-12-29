@@ -23,15 +23,15 @@ The player switches layouts automatically when it loads an on-foot level or a dr
 | V | Select / skip tutorials | |
 | Esc | Start or pause | Start or pause |
 
-In the original front end, scroll or use the arrow keys to select a row. Enter or left click confirms. Backspace or right click goes back. On the recognized seven-row US pause menu, click the row directly. The pointer follows the game's highlight and waits for each selection to be acknowledged before confirming. Clicking a disabled entry or outside the menu does nothing. Other menus still use the current selection.
+In the original front end, scroll or use the arrow keys to select a row. Enter or left click confirms. Backspace or right click goes back. On the main pause screen, right click, Backspace or Start resumes play. On the recognized seven-row US pause menu, click a row directly. Disabled rows and clicks outside the menu do nothing.
 
-Supported face-button text uses the primary keyboard or mouse binding. If the widget is too short for the binding, a footer shows the mapping while the original glyph stays visible. Controller use restores the original glyphs. Artwork and unknown button codes stay original.
+The last active device determines the prompts. Mouse movement, clicks, the wheel, keyboard presses, controller buttons, both sticks and triggers count. Small stick movements near the center are ignored. Direct3D 12 and Vulkan replace recognized button sprites in menus, gameplay and tutorial text. The interaction marker above a park vendor follows the on-foot Interact binding, which defaults to E. Prompts inside movies or artwork stay as drawn. The title screen shows the active Start binding in its original animated text. The classic renderer uses the game’s own text widgets for key names, including short prompts where space allows.
 
-**F3** releases the pointer and disables gameplay clicks. Press F3 again to resume. Opening F1 or switching away releases mouse capture and clears pending motion.
+**F3** releases the pointer and disables gameplay clicks. Press F3 again to resume. Opening the player menu or switching away releases mouse capture and clears pending motion.
 
 ## Adjust the camera and rebind controls
 
-Open **F1 → Keyboard & mouse** in the mode you want to configure. Click the left or right half of a setting to decrease or increase it, or use the arrow keys. Select an action below the settings and press a key or mouse button. Esc cancels a rebind. Restore default keys resets the active layout including its camera settings.
+Open **Settings → Input** from the pause menu or press **F1 → Settings → Input**. Select **On-foot bindings** or **Racing bindings** in either mode. Scroll through actions with Up and Down or the mouse wheel. Use Page Up and Page Down or the controller shoulder buttons to jump between pages. Select an action and press the new key, mouse button or wheel direction. Esc cancels. An existing assignment on another action swaps with the old binding. The camera options follow the bindings. Click the left or right half of a camera row to decrease or increase its value, or use the arrow keys. **Restore defaults** resets the selected layout and its camera options after confirmation.
 
 - **Direct** sends mouse counts to the on-foot orbit before the game calculates the camera position, collision and visibility. At 100% sensitivity each count changes the angle by 0.0024 radians. Wall collision still shortens the boom. A shorter position filter during mouse movement keeps turns responsive.
 - **Auto recenter** is off by default. Switch it on for the game's following behavior. R, middle click, manual stick input or releasing capture lets the game control the camera again. The right-stick mode is available for compatibility. Cameras outside the on-foot orbit use the game's stick input.
@@ -48,23 +48,23 @@ Use `./play.ps1 -Controls Legacy` to use the previous keys.ini layout. A pre-exi
 
 The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. Local multiplayer still needs end-to-end testing.
 
+Under **Settings → Input**, choose the player, then **Controller bindings**. Select an action and press the new button or trigger on that player’s controller. The previous button takes over the displaced action. Esc, right click or Guide cancels capture. **Restore defaults** resets that player’s button assignments. **Controller tuning** adjusts stick dead zones, sensitivity, Y inversion, trigger threshold and vibration.
+
 ## Pause menu
 
-Open the menu with **F1**, **Guide**, or Back followed by Start. Opening it pauses the game. Use the arrow keys, WASD, the D-pad or a mouse. Left and right adjust values. Enter or the bottom face button selects a row. Esc or the right face button goes back. Start or F1 resumes play.
+Press **Esc** or **Start** during play and select **Settings** on the original pause screen. During play, **F1**, **Guide** and **Back then Start** request the game’s pause screen and show shortcuts for **Settings**, quick saves and Quit to desktop. The PC settings pages use the pause screen’s own text and button icons. Menu shortcuts are available when the game can pause. Quick save and load still work directly with F5 and F8. Use the arrow keys, WASD, the D-pad or a mouse. Left and right adjust values. Enter or the bottom face button selects a row. Esc, right click or the right face button returns one level. Start resumes play. F1 closes Settings.
 
-- **Graphics & display** shows the current render resolution and allows fullscreen switching. A native launch exposes HUD size and VSync. Presets with an active post-processing pass, including `native/gpu.psd1`, also expose edge smoothing, subpixel AA, sharpening and color grading. These four toggles persist when the launch preset uses the same starting combination of effects.
-  - The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#accelerated-windows-build) sets the maximum render dimensions. Resizing keeps menus and prompts in proportion. Scene fades span the whole window.
-  - **HUD size** adjusts gameplay indicators. The radar, counters and race gauges stay near the sides. The title and pause menus keep their own size.
-  - Intro videos and story scenes scale uniformly to fill the window. When the aspect ratios differ, the player crops the outer edges of the footage. The wider the window, the less of the top and bottom is visible.
-  - Set **Frame rate** to **Uncapped** for extra interpolated frames during gameplay. The title bar counts presented frames. The game and audio keep their original pace. Menus, movies, transitions and demanding scenes can still run at 60 FPS or below.
-  - Turn on **VSync** to synchronize presentation with the display. The menu shows the detected refresh rate when available. If you haven’t chosen a frame rate, VSync enables uncapped interpolation. An explicit **60 FPS** choice keeps the cap even with VSync on. Both settings take effect when you resume and are saved with your preferences.
-- **Audio & accessibility** controls master volume, high contrast on the new panels, the controller icon style and optional pause on focus loss. When enabled, switching away opens the menu. Resume manually after switching back.
-- **Controllers** selects a player and adjusts dead zones, sensitivity, Y inversion and vibration. With a controller file loaded, these changes last until the file reloads or the game exits. Edit the file to keep them.
-- **Keyboard & mouse** changes individual key bindings. **Binding reference** shows the current assignments. **Quit to desktop** requires confirmation and flushes pending card writes.
+- **Graphics** controls HUD size and post-processing on the native renderer. Edge smoothing, subpixel AA, sharpening and color grading are saved for the launch preset’s starting combination of effects. The classic renderer offers its picture and text filters.
+- **Display** shows the current render resolution and controls fullscreen. On native builds, adjust VSync and frame rate here. Choose **Uncapped** for extra interpolated frames during gameplay. With no explicit frame rate choice, VSync enables uncapped interpolation up to the monitor’s refresh rate. Choosing **60 FPS** keeps the cap. The game and audio clocks keep their original pace.
+- **Audio** adjusts master volume. **Game sound settings** leads to the game’s dialogue, music and sound effects mixer.
+- **Accessibility** controls high contrast, pause on focus loss and controller icon style. If pause on focus loss is enabled, the game waits until you return to its window. **Game preferences** leads to the original gameplay, camera and HUD options.
+- **Input** opens the keyboard, mouse and controller binding editors and controller tuning. Navigation inside Settings uses physical controller positions even after a gameplay remap.
 
-The player stores volume, accessibility, HUD size and default controller tuning in `preferences.txt` under your profile when the menu closes. The scripts use `local/preferences.txt` for all PC slots. A launch with an explicit `-HudPercent` takes precedence for that session. An active controller file takes precedence over saved gamepad tuning. To reset the menu preferences, rename the preferences file while the game is closed.
+The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#accelerated-windows-build) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
 
-Menu hints follow keyboard, mouse or controller input. Auto mode uses Xbox, PlayStation, Switch Pro or generic button positions as reported by SDL. Menu navigation uses physical positions regardless of gameplay remaps. On the US title screen the Start prompt uses the first keyboard binding or player 1 controller mapping when it fits. Other original in-game artwork and tutorial prompts remain unchanged.
+The player stores volume, accessibility, HUD size, display choices and controller mappings and tuning in `preferences.txt` under your profile when the menu closes. The scripts use `local/preferences.txt` for all PC slots. An explicit `-HudPercent` takes precedence for that session. An external controller file takes precedence over saved gamepad settings. With one loaded, controller edits last until the file reloads or the game exits.
+
+**Controller icons → Auto** follows the SDL controller type. You can also choose Xbox, PlayStation, Nintendo or generic button positions. This option changes controller artwork only. Keyboard and mouse input still switches the prompts back automatically.
 
 ## Customize a layout
 

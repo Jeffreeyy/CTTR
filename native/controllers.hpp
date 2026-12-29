@@ -20,6 +20,15 @@ struct Controller {
     std::uint16_t map(std::uint16_t mask) const {
         return mask ? binding[std::countr_zero(mask)] : 0;
     }
+    int source(int target) const {
+        for (int i=0;i<16;++i) if (binding[i]==(1u<<target)) return i;
+        return -1;
+    }
+    void assign(int target,int physical) {
+        const int old=source(target);
+        if (old>=0) std::swap(binding[old],binding[physical]);
+        else binding[physical]=1u<<target;
+    }
     void adjust(int stick, int& x, int& y) const {
         if (invert[stick]) y = std::clamp(-y,-32768,32767);
         if (!dead[stick] && sensitivity[stick]==100) return;

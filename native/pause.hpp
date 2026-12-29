@@ -9,6 +9,11 @@ namespace cttr::pause {
 // EE thread. Publish only a complete, recognized page. A different page
 // (including confirmation dialogs) must never inherit an outstanding click.
 inline std::atomic<unsigned> page{};
+inline constexpr int soundRow=3,settingsRow=5;
+inline bool enabled(unsigned state,int row) { return ((state>>4)&(1u<<row))!=0; }
+inline bool settingsSelected(unsigned state) {
+    return (state&15)==settingsRow+1 && enabled(state,settingsRow);
+}
 inline unsigned seen=0,available=0,selection=0,age=0;
 inline void tick() {
     if (seen==255 && selection && (available & (1u<<(selection-1)))) {
@@ -17,18 +22,19 @@ inline void tick() {
     } else if (age && !--age) page=0;
     seen=available=selection=0;
 }
-inline void observe(std::u16string_view name,unsigned color) {
+inline int observe(std::u16string_view name,unsigned color) {
     constexpr std::u16string_view rows[]={u"Continue",u"Restart",u"MISSIONS",u"SOUND",
         u"SAVE GAME",u"PREFERENCES",u"Main Menu",u"Return to Park"};
-    if (name==u"PAUSE") {seen|=128;return;}
-    if (name.size()>14) return;
+    if (name==u"PAUSE") {seen|=128;return 7;}
+    if (name.size()>14) return -1;
     for (unsigned i=0;i<8;i++) if (name==rows[i]) {
         unsigned row=std::min(i,6u);
         seen|=1u<<row;
         if (color==0xffffcc00u) selection=row+1;
         if (color==0xffffcc00u || color==0xffaa70aau) available|=1u<<row;
-        break;
+        return int(row);
     }
+    return -1;
 }
 // SDL thread. Map through letterboxing and the original UI's 4:3 canvas.
 inline int hit(int x,int y,int w,int h,float aspect) {
@@ -38,6 +44,36 @@ inline int hit(int x,int y,int w,int h,float aspect) {
     float at=((y-h*.5f)/height+.245f)*15.f;
     return at>=0 && at<7 ? int(at) : -1;
 }
+// Shortcuts request a real Start press, then wait for the pause screen.
+// Never dispatch settings or confirm a row on an unrelated screen.
+struct Shortcut {
+    enum Target { none, utilities, bindings, resume };
+    Target target=none;
+    std::uint64_t since=0,first=0;
+    bool sent=false;
+    void request(Target t,std::uint64_t now) {
+        target=t;
+        since=now;
+        sent=false;
+    }
+    bool pulse(std::uint64_t now) {
+        if (!target || now<since || now-since>30) return false;
+        if (!sent) { first=now; sent=true; }
+        return now>=first && now-first<3;
+    }
+    Target update(unsigned state,std::uint64_t now) {
+        if (target==none) return none;
+        if (now<since || now-since>120) { target=none; return none; }
+        if (target==resume) {
+            if (!state || (sent && now-first>=3)) target=none;
+            return none;
+        }
+        if (!state) return none;
+        const Target next=target;
+        target=none;
+        return next;
+    }
+};
 enum class Action { none, up, down, confirm };
 struct Pointer {
     int target=-1,from=-1;

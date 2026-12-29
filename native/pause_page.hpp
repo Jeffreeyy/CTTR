@@ -1,0 +1,118 @@
+#pragma once
+#include "pause.hpp"
+#include <array>
+#include <cstring>
+#include <mutex>
+#include <string>
+
+namespace cttr::pause {
+// SDL publishes menu data only. The EE consumes one coherent page for the
+// whole frame, through the game's own Scrooby text widgets.
+struct Sheet {
+    static constexpr int title=7;
+    std::array<std::string,8> text{};
+    int selected=-1;
+    // The logical item can change while the highlighted slot stays put
+    // (for example, when paging through bindings with the shoulders).
+    int section=-1, item=-1;
+    bool contrast=false;
+    bool active() const { return selected>=0 && selected<title; }
+};
+inline std::mutex sheetMutex;
+inline Sheet requested,visible;
+inline void publishSheet(Sheet next) {
+    std::lock_guard lock(sheetMutex);
+    requested=std::move(next);
+}
+// Only the EE reads or changes this flag. Compare the selections the
+// player actually sees, coalescing any redundant SDL events in a field.
+inline bool moveSoundPending=false;
+inline void latch() {
+    if (!page.load()) {
+        moveSoundPending=false;
+        if (visible.active()) visible={};
+        return;
+    }
+    std::lock_guard lock(sheetMutex);
+    if (!requested.active() || !visible.active() || requested.section!=visible.section)
+        moveSoundPending=false;
+    else if (requested.item!=visible.item)
+        moveSoundPending=true;
+    visible=requested;
+}
+
+// SLUS-21191. At 30C4D4 the renderer has pushed the parent transform.
+// Draw these rows without the old selection's scale matrix. Its unused
+// 64 bytes can hold the temporary UTF-16 label until the shadow and face
+// have both been drawn. Never overwrite the shared localization strings.
+struct WidgetEdit {
+    unsigned widget=0;
+    std::array<unsigned char,0x60> original{};
+    unsigned pointer=0,scale=0;
+    void end(unsigned char* ram) {
+        if (!widget) return;
+        auto* w=ram+widget;
+        std::memcpy(w+0x10,original.data(),original.size());
+        std::memcpy(w+0x8c,&pointer,4);
+        std::memcpy(w+0x9c,&scale,4);
+        widget=0;
+    }
+
+    // Called only for a validated US text widget. Classic prompts must
+    // preserve animations, so use the matrix only when already disabled.
+    void prompt(unsigned char* ram,unsigned at,const std::u16string& text) {
+        unsigned flags;
+        std::memcpy(&flags,ram+at+0x6c,4);
+        if ((flags&0x20000u) || text.size()>31) return;
+        replaceText(ram,at,text.c_str(),text.size()+1);
+    }
+
+    void replaceText(unsigned char* ram,unsigned at,const char16_t* text,size_t units) {
+        auto* w=ram+at;
+        widget=at;
+        std::memcpy(original.data(),w+0x10,original.size());
+        std::memcpy(&pointer,w+0x8c,4);
+        std::memcpy(&scale,w+0x9c,4);
+        const unsigned scratch=at+0x10;
+        std::memcpy(w+0x10,text,units*sizeof(char16_t));
+        std::memcpy(w+0x8c,&scratch,4);
+    }
+
+    bool begin(unsigned char* ram,unsigned at,int row,const Sheet& sheet) {
+        if (!sheet.active() || row<0 || row>Sheet::title || at<0x700000 || at>0x1ffff00 || (at&3)) return false;
+        const auto& text=sheet.text[row];
+        if (text.size()>31) return false;
+        auto* w=ram+at;
+        auto word=[&](int off){ unsigned n; std::memcpy(&n,w+off,4); return n; };
+        if (word(0)!=0x574de0 || (word(0x6c)&255)!=4) return false; // centered text
+        auto put=[&](int off,auto value){static_assert(sizeof(value)==4); std::memcpy(w+off,&value,4);};
+        std::array<char16_t,32> label{};
+        for (size_t i=0;i<text.size();++i) label[i]=static_cast<unsigned char>(text[i]);
+        replaceText(ram,at,label.data(),text.size()+1);
+        put(0x6c,word(0x6c)&~0x20000u);
+        const bool heading=row==Sheet::title, selected=row==sheet.selected;
+        const unsigned color=heading?0xffff6600u:selected?0xffffcc00u:sheet.contrast?0xffffffffu:0xffaa70aau;
+        put(0x50,color);
+        put(0x54,color);
+        // All seven lines use the full centered canvas. In particular
+        // PREFERENCES normally has a much narrower, offset text box.
+        const float base=heading?1.5f:22.f/24;
+        float width=0;
+        bool icon=false;
+        for (unsigned char ch:text) {
+            if (ch>=0xb7 && ch<=0xbd) { width+=2.f; icon=true; }
+            else width+=ch==' '?0.6f:ch=='I' || ch=='1' || ch=='/'?0.65f:ch=='W' || ch=='M'?1.45f:1.f;
+        }
+        const float limit=heading?25.f:selected?17.2f:16.f;
+        const float normal=icon?.8f:base;
+        const float size=std::min(normal*(selected?1.2f:1.f),limit/std::max(1.f,width));
+        put(0x58,heading?0x00240280u:0x00160280u);
+        put(0x5c,0.f);
+        put(0x60,(heading?.609375f:.5234375f-row*.05f)+(base-size)*.015625f);
+        put(0x64,0.f);
+        put(0x68,0.f);
+        put(0x9c,size);
+        return true;
+    }
+};
+}

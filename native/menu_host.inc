@@ -8,12 +8,10 @@ void load_preferences() {
     ui::profile=!cttr::machine::os::env("CTTR_CONTROLLERS").empty();
     ui::hudLocked=on("CTTR_HUD_EXPLICIT");
     ui::launchPost=int(on("CTTR_FXAA"))+2*on("CTTR_SUBPIXEL")+4*on("CTTR_DETAIL")+8*on("CTTR_GRADE");
-    ui::postAvailable=ui::launchPost || on("CTTR_SHADOWS") || on("CTTR_ADVANCED");
-    const auto slot=cttr::machine::os::env("CTTR_PROFILE");
-    if (slot.size()==1 && slot[0]>='1' && slot[0]<='8') ui::slot=slot;
+    ui::postAvailable=ui::native;
     const auto path=cttr::machine::os::env("CTTR_PREFS");
     if (!path.empty()) if (auto* f=cttr::machine::os::open(path,"rb")) {
-        char buffer[1024];
+        char buffer[2048];
         const auto size=std::fread(buffer,1,sizeof(buffer),f);
         const bool ok=!std::ferror(f) && size<sizeof(buffer);
         std::fclose(f);
@@ -39,70 +37,92 @@ void save_preferences() {
         std::fprintf(stderr,"[menu] saved preferences\n");
     } else {
         std::fprintf(stderr,"[menu] could not save preferences to %s\n",path.c_str());
-        g_note_text="Preferences could not be saved";
-        g_note_until=SDL_GetTicks()+4000;
+        set_notice("Preferences could not be saved");
     }
 }
 
-void refresh_start_hint() {
-    using cttr::ui::Device;
-    const auto type=cttr::ui::device;
-    cttr::prompts::Labels namesPC{};
-    if (g_pc.enabled() && (type==Device::keyboard || type==Device::mouse || !g_pads[0])) {
-        int i=0;
-        for(int action:{keymap::Cross,keymap::Circle,keymap::Triangle,keymap::Square}) {
-            const auto& keys=g_keys.inputs[action];
-            if (!keys.empty()) namesPC[i]=keymap::input_name(keys.front());
-            ++i;
+void refresh_prompts() {
+    namespace g=cttr::glyph;
+    namespace ui=cttr::ui;
+    const auto type=ui::hints();
+    const auto& pad=cttr::controllers[ui::activePad];
+    const bool mouse=type==ui::Device::mouse;
+    const bool front=g_pc.paused || (g_pc.enabled() && g_pc.mode==cttr::input::Mode::menus);
+    auto binding=[&](int action) {
+        const auto& keys=g_keys.inputs[action];
+        for (int k:keys) {
+            if (front && menu_reserved(k)) continue;
+            if (action==keymap::Circle && k==keymap::kMouseLeft && g_pc.turret() &&
+                g_pc.mouseAllowed() && cttr::input::gunnerActive) continue;
+            return g::key(keymap::input_name(k));
         }
-    }
-    if (g_pc.enabled() && (g_pc.paused || g_pc.mode==cttr::input::Mode::menus) && !namesPC[0].empty()) {
-        namesPC[0]=type==Device::mouse?"Left Mouse":"Enter";
-        namesPC[1]=type==Device::mouse?"Right Mouse":"Backspace";
-    }
-    cttr::prompts::publish(std::move(namesPC));
-    if (type==Device::keyboard || type==Device::mouse || !g_pads[0]) {
-        const auto& keys=g_keys.inputs[keymap::Start];
-        cttr::title::publish(keys.empty() ? "" : keymap::input_name(keys.front()));
-        return;
-    }
-    const bool ps=type==Device::playstation;
-    const bool xbox=type==Device::xbox;
-    const bool sw=type==Device::nintendo;
-    const char* names[]={ps?"Share":sw?"-":"Back", "L3","R3",ps?"Options":xbox?"Menu":sw?"+":"Start",
-                         "D-pad Up","D-pad Right","D-pad Down","D-pad Left",ps?"L2":"LT",ps?"R2":"RT",
-                         ps?"L1":"LB",ps?"R1":"RB",ps?"Triangle":sw?"X":xbox?"Y":"Top",
-                         ps?"Circle":sw?"A":xbox?"B":"Right",ps?"Cross":sw?"B":xbox?"A":"Bottom",
-                         ps?"Square":sw?"Y":xbox?"X":"Left"};
-    const auto& pad=cttr::controllers[0];
+        return g::key("-");
+    };
+    g::Layout layout;
     for (int i=0;i<16;++i)
-        if (pad.binding[i]==kStart) { cttr::title::publish(names[i]); return; }
-    cttr::title::publish("");
+        layout[i]=ui::pc(type)?binding(actions[i]):g::pad(type,pad.source(i));
+    if (ui::pc(type)) {
+        if (front) {
+            if (needs_start_fallback()) layout[g::start]=g::key("Esc");
+            layout[g::cross]=g::key(mouse?"Left Mouse":"Enter");
+            layout[g::triangle]=g::key(mouse?"Right Mouse":"Bksp");
+        }
+        if (g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive)
+            layout[g::r2]=g::key("Left Mouse");
+        const auto group=[&](int first) {
+            std::string letters;
+            for (int offset:{0,2,1,3}) {
+                const auto k=binding(first+offset);
+                if (k.label.size()!=1) return g::Icon{"Arrows",ui::Device::keyboard,g::dpad};
+                letters+=k.label;
+            }
+            return g::key(letters);
+        };
+        layout[g::dpad]=mouse && front?g::key("Wheel"):group(keymap::DpadUp);
+        layout[g::leftStick]=group(keymap::LeftUp);
+        layout[g::rightStick]=group(keymap::RightUp);
+        if (!front && !g_pc.released) {
+            if (g_keys.mouse_stick==1 || (g_pc.turret() && cttr::input::gunnerActive)) layout[g::leftStick]=g::key("Mouse");
+            if (g_keys.mouse_stick==2) layout[g::rightStick]=g::key("Mouse");
+        }
+    } else {
+        for (int i=g::leftStick;i<=g::dpad;i++) layout[i]=g::pad(type,i);
+    }
+    // The classic renderer uses the original text widgets for bindings.
+    cttr::prompts::Labels fallback{};
+    if (cttr::machine::gs::backend_on()) {
+        // The binding page publishes its own visible button slots.
+        if (!g_menu.is_open()) g::publish(layout);
+    } else if (ui::pc(type) || type==ui::Device::xbox || type==ui::Device::nintendo) {
+        fallback={layout[g::cross].label,layout[g::circle].label,
+                  layout[g::triangle].label,layout[g::square].label};
+    }
+    cttr::prompts::publish(std::move(fallback));
+    g_icons=std::move(layout);
+    cttr::title::publish(g_icons[g::start].label);
+    cttr::prompts::interactive=true;
 }
 
-void track_menu_input(const SDL_Event& e) {
-    using cttr::ui::Device;
-    auto& style=cttr::ui::device;
-    const auto before=style;
-    if (e.type==SDL_KEYDOWN) style=Device::keyboard;
+void track_input(const SDL_Event& e) {
+    namespace ui=cttr::ui;
+    using ui::Device;
+    const auto before=ui::device;
+    const int oldPort=ui::activePad;
+    if (e.type==SDL_KEYDOWN && !e.key.repeat) ui::device=Device::keyboard;
     if (e.type==SDL_MOUSEBUTTONDOWN || e.type==SDL_MOUSEWHEEL ||
-        (e.type==SDL_MOUSEMOTION && g_menu.is_open() && (e.motion.xrel || e.motion.yrel))) style=Device::mouse;
-    if (e.type==SDL_CONTROLLERBUTTONDOWN ||
-        (e.type==SDL_CONTROLLERAXISMOTION && e.caxis.axis==SDL_CONTROLLER_AXIS_LEFTY && std::abs(int(e.caxis.value))>20000)) {
+        (e.type==SDL_MOUSEMOTION && (e.motion.xrel || e.motion.yrel) &&
+         (!g_script.empty() || g_menu.is_open() || (!g_pc.released && (SDL_GetWindowFlags(g_window)&SDL_WINDOW_INPUT_FOCUS)))))
+        ui::device=Device::mouse;
+    if (e.type==SDL_CONTROLLERBUTTONDOWN || e.type==SDL_CONTROLLERAXISMOTION) {
         const auto id=e.type==SDL_CONTROLLERBUTTONDOWN ? e.cbutton.which : e.caxis.which;
-        auto* pad=SDL_GameControllerFromInstanceID(id);
-        if (!pad) return;
-        switch (SDL_GameControllerGetType(pad)) {
-        case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5:
-            style=Device::playstation; break;
-        case SDL_CONTROLLER_TYPE_XBOX360: case SDL_CONTROLLER_TYPE_XBOXONE:
-            style=Device::xbox; break;
-        case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: style=Device::nintendo; break;
-        default: style=Device::positions; break;
-        }
+        const int port=pad_port(id);
+        if (port<0 || (e.type==SDL_CONTROLLERAXISMOTION && !g_activity[port].moved(e.caxis.axis,e.caxis.value))) return;
+        ui::activePad=port;
+        ui::device=ui::padDevice[port];
     }
-    if (style!=before) {
-        refresh_start_hint();
-        if (g_menu.is_open()) menu_paint();
+    if (ui::device!=before || ui::activePad!=oldPort) {
+        if (g_pad_log) std::fprintf(stderr,"[prompts] device=%d port=%d\n",int(ui::device),ui::activePad+1);
+        refresh_prompts();
+        if (g_menu.is_open()) publish_menu();
     }
 }

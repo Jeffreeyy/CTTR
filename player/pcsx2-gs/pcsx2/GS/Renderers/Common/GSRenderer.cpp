@@ -5,6 +5,7 @@
 #include "ImGui/ImGuiManager.h"
 #include "GS/Renderers/Common/GSRenderer.h"
 #include "native/presentation.hpp"
+#include "native/effects.hpp"
 #include "GS/GSCapture.h"
 #include "GS/GSDump.h"
 #include "GS/GSGL.h"
@@ -264,7 +265,7 @@ bool GSRenderer::Merge(int field)
 	if (GSConfig.ShadeBoost)
 		g_gs_device->ShadeBoost();
 
-	if (GSConfig.FXAA)
+	if (GSConfig.FXAA && (cttr::render::effects().needsPass() || cttr::live::post.load(std::memory_order_relaxed) > 0))
 		g_gs_device->FXAA();
 
 	if (m_scanmask_used)

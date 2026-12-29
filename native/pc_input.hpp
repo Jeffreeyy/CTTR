@@ -118,18 +118,21 @@ struct TurretMouse {
     }
 };
 inline TurretMouse turretMouse;
-inline void update(const unsigned char* ram) {
+inline void update(const unsigned char* ram,bool interactive) {
     static const bool enabled=[]{
         const char* dir=std::getenv("CTTR_PC_CONTROLS");
         return (dir && *dir) || std::getenv("CTTR_VIEW")!=nullptr;
     }();
-    if (!enabled) return;
+    // The F1 and Guide shortcuts also need to recognize gameplay when
+    // using the legacy keyboard layout without a custom viewport.
+    if (!enabled && !interactive) return;
     static Level level;
     const Mode mode=level.read(ram);
+    current.store(mode,std::memory_order_relaxed);
+    if (!enabled) return;
     const bool gunner=mode==Mode::race && playerRaceState(ram).gunner;
     if (!gunner) turretMouse.release();
     gunnerActive.store(gunner,std::memory_order_relaxed);
-    current.store(mode,std::memory_order_relaxed);
 }
 
 // Integrate relative motion in original game updates. SDL can poll several

@@ -1,5 +1,6 @@
 #pragma once
 #include "orbit.hpp"
+#include "input_glyph.hpp"
 #include "prompts.hpp"
 #include <sstream>
 #include <string>
@@ -14,7 +15,7 @@ struct Profiles {
     Mouse motion;
     bool enabled() const { return !folder.empty(); }
     bool racing() const { return mode==Mode::race; }
-    bool mouseAllowed() const { return !enabled() || (mode!=Mode::menus && !paused && !released); }
+    bool mouseAllowed() const { return !paused && (!enabled() || (mode!=Mode::menus && !released)); }
     std::string path() const { return folder+(racing()?"/race.ini":"/onfoot.ini"); }
     bool raw=true,aim=true;
     bool direct(const keymap::Config& keys) const {
@@ -110,25 +111,28 @@ mouse_invert = both
         if (!enabled()) return keymap::action_label(action);
         static constexpr const char* foot[]={
             "Menu up","Menu down","Menu left","Menu right","Move forward","Move back","Move left","Move right",
-            "Look down","Look up","Look right","Look left","Jump / confirm","Body slam / back","Spin","Interact",
+            "Look down","Look up","Look right","Look left","Jump / confirm","Body slam","Spin","Interact",
             "First person","Zoom","L2","R2","Show HUD","Reset camera","Pause / start","Select / skip"
         };
         static constexpr const char* race[]={
             "Menu up","Menu down","Menu left","Menu right","Turret up","Turret down","Steer left","Steer right",
             "Right stick up","Right stick down","Right stick left","Right stick right",
-            "Gas / confirm","Fire / back","Brake / reverse","Clash","Zoom","Swap roles","Alt brake","Turret fire",
+            "Gas / confirm","Fire","Brake / reverse","Clash","Zoom","Swap roles","Alt brake","Turret fire",
             "Taunt","R3","Pause / start","Reset car"
         };
         static_assert(std::size(foot)==keymap::Roll && std::size(race)==keymap::Roll);
         return (racing()?race:foot)[action];
     }
-    std::string card(const keymap::Config& keys) const {
-        if (!enabled()) return keymap::card_text(keys);
-        std::string text=racing()?"CTTR  /  RACING\n":"CTTR  /  ON FOOT\n";
-        text+="F1 settings    F3 free pointer    F11 fullscreen\n\n";
-        for (int i=0;i<keymap::Roll;++i)
-            text+=std::string(label(i))+"  -  "+keymap::keys_text(keys,i)+"\n";
-        return text;
+    int rowAction(int row) const {
+        // Put the actions shown in tutorials first, followed by movement,
+        // the other buttons, camera and menu directions.
+        static constexpr int order[]={keymap::Cross,keymap::Circle,keymap::Square,keymap::Triangle,
+            keymap::LeftUp,keymap::LeftDown,keymap::LeftLeft,keymap::LeftRight,
+            keymap::L1,keymap::R1,keymap::L2,keymap::R2,keymap::L3,keymap::R3,keymap::Start,keymap::Select,
+            keymap::RightUp,keymap::RightDown,keymap::RightLeft,keymap::RightRight,
+            keymap::DpadUp,keymap::DpadDown,keymap::DpadLeft,keymap::DpadRight};
+        static_assert(std::size(order)==keymap::Roll);
+        return enabled()?order[row]:row;
     }
 
     // The INI uses raw stick direction. Show the resulting camera direction in F1.
@@ -137,6 +141,11 @@ mouse_invert = both
     }
     template<class Rows>
     void menu(Rows& rows,const keymap::Config& keys) const {
+        for (int i=0;i<rowsCount();++i) {
+            const int a=rowAction(i);
+            rows.push_back({label(a),keymap::keys_text(keys,a)});
+            for(int k:keys.inputs[a]) rows.back().icons.push_back(glyph::key(keymap::input_name(k)));
+        }
         if (enabled()) {
             rows.push_back({racing()?"Race mouse":"On-foot mouse",!racing() && raw && keys.mouse_stick==2?"Direct":keys.mouse_stick==1?"Left stick":keys.mouse_stick==2?"Right stick":"Off"});
             rows.push_back({"Sensitivity",std::to_string(int(std::lround(keys.mouse_speed*100/2.4)))+"%"});
@@ -149,7 +158,6 @@ mouse_invert = both
                 rows.push_back({"Auto recenter",orbit.follow.load()?"Yes":"No"});
             }
         }
-        for (int a=0;a<rowsCount();++a) rows.push_back({label(a),keymap::keys_text(keys,a)});
     }
     int rowsCount() const {return rows()-options();}
     void adjust(keymap::Config& keys,int option,int step) {

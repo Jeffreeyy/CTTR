@@ -47,7 +47,7 @@ constexpr Info kInfo[ActionCount] = {
     {"select", ""},
     {"roll", "roll: while it is held, the walk keys push the right stick as well, which is God of War's evade roll"},
     {"rage", "one key that presses L3 and R3 together (God of War's rage)"},
-    {"help", "a key that shows the key card at once (none by default: F1 opens the quick menu, whose Keys entry shows the card)"},
+    {"help", "optional shortcut to the in-game binding editor"},
     {"menu", "another key for the quick menu (none by default: F1 opens it; on a controller: hold Select, then press Start, or press the Guide button)"},
 };
 
@@ -424,36 +424,6 @@ std::string default_file_text() {
         "\n# Widescreen: on shows a 16:9 picture (with the game's widescreen patch, when it has one), off the console's 4:3. The quick\n"
         "# menu (F1) switches it while the game runs and writes it here. Without this line the game's own setting is used.\n"
         "# widescreen = on\n";
-    return t;
-}
-
-std::string card_text(const Config &c) {
-    std::string t = "The game window must be in front.\n\n";
-    const auto line = [&](const std::string &label, const std::string &keys) { t += label + ":  " + keys + "\n"; };
-    line("Walk (up, left, down, right)", list(c, LeftUp) + ", " + list(c, LeftLeft) + ", " + list(c, LeftDown) + ", " + list(c, LeftRight));
-    std::string roll;
-    for (int input : c.inputs[Roll]) roll += (roll.empty() ? "" : " or ") + input_name(input);
-    line("Roll (evade)", roll.empty() ? "none" : "hold " + roll + " and press a walk key");
-    line("Cross (jump, confirm)", list(c, Cross));
-    line("Square (light attack)", list(c, Square));
-    line("Triangle (heavy attack, back)", list(c, Triangle));
-    line("Circle (grab)", list(c, Circle));
-    line("L1 (block)", list(c, L1));
-    line("R1 (use, open, climb)", list(c, R1));
-    line("L2 (magic)", list(c, L2));
-    line("R2 (sub-weapon)", list(c, R2));
-    line("Rage (L3 and R3 together)", list(c, Rage));
-    line("Start (pause, press start)", list(c, Start));
-    line("Select", list(c, Select));
-    line("D-pad (menus)", list(c, DpadUp) + ", " + list(c, DpadDown) + ", " + list(c, DpadLeft) + ", " + list(c, DpadRight));
-    line("L3, R3 (sticks pressed in)", list(c, L3) + ", " + list(c, R3));
-    t += "\nF1: the quick menu (save, load, picture look, resolution, full screen, show or change keys, quit)";
-    if (!c.inputs[Menu].empty()) t += "; also " + list(c, Menu);
-    t += "\nOn a controller: hold Select, then press Start (or press the Guide button)\n";
-    t += "F5 quick save   F8 quick load   F9 something is wrong   F11 full screen\n";
-    t += "F2 picture look, now: " + std::string(look_name(c.look < 0 ? kDefaultLook : c.look)) + " (sharp + smooth edges, sharp, crisp, crisp + smooth edges, soft, soft + smooth edges)\n";
-    t += "On some laptops the F keys need the Fn key held down: Fn + F1 opens the quick menu. The buttons below work without Fn.\n";
-    if (!c.inputs[Help].empty()) t += "This card at once: " + list(c, Help) + "\n";
     return t;
 }
 

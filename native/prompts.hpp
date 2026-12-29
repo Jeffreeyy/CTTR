@@ -1,5 +1,6 @@
 #pragma once
-#include "pause.hpp"
+#include "pause_page.hpp"
+#include "title_prompt.hpp"
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -15,12 +16,12 @@ using Labels=std::array<std::string,4>;
 inline std::mutex guard;
 inline Labels labels;
 inline std::atomic<bool> enabled{},paused{};
-inline unsigned pauseTicks=0;
-inline std::atomic<unsigned> hint{};
-inline unsigned hintTicks=0;
+inline std::atomic<bool> interactive{},backHint{};
+inline unsigned pauseTicks=0,backTicks=0;
 inline void tick() {
     pause::tick();
-    if (hintTicks && !--hintTicks) hint=0;
+    pause::latch();
+    if(backTicks && !--backTicks) backHint=false;
     if(pauseTicks && !--pauseTicks) paused=false;
 }
 inline void publish(Labels value) {
@@ -53,6 +54,7 @@ inline std::u16string format(const std::u16string& src,const Labels& keys) {
         changed=true;
     }
     if(!changed) return {};
+    if(src.size()==1) return text;
     auto shorten=[&](auto from,auto to) {
         size_t pos=0;
         while(text.size()>src.size() && (pos=text.find(from,pos))!=text.npos)
@@ -66,15 +68,17 @@ inline std::u16string format(const std::u16string& src,const Labels& keys) {
     shorten(u"Continue"sv,u"Go");
     shorten(u"CONTINUE"sv,u"GO");
     shorten(u"Space"sv,u"Spc");
-    return text.size()<=src.size()?text:std::u16string{};
+    return text;
 }
 
 // One synchronous text draw, including its shadow. Restore the exact string
 // before returning to the UI. No allocation or persistent pointer in EE RAM.
 struct Draw {
+    pause::WidgetEdit edit;
     unsigned addr=0,bytes=0;
     std::array<char16_t,256> saved{},rendered{};
     void end(unsigned char* ram) {
+        edit.end(ram);
         if(bytes && !std::memcmp(ram+addr,rendered.data(),bytes))
             std::memcpy(ram+addr,saved.data(),bytes);
         bytes=0;
@@ -102,19 +106,46 @@ struct Draw {
             pauseTicks=5;
             paused=true;
         }
-        if(n && n<=14) pause::observe({saved.data(),n},word(widget+0x50));
+        if (n && n<=14) {
+            const int row=pause::observe({saved.data(),n},word(widget+0x50));
+            if (interactive && edit.begin(ram,widget,row,pause::visible)) return;
+        }
+        // Change just the text for this draw. The scene still owns the
+        // title prompt's visibility, font, shadow and animation.
+        if (interactive && n<saved.size()) {
+            const std::u16string_view text(saved.data(),n);
+            if (text==u"BACK \xb3" || text==u"\xb3 BACK " || text==u"\xb3 BACK") {
+                backTicks=5;
+                backHint=true;
+            }
+            if (widget==title::widget && title::matches(ram,text)) {
+                const auto prompt=title::prompt();
+                if (!prompt[0]) return;
+                bytes=sizeof(prompt);
+                std::memcpy(saved.data(),ram+addr,bytes);
+                std::memcpy(rendered.data(),prompt.data(),bytes);
+            } else if (text==u"PREFERENCES" &&
+                       ((word(widget+8)==0xf493de3au && word(widget+12)==0xec5fd445u) ||
+                        (pause::enabled(pause::page.load(),pause::settingsRow) &&
+                         (word(widget+0x50)==0xffffcc00u || word(widget+0x50)==0xffaa70aau)))) {
+                // The US pause row's widget ID is stable even during the
+                // opening fade, before a whole page is ready for input.
+                bytes=sizeof(u"SETTINGS");
+                std::memcpy(rendered.data(),u"SETTINGS",bytes);
+            }
+            if (bytes) {
+                std::memcpy(ram+addr,rendered.data(),bytes);
+                return;
+            }
+        }
         if(!found || n==saved.size() || !enabled) return;
         std::lock_guard lock(guard);
         auto result=format({saved.data(),n},labels);
-        if(result.empty()) {
-            // The original allocation can be just one glyph. Show the
-            // binding in the native footer instead of writing past the end.
-            unsigned mask=0;
-            for (size_t i=0;i<n;++i) {
-                unsigned k=unsigned(saved[i])-0xb9u;
-                if (k<4 && !labels[k].empty()) mask|=1u<<k;
-            }
-            hint=mask; hintTicks=5;
+        if(result.empty()) return;
+        if(result.size()>n) {
+            // Single-glyph strings have no space for "Space" or "LMB".
+            // Keep the label in this widget for the duration of its draw.
+            edit.prompt(ram,widget,result);
             return;
         }
         bytes=unsigned((result.size()+1)*2);

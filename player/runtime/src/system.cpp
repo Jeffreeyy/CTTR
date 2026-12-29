@@ -29,7 +29,6 @@
 #include "platform/state_request.hpp"
 #include "platform/system.hpp"
 #include "platform/video.hpp"
-#include "native/title_prompt.hpp"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -389,12 +388,11 @@ void vblank() {
     crash::test_poll(crash::Thread::Game);
     report_load();
     time_frames();
-    cttr::title::update(g_ram);
     apply_presses();
     latch_pads();
     quick::frame_check();
     apply_patches(false);
-    cttr::input::update(g_ram);
+    cttr::input::update(g_ram,cttr::prompts::interactive.load());
     cttr::input::orbit.tick();
     cttr::prompts::tick();
     track_words();

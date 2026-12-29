@@ -21,7 +21,7 @@ def hooks(output):
     cases = ['switch (pc) {']
     for pc, (word, body) in HOOKS.items():
         cases.append(f'case {pc}u: if (instruction.word == {word}u) {{')
-        cases.append(body.format(original='', unwind='{c.pc=pc|kUnwind;return false;}'))
+        cases.append(body.format(original='', redirect='return false;', unwind='{c.pc=pc|kUnwind;return false;}'))
         if '{original}' not in body:
             cases.append('return true;')
         cases.append('} break;')

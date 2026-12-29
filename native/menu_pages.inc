@@ -10,27 +10,24 @@ void Menu::populate(const Values& v) {
     const auto percent=[&](C c,const char* label,int n){ add(c,label,std::to_string(n)+"%",true); };
     if (page_==Page::main) {
         title_="PAUSED";
-        subtitle_=slot.empty() ? "Local play" : "Profile "+slot;
-        add(C::resume,"Resume","F1");
+        add(C::resume,"Resume");
+        add(C::settings,"Settings",">");
         add(C::save,"Quick save","F5");
         add(C::load,"Quick load","F8");
-        add(C::display,"Graphics & display",">");
-        add(C::sound,"Audio & accessibility",">");
-        add(C::pad,"Controllers",">");
-        add(C::change_keys,"Keyboard & mouse",">");
-        add(C::keys,"Binding reference");
         add(C::quit,quit_armed_?"Confirm quit to desktop":"Quit to desktop",quit_armed_?"Again":"");
         return;
     }
-    if (page_==Page::display) {
-        title_="DISPLAY";
-        const auto& view=cttr::view();
-        subtitle_=view.width ? std::to_string(view.width)+" x "+std::to_string(view.height) : "Video";
-        toggle(C::fullscreen,"Fullscreen",v.fullscreen);
-        if (!view.width) {
-            add(C::scale,"Internal scale",std::to_string(v.scale_now)+"x",true);
-            if (!v.widescreen_built) toggle(C::widescreen,"Widescreen",v.widescreen);
-        }
+    const auto& view=cttr::view();
+    if (page_==Page::settings) {
+        title_="SETTINGS";
+        add(C::graphics,"Graphics",">");
+        add(C::display,"Display",">");
+        add(C::sound,"Audio",">");
+        add(C::accessibility,"Accessibility",">");
+        add(C::input,"Input",">");
+    } else if (page_==Page::graphics) {
+        title_="GRAPHICS";
+        if (!view.width) add(C::scale,"Internal scale",std::to_string(v.scale_now)+"x",true);
         if (native && !picture_entries_) {
             percent(C::hud,"HUD size",int(cttr::live::hudScale(view.hud)*100+.5f));
             if (postAvailable) {
@@ -39,29 +36,47 @@ void Menu::populate(const Values& v) {
                 toggle(C::detail,"Sharpen",postMask()&4);
                 toggle(C::grade,"Color grading",postMask()&8);
             }
+        }
+        if (picture_entries_) {
+            add(C::look,"Picture",v.look,true);
+            if (!v.sharp_locked) add(C::sharp_2d,"Text filter",v.sharp_next==0?"Soft":v.sharp_next==1?"Sharp":"Sharpest",true);
+        }
+        if (renderer_entry_) add(C::renderer,"Renderer",picture_entries_?"Classic":"Hardware",true);
+    } else if (page_==Page::display) {
+        title_="DISPLAY";
+        if (view.width) subtitle_=std::to_string(view.width)+" x "+std::to_string(view.height);
+        toggle(C::fullscreen,"Fullscreen",v.fullscreen);
+        if (!view.width && !v.widescreen_built) toggle(C::widescreen,"Widescreen",v.widescreen);
+        if (native && !picture_entries_) {
             const int hz=cttr::display::refreshHz;
             if (cttr::display::vsync && hz>0) add(C::vsync,"VSync","On ("+std::to_string(hz)+" Hz)",true);
             else toggle(C::vsync,"VSync",cttr::display::vsync.load());
             if (geometry) add(C::uncapped,"Frame rate",cttr::display::uncapped?"Uncapped":"60 FPS",true);
         }
         if (picture_entries_) {
-            add(C::look,"Picture",v.look,true);
-            if (!v.sharp_locked) add(C::sharp_2d,"Text filter",v.sharp_next==0?"Soft":v.sharp_next==1?"Sharp":"Sharpest",true);
             static constexpr int crop[]={0,3,5,7,10};
             percent(C::overscan,"Overscan crop",crop[std::clamp(v.overscan,0,4)]);
         }
-        if (renderer_entry_) add(C::renderer,"Renderer",picture_entries_?"Classic":"Hardware",true);
     } else if (page_==Page::sound) {
-        title_="OPTIONS";
-        subtitle_="Audio & access";
+        title_="AUDIO";
         percent(C::volume,"Master volume",cttr::live::volume.load());
+        if (v.game_audio) add(C::mix,"Game sound settings",">");
+    } else if (page_==Page::accessibility) {
+        title_="ACCESSIBILITY";
         toggle(C::focus,"Pause on focus loss",pauseAway);
         toggle(C::contrast,"High contrast menu",contrast);
-        static const char* const styles[]={"Auto","Xbox","PlayStation","Position"};
+        static const char* const styles[]={"Auto","Xbox","PlayStation","Position","Nintendo"};
         add(C::hints,"Controller icons",styles[prompts],true);
+        add(C::preferences,"Game preferences",">");
+    } else if (page_==Page::input) {
+        title_="INPUT";
+        add(C::change_keys,v.pc_profiles?"On-foot bindings":"Keyboard & mouse",">");
+        if (v.pc_profiles) add(C::race_keys,"Racing bindings",">");
+        add(C::player,"Player",std::to_string(player+1)+" / "+std::to_string(players),true);
+        add(C::pad_keys,"Controller bindings",">");
+        add(C::pad,"Controller tuning",">");
     } else {
-        title_="GAMEPAD";
-        subtitle_=profile?"Session only":"Local play";
+        title_="CONTROLLER";
         const auto& pad=cttr::controllers[player];
         add(C::player,"Player",std::to_string(player+1)+" / "+std::to_string(players),true);
         percent(C::ldead,"Left dead zone",pad.dead[0]);
@@ -102,7 +117,7 @@ void Menu::adjust(Command c,int step) {
     case C::volume: cttr::live::volume=change(cttr::live::volume,0,100); break;
     case C::contrast: contrast^=1; break;
     case C::focus: pauseAway^=1; break;
-    case C::hints: prompts=(prompts+step+4)%4; break;
+    case C::hints: prompts=(prompts+step+5)%5; break;
     case C::hud:
         cttr::live::hud=change(int(cttr::live::hudScale(cttr::view().hud)*100+.5f),50,100);
         if (hudLocked) return;
@@ -112,8 +127,8 @@ void Menu::adjust(Command c,int step) {
     default: return;
     }
     if (page_==Page::pad) {
-        if (profile) return;
-        saved[player]=pad;
+        rememberPad();
+        return;
     }
     dirty=true;
 }

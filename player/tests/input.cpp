@@ -25,6 +25,10 @@ int main(int argc,char** argv) {
     for(int i=0;i<12;++i) state.read(ram.data());
     assert(state.read(ram.data())==Mode::foot);
 
+    // Windowed legacy layouts also need level detection for native shortcuts.
+    cttr::input::update(ram.data(),true);
+    assert(current==Mode::foot);
+    current=Mode::menus;
     Mouse mouse;
     auto sample=[&](int f){mouse.sample(f,2.4,.28,3);};
     mouse.move(4,0);
@@ -95,9 +99,16 @@ int main(int argc,char** argv) {
         size_t bytes=(src.size()+1)*2;
         std::memcpy(&ram[at],src.c_str(),bytes);
         ram[at+bytes]=99;
+        std::array<unsigned char,0x100> before;
+        std::memcpy(before.data(),&ram[widget],before.size());
         draw.begin(ram.data(),widget);
-        assert(!std::memcmp(&ram[at],expected.c_str(),(expected.size()+1)*2));
+        unsigned address;
+        std::memcpy(&address,&ram[widget+0x8c],4);
+        assert(address==(expected.size()>src.size()?widget+0x10:at));
+        assert(!std::memcmp(&ram[address],expected.c_str(),(expected.size()+1)*2));
+        assert(ram[at+bytes]==99);
         draw.end(ram.data());
+        assert(!std::memcmp(before.data(),&ram[widget],before.size()));
         assert(!std::memcmp(&ram[at],src.c_str(),bytes) && ram[at+bytes]==99);
     };
     publish({"Space","Left Ctrl","E","Left Mouse"});
@@ -106,17 +117,46 @@ int main(int argc,char** argv) {
     check(u"Press \xbb to talk.",u"Press E to talk.");
     check(u"Press \xb9, \xba to do a Body Slam.",u"Space, Ctrl do a Body Slam.");
     check(u"\xb9 SELECT",u"Space OK");
+    check(u"\xb9",u"Space");
+    check(u"\xbc",u"LMB");
+    check(u"\xba",u"Ctrl");
+    publish({"A","B","Y","X"});
+    check(u"\xb9 SELECT",u"A SELECT");
+    publish({"Space","Left Ctrl","E","Left Mouse"});
+    word(widget+0x6c,0x30204); // retain an active animation matrix
     check(u"\xb9",u"\xb9");
-    assert(hint==1);
+    word(widget+0x6c,0);
+    publish({});
+    check(u"\xb9",u"\xb9");
     using namespace cttr::pause;
     assert(hit(640,206,1280,720,16.f/9)==0);
     assert(hit(1280,494,2560,720,16.f/9)==6);
     assert(hit(129,206,1280,720,16.f/9)<0);
+    // First draw during the opening fade. Neither a published pause
+    // page nor the end-of-transition text color is available yet.
+    assert(!page);
+    word(widget+8,0xf493de3a);
+    word(widget+12,0xec5fd445);
+    word(widget+0x50,0x33aa70aa);
+    check(u"PREFERENCES",u"PREFERENCES"); // no interactive window
+    interactive=true;
+    check(u"PREFERENCES",u"SETTINGS");
+    word(widget+12,0);
+    check(u"PREFERENCES",u"PREFERENCES"); // same text on another screen
+    assert(!page);
     for(auto name:{u"PAUSE",u"Continue",u"Restart",u"MISSIONS",u"SOUND",u"SAVE GAME",u"PREFERENCES",u"Main Menu"})
         observe(name,name==std::u16string_view(u"Continue")?0xffffcc00u:
             name==std::u16string_view(u"Restart")?0xff362134u:0xffaa70aau);
     cttr::pause::tick();
     assert(page==0x7d1);
+    interactive=true;
+    word(widget+0x50,0xffaa70aa);
+    check(u"PREFERENCES",u"SETTINGS");
+    word(widget+0x50,0xffff8800);
+    check(u"PREFERENCES",u"PREFERENCES");
+    check(u"BACK \xb3",u"BACK \xb3");
+    assert(backHint);
+    interactive=false;
     Pointer pointer;
     pointer.click(1,page,0);
     assert(pointer.sample(page,0)==Action::none);
@@ -135,6 +175,7 @@ int main(int argc,char** argv) {
         std::vector<unsigned char> captured(0x2000000);
         std::ifstream dump(argv[1],std::ios::binary);
         assert(dump.read(reinterpret_cast<char*>(captured.data()),captured.size()));
+        publish({"Space","Left Ctrl","E","Left Mouse"});
         auto before=captured;
         unsigned widgets=0;
         for(unsigned addr=0x700000;addr<=0x1ffff00;addr+=4) {
@@ -142,7 +183,7 @@ int main(int argc,char** argv) {
             std::memcpy(&type,&captured[addr],4);
             if(type!=0x574de0) continue;
             draw.begin(captured.data(),addr);
-            if(draw.bytes) ++widgets;
+            if(draw.bytes || draw.edit.widget) ++widgets;
             draw.end(captured.data());
         }
         assert(widgets && before==captured);

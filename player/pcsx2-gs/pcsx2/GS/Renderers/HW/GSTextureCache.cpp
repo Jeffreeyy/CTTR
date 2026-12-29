@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GSTextureCache.h"
+#include "native/prompt_textures.hpp"
 #include "GSTextureReplacements.h"
 #include "GSRendererHW.h"
 #include "GS/GSState.h"
@@ -7011,7 +7012,9 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 	                  (clut ? GSConfig.DumpPaletteTextures : GSConfig.DumpDirectTextures);
 	const bool replace = GSConfig.LoadTextureReplacements && GSTextureReplacements::HasAnyReplacementTextures();
 	bool can_cache = (TEX0.PSM >= PSMT8H && TEX0.PSM <= PSMT4HH) ? CanPreloadTextureSize(TEX0.TW, TEX0.TH) : CanCacheTextureSize(TEX0.TW, TEX0.TH);
-	if (!dump && !replace && !can_cache)
+	const bool prompt_candidate = TEX0.PSM == PSMT8 && TEX0.TW == TEX0.TH &&
+		(TEX0.TW == 5 || TEX0.TW == 6) && cttr::glyph::revision.load(std::memory_order_relaxed);
+	if (!dump && !replace && !can_cache && !prompt_candidate)
 		return nullptr;
 
 	// need the hash either for replacing, dumping or caching.
@@ -7058,6 +7061,27 @@ GSTextureCache::HashCacheEntry* GSTextureCache::LookupHashCache(const GIFRegTEX0
 
 	// cache miss.
 	GL_CACHE("TC: HC Miss: %" PRIx64 " %" PRIx64 " R-%ux%u", key.TEX0Hash, key.CLUTHash, key.region_width, key.region_height);
+
+	if (prompt_candidate)
+	{
+		const int button = cttr::glyph::sprite(key.TEX0Hash, 1 << TEX0.TW);
+		if (button >= 0)
+		{
+			const int size = cttr::glyph::Sprite::size;
+			if (auto* tex = g_gs_device->CreateTexture(size, size, 1, GSTexture::Format::Color))
+			{
+				HashCacheEntry entry{tex, 1u, 0u, {0, 128}, true, true, static_cast<s8>(button)};
+				cttr::glyph::update(tex, button, entry.prompt_version);
+				if (entry.prompt_version)
+				{
+					paltex = false;
+					m_hash_cache_replacement_memory_usage += tex->GetMemUsage();
+					return &m_hash_cache.emplace(key, entry).first->second;
+				}
+				g_gs_device->Recycle(tex);
+			}
+		}
+	}
 
 	// check for a replacement texture with the full clut key
 	if (replace)
@@ -7186,6 +7210,8 @@ void GSTextureCache::AgeHashCache()
 	for (auto it = m_hash_cache.begin(); it != m_hash_cache.end();)
 	{
 		HashCacheEntry& e = it->second;
+		if (e.prompt >= 0)
+			cttr::glyph::update(e.texture, e.prompt, e.prompt_version);
 		if (e.refcount > 0)
 		{
 			++it;

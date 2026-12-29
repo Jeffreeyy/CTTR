@@ -1,7 +1,7 @@
 #pragma once
 
 // The keyboard and mouse layout of a window run (docs/keys.md): which key or mouse button works which button of the console's
-// controller, the key file the player can edit (keys.ini), and the key card (the quick menu's Keys entry) made from what is in force.
+// controller and the profile files edited by the in-game binding menu.
 
 #include <string>
 #include <vector>
@@ -18,7 +18,7 @@ enum Action {
     Start, Select,
     Roll,  // while held, the direction keys of the left stick push the right stick as well (God of War's evade roll)
     Rage,  // L3 and R3 pressed together, which one key can do and two keys can hardly
-    Help,  // a key for the key card (none by default; the quick menu's Keys entry shows it)
+    Help,  // optional shortcut to the binding editor
     Menu,  // another key for the quick menu (none by default; F1 always opens it), host/quickmenu.cpp
     ActionCount
 };
@@ -44,7 +44,7 @@ struct Config {
 // The picture looks the F2 key goes through. The number is also the video option bits (platform/video.hpp): bit 0 smooth edges, bit 1 soft, bit 2 sharp (look 4: cubic enlargement + light sharpening; look 5 = sharp + smooth edges).
 constexpr int kLookCount = 6;
 constexpr int kDefaultLook = 5;
-const char *look_name(int look);           // "Soft + smooth edges", for the title and the key card
+const char *look_name(int look);           // "Soft + smooth edges", for the title and the menu
 const char *look_word(int look);           // the word written in keys.ini
 // keys.ini text with its 'look' line set to `look` (other lines untouched; the line is added at the end when missing)
 std::string with_look(const std::string &file_text, int look);
@@ -84,7 +84,6 @@ void parse(const std::string &text, Config &config, std::vector<std::string> &pr
 
 std::string input_name(int input);              // "Left Shift", "Left Mouse"
 std::string default_file_text();                // keys.ini as written on the first start
-std::string card_text(const Config &config);    // the lines of the key card
 // the program's own keys cannot be given to the game: F1, F2, F5, F8, F9, F11
 bool is_reserved(int input);
 

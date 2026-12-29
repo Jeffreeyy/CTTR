@@ -15,12 +15,16 @@ JR_RA = 0x03e00008
 ERET = 0x42000018
 
 # Check the original US encoding before applying each hook. {original}
-# keeps the instruction, {unwind} exits before it for a scheduler interrupt.
+# keeps the instruction, {unwind} exits before it for a scheduler interrupt,
+# and {redirect} returns to dispatch with the PC set by the hook.
 HOOKS = {
+    0x12C7C8: (0x8C830020, 'cttr::vendor::resumeClosingScene(g_ram,c.r[4].w[0]);{original}'),
     0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}{original}'),
     0x21B054: (0xC66D01DC, 'cttr::input::orbit.apply(g_ram,c.r[19].w[0],c.f[0]);{original}'),
     0x21C5F8: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
     0x21C604: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
+    0x233CB4: (0x7BB10070, 'if(cttr::pause::beginMoveSound(c,g_ram)){redirect}{original}'),
+    0x23DA68: (0x8C8600C0, 'cttr::restoreSceneHud(g_ram,c.r[4].w[0],c.r[5].w[0]);{original}'),
     0x2C5D88: (0x4600B005, 'cttr::input::turretMouse.apply(g_ram,c.r[19].w[0],c.f[22],false);{original}'),
     0x2C63E8: (0xC60000DC, 'c.f[0]=cttr::input::turretMouse.pitchTest(g_ram,c.r[16].w[0],ld32(c.r[16].w[0]+0xdc));'),
     0x2C6540: (0xC6010034, 'cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),
@@ -30,7 +34,8 @@ HOOKS = {
     0x2DABB0: (0x46000306, 'c.f[12]=cttr::input::orbit.lens(c.f[0]);'),
     0x2F1A00: (0x44040000, 'cttr::mirrorVisibility(c.f[1],c.f[0]);{original}'),
     0x2F25E0: (0xC60E0010, 'c.f[14]=ld32(c.r[16].w[0]+16);cttr::frontLens(g_ram,c.f[13],c.f[14],c.f[15]);'),
-    0x30C508: (0xC621005C, 'cttr::prompts::draw.begin(g_ram,c.r[17].w[0]);{original}'),
+    # Before the native text widget checks its optional transform.
+    0x30C4D4: (0x8E22006C, 'cttr::prompts::draw.begin(g_ram,c.r[17].w[0]);{original}'),
     0x30C704: (0xC7B50058, 'cttr::prompts::draw.end(g_ram);{original}'),
     0x458CE0: (0x2442FFFF, 'cttr::movie::playback(c.r[2].w[0],c.r[3].w[0]);{original}'),
 }
@@ -143,7 +148,7 @@ def plain(word, pc):
         expected, hook = HOOKS[pc]
         if word != expected:
             raise ValueError(f'Unexpected instruction at PC hook {pc:08X}')
-        return hook.format(original=code, unwind=f'{{c.pc={pc}u|kUnwind;return;}}')
+        return hook.format(original=code, redirect='return;', unwind=f'{{c.pc={pc}u|kUnwind;return;}}')
     return code
 
 

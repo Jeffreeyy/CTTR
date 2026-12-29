@@ -3,6 +3,9 @@
 #include "title_prompt.hpp"
 #include "orbit.hpp"
 #include "prompts.hpp"
+#include "pause_sound.hpp"
+#include "vendor.hpp"
+#include "scene_hud.hpp"
 #include "guest.hpp"
 #include "movie.hpp"
 #include <cmath>

@@ -10,7 +10,10 @@ This download requires your own US game disc image. The interpreter build
 can run more slowly than a locally built accelerated copy. Build guide
 https://github.com/Jeffreeyy/CTTR/blob/main/docs/BUILDING.md
 
-F1 or Guide opens the player menu. F3 releases or captures the mouse.
+During play, choose Settings on the pause screen or via F1 / Guide.
+Settings > Input edits on-foot, racing and controller bindings.
+Page Up, Page Down or the shoulder buttons switch binding pages.
+Prompts follow your last input. F3 releases or captures the mouse.
 F5 creates a quick save and F8 loads the newest one.
 The game saves to cttr.ps2 in your own profile.
 
