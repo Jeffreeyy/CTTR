@@ -3,6 +3,8 @@
 
 #include "GS/GSState.h"
 #include "native/hud.hpp"
+#include "native/prompt_textures.hpp"
+#include "GS/Renderers/HW/GSTextureCache.h"
 #include "native/clash.hpp"
 #include "native/movie.hpp"
 #include "GS/GSDump.h"
@@ -1504,7 +1506,7 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u3
 
 	const GIFPackedReg* RESTRICT r_end = r + size;
 
-	while (r < r_end)
+	auto unpack = [this](const GIFPackedReg* r)
 	{
 		const GSVector4i st = GSVector4i::loadl(&r[0].U64[0]);
 		GSVector4i q = GSVector4i::loadl(&r[0].U64[1]);
@@ -1521,9 +1523,27 @@ void GSState::GIFPackedRegHandlerSTQRGBAXYZF2(const GIFPackedReg* RESTRICT r, u3
 
 		m_v.m[1] = xy.upl32(zf); // TODO: only store the last one
 
-		VertexKick<prim, auto_flush>(r[2].XYZF2.Skip());
+	};
 
-		r += 3;
+	// CTTR: the park replays thousands of short strips. Check invariant
+	// state and worst-case capacity once for a complete packed strip.
+	if constexpr (prim == GS_TRIANGLESTRIP && !auto_flush)
+	{
+		const u32 end = m_vertex->tail + size / 3;
+		if (!GSConfig.UserHacks_DrawBuffering && GSConfig.UserHacks_Limit24BitDepth == GSLimit24BitDepth::Disabled &&
+			!m_nativeres && !PRIM->AA1 && end < m_max_vertex_count && end < MaxVerticesForPrim(prim))
+		{
+			for (; r < r_end; r += 3)
+			{
+				unpack(r);
+				VertexKick<prim, auto_flush, true>(r[2].XYZF2.Skip());
+			}
+		}
+	}
+	for (; r < r_end; r += 3)
+	{
+		unpack(r);
+		VertexKick<prim, auto_flush>(r[2].XYZF2.Skip());
 	}
 
 	m_q = r[-3].STQ.Q; // remember the last one, STQ outputs this to the temp Q each time
@@ -2593,16 +2613,54 @@ void GSState::FlushPrim()
 		m_env.CTXT[PRIM->CTXT].UpdateScissor();
 		const int height = m_context->scissor.in.height();
 		const GSVector4i original_clip = m_context->scissor.in;
+		bool shutterClip = false;
 		const bool mirror = m_context->FRAME.FBW == 10 && cttr::layoutMirror(vtx_buff.buff, vtx_buff.tail,
 			m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, m_context->scissor.in);
 		if (m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && (height == 448 || height == 480))
 		{
 			const auto& output = cttr::view();
-			if (PRIM->TME && !PRIM->FST && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS)
+			const bool triangles = !PRIM->FST && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS;
+			const auto& texture = m_context->TEX0;
+			const int left = m_context->XYOFFSET.OFX, top = m_context->XYOFFSET.OFY;
+			// A menu scene can span multiple video fields. Keep its projection
+			// through the last untextured bolts, until the next sky or scene.
+			static thread_local cttr::MenuPan pan;
+			if (!output.width || !cttr::frontEnd.load(std::memory_order_relaxed))
+				pan = {};
+			else if (triangles)
 			{
-				const int left = m_context->XYOFFSET.OFX, top = m_context->XYOFFSET.OFY;
-				if (m_context->TEX0.TW == 6 && m_context->TEX0.TH == 6 && m_context->TEX0.PSM == PSMT4)
-					cttr::shutters(vtx_buff.buff, vtx_buff.tail, left, output.expansion());
+				const bool wood = PRIM->TME && texture.TW == 6 && texture.TH == 6 && texture.PSM == PSMT4;
+				if (wood)
+					shutterClip = cttr::shutters(vtx_buff.buff, vtx_buff.tail, output.expansion(), m_context->scissor.in);
+				if (PRIM->TME && texture.TW == 9 && texture.TH == 9 && texture.PSM == PSMT8)
+					pan.begin(vtx_buff.buff, vtx_buff.tail, output.expansion());
+				else if ((!PRIM->TME && vtx_buff.tail == 23) ||
+					(PRIM->TME && texture.TW == 6 && texture.TH == 6 && texture.PSM == PSMT8))
+				{
+					const bool rotor = !PRIM->TME || vtx_buff.tail == 102;
+					if (!pan.beacon(vtx_buff.buff, vtx_buff.tail, output.expansion(), rotor))
+						pan.apply(vtx_buff.buff, vtx_buff.tail, left, true);
+				}
+				else if (!PRIM->TME || (wood && !shutterClip))
+					pan.apply(vtx_buff.buff, vtx_buff.tail, left, false);
+				else if (texture.TW == 7 && texture.TH == 7 && texture.PSM == PSMT8)
+					pan.apply(vtx_buff.buff, vtx_buff.tail, left, true);
+			}
+			if (PRIM->TME && triangles)
+			{
+				// Widen only identified binding quads, before vertex tracing so
+				// culling, bounds and texture replacement see the same geometry.
+				int button = -1;
+				if (texture.PSM == PSMT8 && texture.TW == 5 && texture.TH == 5 &&
+					(cttr::glyph::wide.load(std::memory_order_relaxed) ||
+					 cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::race))
+				{
+					const auto key = GSTextureCache::HashCacheKey::Create(texture, m_env.TEXA, nullptr, nullptr, {});
+					button = cttr::glyph::sprite(key.TEX0Hash, 32);
+					if (button >= 0 && vtx_buff.tail % 6 == 0)
+						for (unsigned i = 0; i < vtx_buff.tail; i += 6)
+							cttr::glyph::widen(button, 6, [&](unsigned j) -> auto& { return vtx_buff.buff[i+j].XYZ.X; });
+				}
 				if (m_context->TEX0.TW == 9 && m_context->TEX0.TH == 9 && m_context->TEX0.PSM == PSMT8)
 					cttr::backdrop(vtx_buff.buff, vtx_buff.tail, left, top, height, output.expansion());
 				const int lines = output.width && m_context->TEX0.TW == 8 && m_context->TEX0.TH == 8 ?
@@ -2610,7 +2668,7 @@ void GSState::FlushPrim()
 				if (lines)
 					cttr::movie::submitted = lines;
 				else
-					cttr::layout(vtx_buff.buff, vtx_buff.tail, left, top, height);
+					cttr::layout(vtx_buff.buff, vtx_buff.tail, left, top, height, button >= 0);
 			}
 		}
 		m_vt.Update(vtx_buff.buff, idx_buff.buff, vtx_buff.tail, idx_buff.tail, GSUtil::GetPrimClass(PRIM->PRIM));
@@ -2683,7 +2741,7 @@ void GSState::FlushPrim()
 
 		if (!skip_draw)
 			Draw();
-		if (mirror)
+		if (mirror || shutterClip)
 			m_context->scissor.in = original_clip;
 
 		g_perfmon.Put(GSPerfMon::Draw, 1);
@@ -5864,9 +5922,10 @@ __inline bool GSState::CheckOverlapVerts(u32 n)
 	return false;
 }
 
-template <u32 prim, bool auto_flush>
+template <u32 prim, bool auto_flush, bool plain_strip>
 __forceinline void GSState::VertexKick(u32 skip)
 {
+	static_assert(!plain_strip || (prim == GS_TRIANGLESTRIP && !auto_flush));
 	constexpr u32 n = NumIndicesForPrim(prim);
 	constexpr int primclass = GSUtil::GetPrimClass(prim);
 	GSVertexBuff& vtx_buff = *m_vertex;
@@ -5880,7 +5939,7 @@ __forceinline void GSState::VertexKick(u32 skip)
 		return;
 	}
 
-	if (GSConfig.UserHacks_DrawBuffering)
+	if (!plain_strip && GSConfig.UserHacks_DrawBuffering)
 		if (CheckOverlapVerts(n))
 			Flush(CONTEXTCHANGE);
 	
@@ -5894,7 +5953,10 @@ __forceinline void GSState::VertexKick(u32 skip)
 	u32 next = vtx_buff.next;
 	u32 xy_tail = vtx_buff.xy_tail;
 
-	if (GSIsHardwareRenderer() && GSLocalMemory::m_psm[m_context->ZBUF.PSM].bpp == 32)
+	// CTTR: the default depth mode needs neither a renderer query nor
+	// a pixel-format lookup for every vertex in every replayed strip.
+	if (!plain_strip && GSConfig.UserHacks_Limit24BitDepth != GSLimit24BitDepth::Disabled &&
+		GSIsHardwareRenderer() && GSLocalMemory::m_psm[m_context->ZBUF.PSM].bpp == 32)
 	{
 		if (GSConfig.UserHacks_Limit24BitDepth == GSLimit24BitDepth::PrioritizeUpper)
 			m_v.XYZ.Z = ((m_v.XYZ.Z >> 8) & ~0xFF) | (m_v.XYZ.Z & 0xFF);
@@ -5954,7 +6016,7 @@ __forceinline void GSState::VertexKick(u32 skip)
 
 		if constexpr (primclass == GS_TRIANGLE_CLASS || primclass == GS_SPRITE_CLASS)
 		{
-			if (m_nativeres)
+			if (!plain_strip && m_nativeres)
 			{
 				// For triangles and sprites at native res take the interior pixel centers.
 				const GSVector4i interior = (bbox + GSVector4i(0xF, 0xF, -1, -1)) & GSVector4i(~0xF);
@@ -5968,7 +6030,7 @@ __forceinline void GSState::VertexKick(u32 skip)
 
 			// For AA1 triangles and lines, expand the bounds by 1 pixel on all sides.
 			// Note: redundant check for the AA1 flag to avoid calling a function if not needed.
-			if (PRIM->AA1 && IsCoverageAlphaSupported())
+			if (!plain_strip && PRIM->AA1 && IsCoverageAlphaSupported())
 			{
 				bbox += GSVector4i(-0x10, -0x10, 0x10, 0x10);
 			}
@@ -6009,7 +6071,7 @@ __forceinline void GSState::VertexKick(u32 skip)
 				vtx_buff.head = head + 1;
 				[[fallthrough]];
 			case GS_TRIANGLEFAN:
-				if (tail >= m_max_vertex_count)
+				if (!plain_strip && tail >= m_max_vertex_count)
 					GrowVertexBuffer(); // in case too many vertices were skipped
 				break;
 			default:
@@ -6029,11 +6091,11 @@ __forceinline void GSState::VertexKick(u32 skip)
 		m_dirty_gs_regs = 0;
 		m_backed_up_ctx = m_env.PRIM.CTXT;
 
-		if (GSConfig.UserHacks_DrawBuffering)
+		if (!plain_strip && GSConfig.UserHacks_DrawBuffering)
 			SetDrawBufferEnv();
 	}
 
-	if (tail >= m_max_vertex_count)
+	if (!plain_strip && tail >= m_max_vertex_count)
 		GrowVertexBuffer();
 
 	u16* RESTRICT buff = &idx_buff.buff[idx_buff.tail];
@@ -6124,7 +6186,7 @@ __forceinline void GSState::VertexKick(u32 skip)
 	temp_draw_rect = temp_draw_rect.rintersect(m_context->scissor.in);
 
 	constexpr u32 max_vertices = MaxVerticesForPrim(prim);
-	if (max_vertices != 0 && vtx_buff.tail >= max_vertices)
+	if (!plain_strip && max_vertices != 0 && vtx_buff.tail >= max_vertices)
 		Flush(VERTEXCOUNT);
 }
 

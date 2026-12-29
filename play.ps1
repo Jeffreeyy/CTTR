@@ -41,7 +41,7 @@ if ($PSVersionTable.PSVersion.Major -eq 5) {
         Import-Module -Name "$PSHOME\Modules\$module\$module.psd1"
     }
 }
-if ($SaveSlot -and $Frames) { throw 'Frame tests use an isolated test card. Omit -SaveSlot.' }
+if ($SaveSlot -and $Frames) { throw 'Frame tests use an isolated test profile. Omit -SaveSlot.' }
 if ($VSync -and $NoVSync) { throw 'Choose either -VSync or -NoVSync.' }
 if ($Uncapped -and $Limit60) { throw 'Choose either -Uncapped or -Limit60.' }
 if ($VSync -or $NoVSync -or $Uncapped -or $Limit60) {
@@ -173,11 +173,9 @@ try {
     $options = @('--game-dir', $data)
     if ($disc) { $options += @('--disc', $disc) }
     if ($Frames) {
-        $options += @('--frames', $Frames, '--frames-dir', "$data/shots", '--frame-every', $Frames,
-                      '--memcard', "$data/test.ps2")
+        $options += @('--frames', $Frames, '--frames-dir', "$data/shots", '--frame-every', $Frames)
     } else {
         $options += '--window'
-        if (!$SaveSlot) { $options += @('--memcard', "$data/cttr.ps2") }
     }
     # Windows PowerShell treats the runner's informational stderr as errors
     # when merging native output. Check the process exit status for failure.

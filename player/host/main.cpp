@@ -2,6 +2,7 @@
 #include "platform/crash.hpp"
 #include "iso.hpp"
 #include "start.hpp"
+#include "saves.hpp"
 #include "vector_runtime.hpp"
 #include "platform/hide_home.hpp"
 #include "platform/os.hpp"
@@ -79,7 +80,7 @@ unsigned language_number(const std::string &text) {
 int usage() {
     std::fprintf(stderr,
                  "usage: CTTR [image.iso | --choose | --disc image.iso] [--check-iso | --prepare-cache] [--arg text]... [--frames n] [--ntsc]\n"
-                 "              [--memcard card.ps2] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
+                 "              [--save-dir folder] [--pal | --ntsc] [--trace-syscalls] [--trace-io] [--trace-threads]\n"
                  "              [--trace-iop] [--trace-iop-hle] [--frames-dir dir] [--frame-every n] [--frame-at n]...\n"
                  "              [--press frame:button[+button][:frames]]... [--window] [--fullscreen]\n"
                  "              [--save-state frame:file] [--load-state file|newest] [--quick-dir dir] [--widescreen] [--widescreen-patches file] [--patches file]\n"
@@ -125,7 +126,7 @@ void connect_output() {
 #endif
 
 // While a window is open the runner's log (stderr) is kept in two more places: in memory (the last lines go into an F9 report) and
-// in a file, logs\cttr_<date>_<time>.log next to the memory card (the newest 10 are kept). A program started by a double-click or a
+// in a file, logs\cttr_<date>_<time>.log in the profile (the newest 10 are kept). A program started by a double-click or a
 // shortcut has no console, so without the file nobody could read what it said before it crashed. The log still reaches the
 // original stderr (the console, a pipe, a file the parent passed, or nothing) as before and in the same order: stderr is pointed at
 // a pipe, and a thread passes what comes out of it on.
@@ -379,102 +380,12 @@ private:
 
 LogTee g_log;
 
-// After a crash the card is never written over the card file (the card in memory may be half of a save, or damaged): the newest
-// card, if it changed since the file was last written, goes to "<card>.crash.ps2" beside it. This saves it and puts the line about
-// it into `line` (snprintf only: no allocation, no stream lock), returning the line's length, 0 for none.
-int crash_card_line(char *line, std::size_t size) {
-    const char *where = nullptr;
-    int length = 0;
-    switch (cttr::machine::save_memory_card_after_crash(&where)) {
-    case 1:
-        length = std::snprintf(line, size, "[mc] the card changed less than a second before the crash; that newest card is kept in %s (the card file keeps the last card written normally)\n", where);
-        break;
-    case 2: length = std::snprintf(line, size, "[mc] the card was being changed when the program crashed; the card file keeps the last card written normally\n"); break;
-    case 3: length = std::snprintf(line, size, "[mc] the card changed before the crash, but no copy could be written; the card file keeps the last card written normally\n"); break;
-    default: break;
-    }
-    return length < 0 ? 0 : std::min<int>(length, static_cast<int>(size) - 1);
-}
-
-#ifdef _WIN32
-// The memory card file is written when the game saves (50 frames after its last write) and again whenever the game ends. These
-// two cover the ways a Windows program can be ended from outside while it is running:
-//   - Ctrl+C, Ctrl+Break or closing the console window the program was started from (it is told, then given a few seconds):
-//     the card file is written, as when the window is closed (unless a card command is in the middle of a page right then);
-//   - a crash (an unhandled exception in the program itself): the newest card goes beside the card file, never over it
-//     (crash_card_line, from after_crash).
-// Both then let the system do what it would have done anyway: the program ends.
-BOOL WINAPI on_console_event(DWORD) {
-    cttr::machine::flush_memory_card(true);
-    return FALSE;
-}
-#else
-// Linux and macOS: the memory card is not written inside the signal handler: almost nothing is safe there (an abort from a damaged heap
-// comes while the allocator's lock is held, and the first allocation would hang the program instead of ending it). A helper thread,
-// started with the handlers, waits on a pipe; after_crash wakes it with one byte (write() is safe in a handler) and waits up to two
-// seconds for it. After SIGHUP (the terminal was closed, as Ctrl+C) the helper writes the card file as usual; after a crash or an abort
-// it puts the newest card beside the card file, never over it (crash_card_line). SIGINT and SIGTERM are SDL's: it turns them into
-// "window closed". SIGKILL (the compositor's "not responding" window, `hyprctl kill`) cannot be caught; a run that ends with neither
-// "[ee] stopped after ..." nor a [crash] line has had one.
-int g_card_wake[2] = {-1, -1};
-std::atomic<int> g_card_done{0};  // lock-free, so the handler may read it
-
-void card_helper() {
-    char what = 0;
-    for (;;) {
-        const ssize_t got = read(g_card_wake[0], &what, 1);
-        if (got == 1) break;
-        if (got < 0 && errno == EINTR) continue;
-        return;
-    }
-    if (what == 'h') cttr::machine::flush_memory_card(true);
-    else {
-        char line[640];
-        const int length = crash_card_line(line, sizeof line);
-        if (length > 0) {
-            ssize_t ignored = write(2, line, static_cast<std::size_t>(length));
-            (void)ignored;
-        }
-    }
-    g_card_done.store(1);
-}
-
-void start_card_helper() {
-    if (pipe(g_card_wake) == 0) std::thread(card_helper).detach();
-    else g_card_wake[0] = g_card_wake[1] = -1;
-}
-#endif
-
-// What a crash does after host/crash.cpp has written its lines: the newest memory card is kept beside the card file
-// (a closed terminal writes the card file as usual), and the log copy gets everything; if the copy thread is stuck (or is the thread
-// that crashed), the report's lines go into the log file from here. Only file handles and fixed buffers: another thread may hold a lock.
-void after_crash([[maybe_unused]] bool crashed, [[maybe_unused]] const char *report, [[maybe_unused]] std::size_t size) {
-    static char all[8192 + 640];
-    std::size_t length = 0;
-#ifdef _WIN32
-    char card[640];
-    const int card_length = crash_card_line(card, sizeof card);
-    if (card_length > 0) {
-        DWORD written = 0;
-        WriteFile(GetStdHandle(STD_ERROR_HANDLE), card, static_cast<DWORD>(card_length), &written, nullptr);
-    }
-#else
-    const char what = crashed ? 'c' : 'h';
-    if (g_card_wake[1] >= 0 && write(g_card_wake[1], &what, 1) == 1)
-        for (int i = 0; i < 200 && !g_card_done.load(); ++i) {
-            struct timespec pause = {0, 10 * 1000 * 1000};
-            nanosleep(&pause, nullptr);
-        }
-    const int card_length = 0;  // the helper wrote its line itself
-    const char *card = "";
-#endif
-    length = std::min(size, sizeof all - 640);
-    std::memcpy(all, report, length);
-    if (card_length > 0) {
-        std::memcpy(all + length, card, static_cast<std::size_t>(card_length));
-        length += static_cast<std::size_t>(card_length);
-    }
-    g_log.flush_or_write(1500, all, length);
+// Saves are already committed atomically. Only the log needs flushing.
+void after_crash(bool, const char *report, std::size_t size) {
+    static char copy[8192];
+    size = std::min(size, sizeof copy);
+    std::memcpy(copy, report, size);
+    g_log.flush_or_write(1500, copy, size);
 }
 
 }
@@ -706,9 +617,6 @@ int main(int argc, char **argv) {
     cttr::machine::host::reserve_crash_stack();
 #endif
     crash::install(after_crash);
-#ifndef _WIN32
-    start_card_helper();
-#endif
     cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Main);
 #ifdef PS2_GS_PCSX2
     cttr::machine::gs::offer(cttr::machine::gs::pcsx2::backend());  // PS2_GS=pcsx2 takes it
@@ -742,7 +650,6 @@ int main(int argc, char **argv) {
         for (int i = 1; i < argc; ++i) {
             const std::string a = argv[i];
             if (a == "--window" || a == "--fullscreen") window_run = true;
-            else if (a == "--memcard" && i + 1 < argc) cttr::machine::g_options.memcard_path = argv[++i];
             else if (a == "--quick-dir" && i + 1 < argc) cttr::machine::g_options.quick_dir = argv[++i];
             else if (a == "--game-dir" && i + 1 < argc) cttr::machine::g_options.game_dir = argv[++i];
         }
@@ -767,12 +674,7 @@ int main(int argc, char **argv) {
     cttr::machine::read_switches();
     cttr::machine::crash::test_here("main");
 #ifdef _WIN32
-    SetConsoleCtrlHandler(on_console_event, TRUE);
-#endif
-#ifdef _WIN32
-    cttr::machine::os::at_exit([] { timeEndPeriod(1); cttr::machine::flush_memory_card(); });
-#else
-    cttr::machine::os::at_exit([] { cttr::machine::flush_memory_card(); });
+    cttr::machine::os::at_exit([] { timeEndPeriod(1); });
 #endif
     std::vector<std::string> args(1);
     [[maybe_unused]] bool window = false, fullscreen = false;
@@ -808,7 +710,7 @@ int main(int argc, char **argv) {
         else if (a == "--trace-threads") cttr::machine::g_options.trace_threads = true;
         else if (a == "--disc" && i + 1 < argc) cttr::machine::g_options.disc_path = argv[++i];
         else if (a == "--game-dir" && i + 1 < argc) cttr::machine::g_options.game_dir = argv[++i];
-        else if (a == "--memcard" && i + 1 < argc) cttr::machine::g_options.memcard_path = argv[++i];
+        else if (a == "--save-dir" && i + 1 < argc) cttr::machine::g_options.save_dir = argv[++i];
         else if (a == "--trace-iop") cttr::machine::g_options.trace_iop_modules = true;
         else if (a == "--trace-iop-hle") cttr::machine::g_options.trace_iop_hle = true;
         else if (a == "--frames-dir" && i + 1 < argc) cttr::machine::g_options.frames_dir = argv[++i];
@@ -874,6 +776,11 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "[elf] read %s from disc (%zu bytes)\n", program.c_str(), disc_elf.size());
     }
 
+    std::string save_error;
+    cttr::machine::os::FileLock save_lock;
+    if (!cttr::machine::saves::open(save_lock, cttr::machine::g_options.game_dir,
+                                    cttr::machine::g_options.save_dir, save_error))
+        return request.fail(save_error);
     if (window && !open_window(fullscreen)) return 1;
     if (window) cttr::machine::crash::enter_thread(cttr::machine::crash::Thread::Gpu);  // this thread shows the pictures from now on
     register_generated_code();
@@ -908,7 +815,6 @@ int main(int argc, char **argv) {
         }
         // run() ends however the game ends: the window was closed, --frames was reached, the program quit or stopped (halt)
         const int result = cttr::machine::run();
-        cttr::machine::flush_memory_card();  // a save in the last 50 frames is not written by the usual timer yet
         if (cttr::machine::replay_active()) return cttr::machine::replay_status();  // 0 same to the end, 3 another way, 4 the game ended early, 5 wrong start
         return result;
     };

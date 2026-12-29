@@ -3,6 +3,7 @@
 
 #include "GS/GS.h"
 #include "native/effects.hpp"
+#include "native/gpu_geometry.hpp"
 #include "GS/GSGL.h"
 #include "GS/GSPerfMon.h"
 #include "GS/GSUtil.h"
@@ -867,7 +868,7 @@ bool GSDevice12::SetGPUPipelineStatisticsEnabled(bool enabled)
 }
 
 bool GSDevice12::AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_buffer,
-	D3D12MA::Allocation** gpu_allocation, const std::function<void(void*)>& fill_callback)
+	D3D12MA::Allocation** gpu_allocation, const std::function<void(void*)>& fill_callback, bool vertex_buffer)
 {
 	// Try to place the fixed index buffer in GPU local memory.
 	// Use the staging buffer to copy into it.
@@ -914,8 +915,10 @@ bool GSDevice12::AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_
 
 	if (m_enhanced_barriers)
 	{
-		const D3D12_BUFFER_BARRIER barrier = {D3D12_BARRIER_SYNC_COPY, D3D12_BARRIER_SYNC_INDEX_INPUT,
-			D3D12_BARRIER_ACCESS_COPY_DEST, D3D12_BARRIER_ACCESS_INDEX_BUFFER, *gpu_buffer, 0, size};
+		const D3D12_BUFFER_BARRIER barrier = {D3D12_BARRIER_SYNC_COPY,
+			vertex_buffer ? D3D12_BARRIER_SYNC_VERTEX_SHADING : D3D12_BARRIER_SYNC_INDEX_INPUT,
+			D3D12_BARRIER_ACCESS_COPY_DEST,
+			vertex_buffer ? D3D12_BARRIER_ACCESS_VERTEX_BUFFER : D3D12_BARRIER_ACCESS_INDEX_BUFFER, *gpu_buffer, 0, size};
 		const D3D12_BARRIER_GROUP group = {.Type = D3D12_BARRIER_TYPE_BUFFER, .NumBarriers = 1, .pBufferBarriers = &barrier};
 		GetInitCommandList().list7->Barrier(1, &group);
 	}
@@ -925,7 +928,7 @@ bool GSDevice12::AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_
 		rb.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
 		rb.Transition.pResource = *gpu_buffer;
 		rb.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST; // COMMON -> COPY_DEST at first use.
-		rb.Transition.StateAfter = D3D12_RESOURCE_STATE_INDEX_BUFFER;
+		rb.Transition.StateAfter = vertex_buffer ? D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER : D3D12_RESOURCE_STATE_INDEX_BUFFER;
 		GetInitCommandList().list4->ResourceBarrier(1, &rb);
 	}
 
@@ -1059,6 +1062,10 @@ void GSDevice12::SetVSyncMode(GSVSyncMode mode, bool allow_present_throttle)
 
 u32 GSDevice12::GetSwapChainBufferCount() const
 {
+	// CTTR produces four or five full draws per park update at 144 Hz.
+	// Keep a completed picture available while the next packet is matched.
+	if (m_vsync_mode == GSVSyncMode::FIFO && cttr::display::ParkCadence::supported(cttr::display::refreshHz))
+		return 3;
 	// With vsync off, we only need two buffers. Same for blocking vsync.
 	// With triple buffering, we need three.
 	return (m_vsync_mode == GSVSyncMode::Mailbox) ? 3 : 2;
@@ -1416,6 +1423,20 @@ void GSDevice12::EndPresent()
 	const UINT flags = (m_vsync_mode == GSVSyncMode::Disabled && m_using_allow_tearing) ? DXGI_PRESENT_ALLOW_TEARING : 0;
 	cttr::gpu::pacePresent();
 	m_swap_chain->Present(sync_interval, flags);
+	// Optional CTTR replay diagnostics. A call to Present can precede
+	// scanout by several refreshes. Query the completed flips separately.
+	static const bool log_frames = std::getenv("CTTR_SCAN_LOG") != nullptr;
+	if (log_frames)
+	{
+		DXGI_FRAME_STATISTICS stats{};
+		if (SUCCEEDED(m_swap_chain->GetFrameStatistics(&stats)) && stats.PresentCount)
+		{
+			LARGE_INTEGER frequency;
+			QueryPerformanceFrequency(&frequency);
+			std::fprintf(stderr, "[scan] %u %u %u %.6f\n", stats.PresentCount, stats.PresentRefreshCount,
+				stats.SyncRefreshCount, static_cast<double>(stats.SyncQPCTime.QuadPart) / frequency.QuadPart);
+		}
+	}
 
 	InvalidateCachedState();
 }
@@ -2069,9 +2090,80 @@ void GSDevice12::DoStretchRect(GSTexture12* sTex, const GSVector4& sRect, GSText
 	DrawStretchRect(sRect, dRect, size);
 }
 
+// CTTR shadow vertices are float3 positions. Bind the exact byte range
+// so the ring allocation can still start on a 16-byte boundary.
+void GSDevice12::DrawShadowBatch()
+{
+	auto& batch = *cttr::gpu::pass.shadow;
+	auto upload = [this](std::span<const cttr::gpu::Face> faces) {
+		const u32 size = static_cast<u32>(faces.size_bytes());
+		if (!m_vertex_stream_buffer.ReserveMemory(size, 16))
+		{
+			ExecuteCommandListAndRestartRenderPass(false, "Uploading CTTR shadow casters");
+			if (!m_vertex_stream_buffer.ReserveMemory(size, 16))
+				pxFailRel("Failed to reserve space for shadow vertices");
+		}
+		const auto address = m_vertex_stream_buffer.GetGPUPointer() + m_vertex_stream_buffer.GetCurrentOffset();
+		std::memcpy(m_vertex_stream_buffer.GetCurrentHostPointer(), faces.data(), size);
+		m_vertex_stream_buffer.CommitMemory(size);
+		return address;
+	};
+	auto bind = [this, &batch](D3D12_GPU_VIRTUAL_ADDRESS address, size_t size) {
+		SetVertexBuffer(address, size, sizeof(cttr::Vec));
+		SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+		ApplyUtilityState();
+		SetUtilityPushConstants(&batch.projection, sizeof(batch.projection));
+	};
+	if (!batch.faces.empty())
+	{
+		// Reuse the upload for the next cascade or cube face, but never
+		// once a command list roll could have reclaimed the stream space.
+		if (batch.lastUse)
+			*batch.lastUse = GetCurrentFenceValue();
+		else if (!batch.address || batch.fence != GetCurrentFenceValue())
+		{
+			batch.address = upload(batch.faces);
+			batch.fence = GetCurrentFenceValue();
+		}
+		bind(batch.address, batch.faces.size_bytes());
+		m_vertex.start = 0;
+		m_vertex.count = static_cast<u32>(3 * batch.faces.size());
+		DrawPrimitive();
+	}
+	if (!batch.scenery || batch.scenery->ranges.empty())
+		return;
+
+	// The static mesh changes only on a level load. Keep it in device
+	// memory and retire the last level with its in-flight command list.
+	const auto& mesh = *batch.scenery;
+	const u32 size = static_cast<u32>(mesh.track.size() * sizeof(cttr::gpu::Face));
+	if (m_cttr_track_revision != mesh.revision)
+	{
+		DeferResourceDestruction(m_cttr_track_allocation.get(), m_cttr_track.get());
+		m_cttr_track.reset();
+		m_cttr_track_allocation.reset();
+		m_cttr_track_revision = mesh.revision;
+		if (!AllocatePreinitializedGPUBuffer(size, m_cttr_track.put(), m_cttr_track_allocation.put(),
+				[&](void* dst) { std::memcpy(dst, mesh.track.data(), size); }, true))
+			Console.Warning("CTTR: streaming static casters for this level");
+	}
+	bind(m_cttr_track ? m_cttr_track->GetGPUVirtualAddress() : upload(mesh.track), size);
+	for (const auto& range : mesh.ranges)
+	{
+		m_vertex.start = 3 * range.first;
+		m_vertex.count = 3 * (range.end - range.first);
+		DrawPrimitive();
+	}
+}
+
 void GSDevice12::DrawStretchRect(const GSVector4& sRect, const GSVector4& dRect, const GSVector2i& ds)
 {
 	const auto& pass = cttr::gpu::pass;
+	if (pass.shadow)
+	{
+		DrawShadowBatch();
+		return;
+	}
 	if (pass.vertices)
 	{
 		IASetVertexBuffer(pass.vertices, sizeof(GSVertexPT1), pass.count);
@@ -2283,11 +2375,12 @@ void GSDevice12::DoShadeBoost(GSTexture* sTex, GSTexture* dTex, const float para
 void GSDevice12::DoFXAA(GSTexture* sTex, GSTexture* dTex)
 {
 	const auto& pass = cttr::gpu::pass;
-	if (pass.vertices || pass.lighting)
+	if (pass.shadow || pass.vertices || pass.lighting)
 	{
 		EndRenderPass();
 		DoStretchRect(static_cast<GSTexture12*>(sTex), GSVector4(0.f, 0.f, 1.f, 1.f), static_cast<GSTexture12*>(dTex),
-			GSVector4(dTex->GetRect()), pass.vertices ? m_sun_pipeline.get() : m_lighting_pipeline.get(), Nearest, pass.lighting);
+			GSVector4(dTex->GetRect()), pass.shadow ? m_cttr_projection.get() :
+				pass.vertices ? m_sun_pipeline.get() : m_lighting_pipeline.get(), Nearest, pass.lighting);
 		EndRenderPass();
 		return;
 	}
@@ -3135,6 +3228,38 @@ bool GSDevice12::CompilePostProcessingPipelines()
 		builder.SetPixelShader(depth.get());
 		m_sun_pipeline = builder.Create(m_device.get(), m_shader_cache, false);
 		if (!m_lighting_pipeline || !m_sun_pipeline) return false;
+		const std::string projection =
+#include "native/shadow_vs.inc"
+		;
+		if (auto vs = GetUtilityVertexShader(projection, "main"))
+		{
+			builder.Clear();
+			builder.SetRootSignature(m_utility_root_signature.get());
+			builder.AddVertexAttribute("POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0);
+			builder.SetPrimitiveTopologyType(D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE);
+			builder.SetNoCullRasterizationState();
+			builder.SetNoBlendingState();
+			builder.SetDepthStencilFormat(DXGI_FORMAT_D32_FLOAT_S8X24_UINT);
+			builder.SetDepthState(true, true, D3D12_COMPARISON_FUNC_GREATER);
+			builder.SetVertexShader(vs.get());
+			builder.SetPixelShader(depth.get());
+			m_cttr_projection = builder.Create(m_device.get(), m_shader_cache);
+		}
+		cttr::gpu::projectOnDevice = static_cast<bool>(m_cttr_projection);
+		cttr::gpu::acquireUpload = []() -> cttr::gpu::ShadowUpload {
+			auto* device = GSDevice12::GetInstance();
+			for (auto& slot : device->m_cttr_uploads)
+			{
+				if (slot.last_use > device->GetCompletedFenceValue())
+					continue;
+				auto& buffer = slot.storage;
+				if (!buffer.IsValid() && !buffer.Create(4 * 1024 * 1024))
+					break;
+				return {static_cast<std::byte*>(buffer.GetHostPointer()), buffer.GetGPUPointer(),
+					&slot.last_use, buffer.GetSize()};
+			}
+			return {}; // Never stall the GS waiting for a free slot.
+		};
 	}
 	D3D12::GraphicsPipelineBuilder gpb;
 	AddUtilityVertexAttributes(gpb);
@@ -3210,6 +3335,9 @@ void GSDevice12::DestroyResources()
 	m_primid_image_setup_pipelines = {};
 	m_lighting_pipeline.reset();
 	m_sun_pipeline.reset();
+	m_cttr_projection.reset();
+	cttr::gpu::projectOnDevice = false;
+	cttr::gpu::acquireUpload = nullptr;
 	m_fxaa_pipeline.reset();
 	m_shadeboost_pipeline.reset();
 	m_imgui_pipeline.reset();
@@ -3224,6 +3352,14 @@ void GSDevice12::DestroyResources()
 
 	m_expand_index_buffer.reset();
 	m_expand_index_buffer_allocation.reset();
+	m_cttr_track.reset();
+	m_cttr_track_allocation.reset();
+	m_cttr_track_revision = 0;
+	for (auto& slot : m_cttr_uploads)
+	{
+		slot.storage.Destroy(false);
+		slot.last_use = 0;
+	}
 	m_texture_stream_buffer.Destroy(false);
 	m_pixel_constant_buffer.Destroy(false);
 	m_vertex_constant_buffer.Destroy(false);
@@ -3276,6 +3412,7 @@ const ID3DBlob* GSDevice12::GetTFXVertexShader(GSHWDrawConfig::VSSelector sel)
 	sm.AddMacro("VS_TME", sel.tme);
 	sm.AddMacro("VS_FST", sel.fst);
 	sm.AddMacro("VS_IIP", sel.iip);
+	sm.AddMacro("CTTR_LIFT", sel.cttr_lift);
 	sm.AddMacro("VS_EXPAND", static_cast<int>(sel.expand));
 
 	const char* entry_point = (sel.expand != GSHWDrawConfig::VSExpand::None) ? "vs_main_expand" : "vs_main";

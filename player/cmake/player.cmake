@@ -59,7 +59,7 @@ target_link_libraries(cttr_code PRIVATE cttr_core)
 # and the offline catalog have no access to the private device headers.
 set(services
     runtime/src/cop.cpp runtime/src/iso.cpp runtime/src/dmac.cpp runtime/src/hw.cpp
-    runtime/src/kernel.cpp runtime/src/memory.cpp runtime/src/watch.cpp runtime/src/os.cpp runtime/src/system.cpp runtime/src/vif.cpp
+    runtime/src/kernel.cpp runtime/src/memory.cpp runtime/src/watch.cpp runtime/src/os.cpp runtime/src/system.cpp runtime/src/saves.cpp runtime/src/vif.cpp
     runtime/src/gs/gif.cpp runtime/src/gs/gs.cpp runtime/src/gs/queue.cpp runtime/src/gs/raster.cpp
     runtime/src/ipu/idct.cpp runtime/src/ipu/ipu.cpp
     runtime/src/iop/cdvd.cpp runtime/src/iop/cdvdfsv.cpp runtime/src/iop/cpu.cpp runtime/src/iop/hw.cpp
@@ -69,6 +69,13 @@ add_executable(CTTR WIN32 MACOSX_BUNDLE ${services}
     host/main.cpp host/crash.cpp host/cpu_check.cpp host/window.cpp host/keymap.cpp
     host/quickmenu.cpp host/stretch.cpp host/switch_file.cpp host/start.cpp host/tracks.cpp
     runtime/src/vector_port.cpp)
+set(prompt_art "${ROOT}/native/kenney")
+set(prompt_data "${CMAKE_CURRENT_BINARY_DIR}/input_prompts.cpp")
+add_custom_command(OUTPUT "${prompt_data}"
+    COMMAND Python3::Interpreter "${prompt_art}/pack.py" "${prompt_data}"
+    DEPENDS "${prompt_art}/pack.py" "${prompt_art}/input-prompts.pak" VERBATIM)
+add_library(cttr_prompts STATIC "${prompt_data}" "${ROOT}/native/prompt_textures.cpp" "${ROOT}/native/control_cards.cpp")
+target_link_libraries(cttr_prompts PRIVATE cttr_config)
 add_library(cttr_execution OBJECT
     "${RECOMP}/boot.cpp" "${RECOMP}/program.cpp" "${RECOMP}/dispatch.cpp"
     "${RECOMP}/ee_decode.cpp" "${RECOMP}/ee_execute.cpp" "${RECOMP}/ee_interpreter.cpp"
@@ -84,6 +91,7 @@ if(CTTR_HARDWARE)
     target_compile_definitions(CTTR PRIVATE PS2_GS_PCSX2)
     ps2_link_pcsx2_gs(CTTR)
 endif()
+target_link_libraries(CTTR PRIVATE cttr_prompts)
 if(WIN32)
     target_link_options(CTTR PRIVATE -Wl,--stack,16777216)
     target_link_libraries(CTTR PRIVATE winmm ole32 shell32 version comdlg32 synchronization)

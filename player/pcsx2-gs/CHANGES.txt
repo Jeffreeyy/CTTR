@@ -66,7 +66,16 @@ Memory the original loses each time the renderer is opened and closed (changing 
   pcsx2/GS/GSState.cpp, GSState.h   ResetDrawBuffers frees the buffers it is about to make anew: 2.3 MB
 
 CTTR changes
+  GSDevice.h and the D3D12 tfx.fx vertex shader support per-draw integer lighting
+  for opaque vertices. GSDevice12 can project CTTR's world-space geometry into
+  sun and point-light maps, cache level geometry and reuse completed upload slots.
+  GSState checks the 24-bit depth override before querying the renderer per vertex.
+  For ordinary upscaled STQ/RGBA/XYZF2 triangle strips it checks fixed state and
+  worst-case buffer capacity once per packet. Clipping and index generation stay shared.
+  GSDevice12 uses three FIFO swap-chain buffers on 120-150 Hz displays and
+  can log DXGI presentation statistics for visible-window replay tests.
   GSState lays out CTTR movies, front-end scenery, overlays and HUD geometry before vertex tracing.
+  It moves the inactive menu sign outside wide views and masks the sliding shutters behind the frame.
   It scales the rear camera and its clip rectangle with the mirror frame and skips the half-resolution
   blur composite during vehicle clashes in the native renderer.
   GSRenderer and GSDevice resolve to the drawable aspect within the requested render dimensions,
@@ -74,6 +83,12 @@ CTTR changes
   The player only needs the settings for SLUS-21191. These come from bin/resources/GameIndex.yaml
   (GPL-3.0-or-later) and are applied in runtime/src/gs/pcsx2/profile.cpp. CTTR omits the multi-game
   database and the original import scripts.
+
+CTTR input prompts
+  GSState.cpp widens identified binding quads for alternate inputs.
+  Race-start button sprites stay with the centered status text in widescreen.
+  GSTextureCache.cpp recognizes CTTR's indexed button and control diagram textures and
+  updates their artwork when the active device, style or bindings change.
 
 Not from PCSX2
   VERSION.txt, this file and shaderc/ (four headers of https://github.com/google/shaderc v2026.2)

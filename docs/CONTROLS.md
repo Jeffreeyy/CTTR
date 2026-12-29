@@ -1,6 +1,6 @@
 # PC controls
 
-The player switches layouts automatically when it loads an on-foot level or a driving course. The defaults below apply to **CTTR.exe** and both Windows launchers. Commands using `play.ps1` are for a [source checkout](BUILDING.md).
+The player switches layouts automatically when it loads an on-foot level or a driving course, including split-screen races and arenas. The defaults below apply to **CTTR.exe** and both Windows launchers. Commands using `play.ps1` are for a [source checkout](BUILDING.md).
 
 | Input | Platforming | Racing |
 | --- | --- | --- |
@@ -25,7 +25,11 @@ The player switches layouts automatically when it loads an on-foot level or a dr
 
 In the original front end, scroll or use the arrow keys to select a row. Enter or left click confirms. Backspace or right click goes back. On the main pause screen, right click, Backspace or Start resumes play. On the recognized seven-row US pause menu, click a row directly. Disabled rows and clicks outside the menu do nothing.
 
-The last active device determines the prompts. Mouse movement, clicks, the wheel, keyboard presses, controller buttons, both sticks and triggers count. Small stick movements near the center are ignored. Direct3D 12 and Vulkan replace recognized button sprites in menus, gameplay and tutorial text. The interaction marker above a park vendor follows the on-foot Interact binding, which defaults to E. Prompts inside movies or artwork stay as drawn. The title screen shows the active Start binding in its original animated text. The classic renderer uses the game’s own text widgets for key names, including short prompts where space allows.
+Choose **Settings → Input → Icon style** to switch between **Filled** (default) and **Outline**. The preview changes as soon as you adjust it. Close Settings to save your choice. Both styles use [Kenney Input Prompts](https://kenney.nl/assets/input-prompts). Some drawings, including stick motion, have one version shared by both styles.
+
+**OR** means either input works on its own. For example, left click or F triggers a spin. Long lists of alternatives continue on another line. A single arrow between buttons shows the order of a move, such as **Space → Ctrl** for a belly flop. The arrows beside steering keys point in the direction each key turns the car.
+
+The last active device determines the prompts. Mouse movement, clicks, the wheel, keyboard presses, controller buttons, both sticks and triggers count. Small stick movements near the center are ignored. The title screen, menus, tutorial buttons and park markers follow your bindings. For example, the marker above a vendor shows your on-foot Interact binding, which defaults to E. **Extras → Controller** shows the on-foot, driver and gunner layouts. Prerecorded video stays unchanged.
 
 **F3** releases the pointer and disables gameplay clicks. Press F3 again to resume. Opening the player menu or switching away releases mouse capture and clears pending motion.
 
@@ -46,7 +50,7 @@ Use `./play.ps1 -Controls Legacy` to use the previous keys.ini layout. A pre-exi
 
 ## Controller settings
 
-The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. Local multiplayer still needs end-to-end testing.
+The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The two-player lobby shows each player's own Join, name and Ready buttons. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. The US game still showed two join slots when tested with four virtual pads.
 
 Under **Settings → Input**, choose the player, then **Controller bindings**. Select an action and press the new button or trigger on that player’s controller. The previous button takes over the displaced action. Esc, right click or Guide cancels capture. **Restore defaults** resets that player’s button assignments. **Controller tuning** adjusts stick dead zones, sensitivity, Y inversion, trigger threshold and vibration.
 
@@ -57,14 +61,26 @@ Press **Esc** or **Start** during play and select **Settings** on the original p
 - **Graphics** controls HUD size and post-processing on the native renderer. Edge smoothing, subpixel AA, sharpening and color grading are saved for the launch preset’s starting combination of effects. The classic renderer offers its picture and text filters.
 - **Display** shows the current render resolution and controls fullscreen. On native builds, adjust VSync and frame rate here. Choose **Uncapped** for extra interpolated frames during gameplay. With no explicit frame rate choice, VSync enables uncapped interpolation up to the monitor’s refresh rate. Choosing **60 FPS** keeps the cap. The game and audio clocks keep their original pace.
 - **Audio** adjusts master volume. **Game sound settings** leads to the game’s dialogue, music and sound effects mixer.
-- **Accessibility** controls high contrast, pause on focus loss and controller icon style. If pause on focus loss is enabled, the game waits until you return to its window. **Game preferences** leads to the original gameplay, camera and HUD options.
-- **Input** opens the keyboard, mouse and controller binding editors and controller tuning. Navigation inside Settings uses physical controller positions even after a gameplay remap.
+- **Accessibility** controls high contrast, pause on focus loss and the controller family used for prompts. If pause on focus loss is enabled, the game waits until you return to its window. **Game preferences** leads to the original gameplay, camera and HUD options.
+- **Input** changes icon style, keyboard, mouse and controller bindings, and controller tuning. Navigation inside Settings uses the original SDL buttons even after a gameplay remap.
 
 The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#accelerated-windows-build) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
 
 The player stores volume, accessibility, HUD size, display choices and controller mappings and tuning in `preferences.txt` under your profile when the menu closes. The scripts use `local/preferences.txt` for all PC slots. An explicit `-HudPercent` takes precedence for that session. An external controller file takes precedence over saved gamepad settings. With one loaded, controller edits last until the file reloads or the game exits.
 
-**Controller icons → Auto** follows the SDL controller type. You can also choose Xbox, PlayStation, Nintendo or generic button positions. This option changes controller artwork only. Keyboard and mouse input still switches the prompts back automatically.
+**Settings → Accessibility → Pad icons** defaults to **Auto**. The player checks SDL's controller type, name and hardware IDs. Choose a family manually if Steam Input or an adapter hides the model. Keyboard and mouse prompts still switch automatically.
+
+| Family | Available artwork |
+| --- | --- |
+| Microsoft | Xbox, Xbox 360 |
+| Sony | PS2 / PS3, PS4, PS5 |
+| Nintendo | Switch, Switch 2, Joy-Con L or R, GameCube, Wii Classic, Wii U, Wii Remote with Nunchuk |
+| Valve | Steam Deck, Steam Controller, Steam Controller 2, Steam Frame |
+| Other | Meta Quest, Playdate, generic face-button positions |
+
+These are artwork choices for devices exposed as SDL gamepads. They do not install drivers or change assignments. Recognized Nintendo pads use SDL's button-label setting. Choosing Nintendo artwork for an Xbox-style adapter uses the corresponding physical positions. A crossed-out circle means an action is unbound or the selected device lacks that control. Uncommon keys use a labeled keycap.
+
+Quest and Steam Frame artwork assumes a pair mapped as one SDL gamepad. Quest uses A/B/X/Y, both sticks and triggers, grips as shoulder buttons, Menu as Start and Meta as Guide. The player has no input mapping for touch gestures or native VR hand tracking.
 
 ## Customize a layout
 

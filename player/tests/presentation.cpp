@@ -102,8 +102,58 @@ static void menuPacing() {
     assert(!cttr::waitForMenuField(c,ram) && field==118);
 }
 
+static void mouseOrbit() {
+    using namespace cttr;
+    auto pose=[](float angle) {
+        Pose p{};
+        p.up={0,1,0};
+        p.forward={std::sin(angle),0,std::cos(angle)};
+        p.right=p.up.cross(p.forward);
+        p.eye=Vec{5,3,-4}-p.forward*12;
+        p.fx=1.42f;
+        p.fy=2;
+        std::strcpy(p.level,"onfoot_midway");
+        p.mouseCamera=7;
+        p.mousePan=true;
+        return p;
+    };
+    for (float direction:{1.f,-1.f}) {
+        // A fast turn crossing the yaw wrap. The orbital path keeps a
+        // fixed distance to the player even when the eye moves >8 units.
+        const auto a=pose(direction*2.9f);
+        auto b=pose(direction*3.86f);
+        auto arc=OrbitArc::fit(a,b);
+        assert(std::abs(arc.radius-12)<.0001f);
+        for (int i=0;i<=5;++i) {
+            const float t=i/5.f;
+            Pose sample{};
+            arc.sample(sample,a,b,t);
+            const auto ideal=pose(direction*(2.9f+.96f*t));
+            const auto error=ideal.eye-sample.eye;
+            assert(error.dot(error)<1e-8f && sample.forward.dot(ideal.forward)>.99999f);
+            assert(sample.right.cross(sample.up).dot(sample.forward)>.99999f);
+        }
+        b.mousePan=false;
+        assert(!OrbitArc::fit(a,b).radius);
+        b.mousePan=true;
+        ++b.mouseCamera;
+        assert(!OrbitArc::fit(a,b).radius);
+        --b.mouseCamera;
+        b.eye.y+=8;
+        assert(!OrbitArc::fit(a,b).radius);
+        b=pose(direction*3.86f);
+        b.fx*=1.3f;
+        assert(!OrbitArc::fit(a,b).radius);
+        b=pose(direction*3.86f);
+        std::strcpy(b.level,"onfoot_elsewhere");
+        assert(!OrbitArc::fit(a,b).radius);
+        assert(!OrbitArc::fit(a,pose(direction*5.7f)).radius);
+    }
+}
+
 int main() {
     using namespace cttr;
+    mouseOrbit();
     menuPacing();
     clashPass();
     assert(view().width > 0);
@@ -135,6 +185,39 @@ int main() {
     display::Budget budget;
     using namespace std::chrono;
     auto now = display::Budget::Clock::now();
+    // At 59.94 fields/s, 30,000 pictures last 1001 seconds. Include
+    // fractional refresh slots and both directions of audio steering.
+    for (int hz : {120,144,150}) {
+        display::ParkCadence cadence;
+        auto start=now, last=now;
+        int frames=0;
+        for (int i=0;i<30000;++i) {
+            const int us=i%3==0 ? 16684 : 16683;
+            const int n=cadence.plan(hz,start,us);
+            assert(n>=4 && n<=6);
+            for (int j=1;j<=n;++j) {
+                auto at=cadence.target(j);
+                if (frames) assert(std::abs(duration_cast<nanoseconds>(at-last-cadence.interval).count())<10);
+                last=at;
+                ++frames;
+            }
+            start+=microseconds(2*us);
+        }
+        assert(frames==1001*hz);
+        assert(cadence.plan(60,start,16683)==0 && !cadence.carry);
+    }
+    display::ParkCadence park;
+    assert(!park.plan(0,now,16683));
+    assert(park.plan(144,now,16520)==4);
+    assert(park.plan(144,park.next,16800)==5);
+    assert(park.plan(144,park.next+milliseconds(12),16683)==4);
+    assert(!park.plan(144,park.next+milliseconds(30),16683));
+    assert(park.plan(144,now+seconds(1),16683)==4);
+    assert(park.plan(144,park.next,16683,3)==3);
+    assert(park.target(3)<park.next && park.target(3)-park.target(2)>milliseconds(11));
+    assert(park.plan(144,park.next,16683,4)==4);
+    assert(!park.plan(144,park.next,16683,2));
+    assert(park.plan(144,now+seconds(2),16683,6)==4);
     display::periodUs = 16520;
     budget.begin(now);
     assert(budget.remaining(now) > 16.51 && budget.remaining(now) < 16.53);
@@ -181,6 +264,30 @@ int main() {
     assert(budget.subdivisions(16.,false)==2);
     assert(budget.subdivisions(16.,false,60)==1);
     assert(budget.subdivisions(6.,false)==1);
+
+    // Busy park views can fit one draw after matching, then two on
+    // the following field. Space all three without moving the endpoint.
+    budget.reset();
+    budget.cost=7.5;
+    budget.begin(now);
+    assert(!budget.useThirds(144));
+    assert(budget.subdivisions(10.,true,144)==1);
+    budget.begin(budget.deadline);
+    assert(budget.subdivisions(16.,false,144)==2);
+    budget.observe(7.5);
+    assert(budget.useThirds(144) && budget.useThirds(0));
+    assert(!budget.useThirds(60) && !budget.useThirds(75));
+    now=budget.deadline;
+    budget.begin(now);
+    const auto first=budget.third(false);
+    budget.begin(first,true);
+    const auto second=budget.third(true);
+    assert(first-now==microseconds(11122));
+    assert(second-first==first-now && budget.deadline-second==first-now);
+    budget.cost=5.;
+    assert(!budget.useThirds(144));
+    budget.cost=11.;
+    assert(!budget.useThirds(144));
 
     // FIFO limits only extra presents. Fractional refresh rates relative
     // to the guest must not round down to the next multiple of 60.

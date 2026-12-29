@@ -1,25 +1,18 @@
 #pragma once
 #include "effects.hpp"
 #include <algorithm>
+#include <array>
 #include <vector>
 
 namespace cttr::render {
-// Only the separate race shadow volume has this combination of untextured
-// flat triangles, strict depth test, additive mask and paired winding colors.
+// Both on-foot and race volumes use flat, untextured triangles with
+// a strict depth test and paired winding colors.
 inline bool shadowVolume(const GSHWDrawConfig& cmd) {
     if (!cmd.rt || !cmd.ds || cmd.tex || cmd.depth.zwe || cmd.depth.ztst != 3 ||
         cmd.ps.tfx != 4 || cmd.vs.iip || cmd.nverts < 6 || !cmd.verts ||
         cmd.rt->GetFormat() != GSTexture::Format::Color ||
         cmd.topology != GSHWDrawConfig::Topology::Triangle) return false;
-    bool front=false, back=false;
-    for (unsigned i=0; i<cmd.nverts; ++i) {
-        const auto& c=cmd.verts[i].RGBAQ;
-        if (c.Q!=1.f || c.A!=0 || c.R!=c.G || c.R!=c.B) return false;
-        if (c.R==255) front=true;
-        else if (c.R==8) back=true;
-        else return false;
-    }
-    return front && back;
+    return world::volumeColors(cmd.verts,cmd.nverts);
 }
 
 // CTTR thresholds its volume mask during composition. Capture the small
@@ -138,15 +131,31 @@ inline void shadeWorld(const GSHWDrawConfig& cmd, std::vector<GSVertex>& vertice
 // Lift midtone irradiance on modulated, opaque world geometry. Keep black,
 // neutral modulation (128), overbright colors, and alpha completely intact.
 inline void drawLit(GSDevice& device, GSHWDrawConfig& cmd) {
+    // Keep the GS vertex stream intact. The D3D12 vertex shader can do
+    // the integer lift when no CPU light pass needs the resulting bytes.
+    if (!pipeline.active.count && (!worldMode() || gpu::enabled()) &&
+        device.GetRenderAPI()==RenderAPI::D3D12) {
+        cmd.vs.cttr_lift=effects().lighting;
+        device.RenderHW(cmd);
+        cmd.vs.cttr_lift=0;
+        return;
+    }
     static thread_local std::vector<GSVertex> vertices;
     const auto* original=cmd.verts;
     vertices.assign(original,original+cmd.nverts);
-    auto lift=[](unsigned c) { return c>=128 ? c : c + (c*(128-c)+384)/768; };
-    for (auto& vertex : vertices) {
-        auto& c=vertex.RGBAQ;
-        if (effects().lighting) { c.R=lift(c.R); c.G=lift(c.G); c.B=lift(c.B); }
-        if (pipeline.active.count) illuminate(cmd,vertex);
+    if (effects().lighting) {
+        static constexpr auto lift=[] {
+            std::array<unsigned char,256> table{};
+            for (unsigned c=0;c<256;c++) table[c]=c>=128 ? c : c + (c*(128-c)+384)/768;
+            return table;
+        }();
+        for (auto& vertex : vertices) {
+            auto& c=vertex.RGBAQ;
+            c.R=lift[c.R]; c.G=lift[c.G]; c.B=lift[c.B];
+        }
     }
+    if (pipeline.active.count)
+        for (auto& vertex:vertices) illuminate(cmd,vertex);
     if (worldMode() && !gpu::enabled()) shadeWorld(cmd,vertices);
     cmd.verts=vertices.data();
     device.RenderHW(cmd);

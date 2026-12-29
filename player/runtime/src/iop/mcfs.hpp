@@ -1,7 +1,5 @@
 #pragma once
-// Files on a PS2 memory card image, read the way the card's own file system lays them out: the superblock, the allocation table
-// (FAT) reached through the indirect FAT, folders of 512-byte entries and the cluster chains of files. Read only. The runtime uses it
-// where it has to read a card itself rather than leave that to a game's card driver: a program or an IOP image that starts from a card.
+// Read-only source for importing legacy progress on the first launch.
 // The format references are in mcfs.cpp.
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +21,7 @@ struct Entry {
 
 // A card image as a ".ps2" file holds it: pages of 512 data bytes each followed by its 16 spare bytes (ECC), or the data bytes alone
 // (a raw dump without the spare area); the superblock's geometry and the image's size tell which. The bytes are not copied: they must
-// stay in place, unchanged, while the Card is used. The spare bytes are not looked at (the card loader checks the ECC of every page).
+// stay in place, unchanged, while the Card is used. Spare bytes are ignored.
 class Card {
 public:
     Card(const std::uint8_t *data, std::size_t size);

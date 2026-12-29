@@ -1,5 +1,5 @@
 #include "dmac.hpp"
-#include "native/slot_ui.hpp"
+#include "saves.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
 #include "vu_micro.hpp"
@@ -98,7 +98,6 @@ bool vblank_tick();
 void service();
 void finish();
 void on_present(const gs::DisplayRegs &regs);
-std::string card_note(const std::filesystem::path &state_file);
 }
 
 namespace {
@@ -242,9 +241,6 @@ void latch_pads() {
         apply = g_pad_dirty;
         g_pad_dirty = 0;
     }
-    static const bool slot_mode = os::env("CTTR_SLOT_UI") == "1";
-    static cttr::SlotStartup startup;
-    if (slot_mode) startup.update(g_ram, g_frames, pads[0].buttons, apply);
     quick::pads_hook(pads, apply);
     for (int p = 0; p < pad_count(); ++p) {
         if (!(apply & (1u << p))) continue;
@@ -399,7 +395,6 @@ void vblank() {
     path1_vblank_fence();
     if (g_options.on_vblank) g_options.on_vblank();
     path1_vblank_hand_on();
-    iop::sio2::flush_cards();
     if (g_options.trace_iop_modules && g_frames % 25 == 0) std::fprintf(stderr, "[frame] %llu prims %llu\n", static_cast<unsigned long long>(g_frames), static_cast<unsigned long long>(gs::primitives_drawn()));
     if (!g_options.frames_dir.empty() && frame_capture_requested(g_frames)) dump_frame();
     hw::vblank_start();
@@ -514,7 +509,7 @@ std::uint32_t video_scale() { return g_video_scale.load(std::memory_order_relaxe
 namespace {
 
 constexpr char kStateMagic[8] = {'P', 'S', '2', 'S', 'T', 'A', 'T', 'E'};
-constexpr std::uint32_t kStateVersion = 13;
+constexpr std::uint32_t kStateVersion = 14;
 
 std::function<void()> event_action(int id, std::uint64_t at) {
     if (id == hw::kEventVblank) return vblank;
@@ -588,6 +583,7 @@ void machine_state(state::Stream &s) {
     // 11 preserves a VU0 program waiting for a VI write from the EE.
     // 12 adds the four host pads and the selected slot of the multitap (sio2.cpp); an older state has two pads and no slot.
     // 13 adds the HLE RPC calls that wait for their server's IOP thread (sif.cpp, g_hle_waiting); an older state has none.
+    // 14 replaces the old peripheral cursor with any pending save transaction.
     if (version != kStateVersion && !(s.loading() && (version >= 4 && version < kStateVersion))) throw std::runtime_error("state file from another version");
     s.set_version(version);
     s.tag("ee");
@@ -621,6 +617,7 @@ void machine_state(state::Stream &s) {
     gif::state(s);
     iop::state(s);
     sif::state(s);
+    saves::transfer_state(s);
     s.tag("end");
     if (s.loading()) refresh_code();
 }
@@ -667,7 +664,6 @@ bool load_state(const std::string &path) {
     }
     const std::vector<std::uint8_t> data{std::istreambuf_iterator<char>(in), {}};
     if (!load_state(data.data(), data.size())) return false;
-    quick::card_note(os::path(path));  // a state made by a quick key has a copy of its memory card beside it; says so if the card differs
     return true;
 }
 
@@ -681,7 +677,6 @@ bool vblank_tick() { return false; }
 void service() {}
 void finish() {}
 void on_present(const gs::DisplayRegs &) {}
-std::string card_note(const std::filesystem::path &) { return {}; }
 }
 bool replay_begin() { return false; }
 bool replay_active() { return false; }

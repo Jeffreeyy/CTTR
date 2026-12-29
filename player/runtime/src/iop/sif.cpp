@@ -1,4 +1,5 @@
 #include "sif.hpp"
+#include "saves.hpp"
 
 #include "../hw.hpp"
 #include "iop.hpp"
@@ -625,6 +626,15 @@ void call(const std::uint8_t *packet) {
         const std::uint8_t *source = iop::ram_ptr(s.buf);
         request.data.assign(source, source + size);
     }
+    // Older quick saves already bound the original endpoint. Route the
+    // packet they copied to IOP memory to the same PC service as a new boot.
+    if (s.sid == saves::service) {
+        const auto recv = c.recv & (kRamSize-1);
+        saves::request(c.rpc_number, request.data, {g_ram+recv, std::min(c.recv_size,kRamSize-recv)});
+        g_hle_replies.push_back(c);
+        iop::kernel::schedule(iop::kernel::now() + iop::kernel::usec_to_cycles(kHleReplyUsec), iop::kernel::Job{iop::kernel::kJobSifReply});
+        return;
+    }
     g_requests[s.queue].push_back(std::move(request));
     deliver_request(s.queue);
 }
@@ -903,7 +913,7 @@ void finish_request(iop::Cpu &c, iop::kernel::Thread &t) {
     g_held_calls.erase(it);
     const std::uint32_t result = c.r[2];
     if (iop::kernel::g_trace_modules && result && call.recv_size >= 4) {
-        // --trace-iop: the first words the server answers with (the memory card's results are what a save is judged by)
+        // --trace-iop: the first words the server answers with
         std::fprintf(stderr, "[sif] reply server 0x%08X fn %u:", server_id_of_endpoint(call.server_data), call.rpc_number);
         for (std::uint32_t i = 0; i < std::min<std::uint32_t>(4, call.recv_size / 4); ++i)
             std::fprintf(stderr, " %08X", iop::read32(result + 4 * i));
@@ -1483,13 +1493,28 @@ bool load_ee_elf(std::uint32_t args, std::uint32_t ret, std::uint32_t ret_size) 
     return finish(0, nullptr);
 }
 
+bool save_request(std::uint32_t method, std::uint32_t args, std::uint32_t size,
+                  std::uint32_t ret, std::uint32_t ret_size) {
+    args &= kRamSize-1;
+    saves::request(method, {g_ram+args, std::min(size,kRamSize-args)}, {g_ram+ret, std::min(ret_size,kRamSize-ret)});
+    return true;
+}
+
 void install_servers() {
+    register_hle_server(saves::service, save_request);
     register_hle_server(0x80000006u, [](std::uint32_t method, std::uint32_t args, std::uint32_t, std::uint32_t ret, std::uint32_t ret_size) {
         if (method == 0x01) return load_ee_elf(args, ret, ret_size);
         if (method == 0x00) {
             const std::string path = ee_text(args + 8);
             const std::uint32_t arg_len = ee_read<std::uint32_t>(args);
             const std::string margs = ee_bytes(args + 8 + 252, std::min<std::uint32_t>(arg_len, 252));
+            // The desktop file service replaces both disc drivers.
+            if (path.ends_with("\\MCMAN.IRX;1") || path.ends_with("\\MCSERV.IRX;1")) {
+                if (ret>kRamSize-8 || ret_size<8) return true;
+                store(g_ram+ret, path.ends_with("\\MCMAN.IRX;1") ? 0x7001u : 0x7002u);
+                store(g_ram+ret+4,0u);
+                return true;
+            }
             std::fprintf(stderr, "[loadfile] %s\n", path.c_str());
             const std::int32_t id = iop::load_module(path, margs, [ret](int module, int result) {
                 store<std::int32_t>(g_ram + ret, module);
@@ -1994,6 +2019,12 @@ void state(cttr::machine::state::Stream &s) {
         for (auto &[id, server] : servers) {
             if (s.version() < 7) server.sid = id;
             if (!server.hle) continue;
+            if (id == saves::service) {
+                // A previous F8 may have restored a guest endpoint.
+                server.invoke = save_request;
+                server.thread = id;
+                continue;
+            }
             const auto it = g_servers.find(id);
             if (it == g_servers.end() || !it->second.hle) throw std::runtime_error("an HLE RPC server is missing");
             server.invoke = it->second.invoke;

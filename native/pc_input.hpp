@@ -10,11 +10,14 @@
 #include <string_view>
 
 namespace cttr::input {
-enum class Mode { menus, foot, race };
+enum class Mode { menus, foot, race, splitRace };
 inline std::atomic<Mode> current{Mode::menus};
+inline bool driving(Mode mode) {return mode==Mode::race || mode==Mode::splitRace;}
 
 inline Mode levelMode(std::string_view name) {
     if (name.starts_with("onfoot_")) return Mode::foot;
+    if (name=="bonus1_arena" || name=="fairy_A_arena" || name=="fairy_B_arena" ||
+        name=="fairy_a_arena" || name=="fairy_b_arena") return Mode::race;
     for (auto theme:{"adventure","dino","egypt","fairy","solar"}) {
         if (!name.starts_with(theme)) continue;
         auto id=name.substr(std::strlen(theme));
@@ -26,13 +29,18 @@ inline Mode levelMode(std::string_view name) {
 // SLUS_211.91 keeps the active archive's track entry in the level directory.
 // Only the EE thread reads guest data. Publish a value, never a guest address.
 inline Mode classify(const unsigned char* text) {
-    constexpr std::string_view prefix="art/levels/", tail="/track_english.p3d";
+    constexpr std::string_view prefix="art/levels/";
     if (std::memcmp(text,prefix.data(),prefix.size())) return Mode::menus;
     std::string_view name(reinterpret_cast<const char*>(text)+prefix.size(),52);
     const auto slash=name.find('/');
-    if (slash==name.npos || !name.substr(slash).starts_with(tail)) return Mode::menus;
-    name=name.substr(0,slash);
-    return levelMode(name);
+    if (slash==name.npos) return Mode::menus;
+    const auto file=name.substr(slash);
+    const auto mode=levelMode(name.substr(0,slash));
+    if (file.starts_with("/track_english.p3d")) return mode;
+    // Split-screen archives use lighter track meshes. They share the
+    // driving controls, but position both players' HUDs on one canvas.
+    if (mode==Mode::race && file.starts_with("/track_english_low_poly.p3d")) return Mode::splitRace;
+    return Mode::menus;
 }
 struct Level {
     unsigned offset=0,wait=0;
@@ -130,7 +138,7 @@ inline void update(const unsigned char* ram,bool interactive) {
     const Mode mode=level.read(ram);
     current.store(mode,std::memory_order_relaxed);
     if (!enabled) return;
-    const bool gunner=mode==Mode::race && playerRaceState(ram).gunner;
+    const bool gunner=driving(mode) && playerRaceState(ram).gunner;
     if (!gunner) turretMouse.release();
     gunnerActive.store(gunner,std::memory_order_relaxed);
 }

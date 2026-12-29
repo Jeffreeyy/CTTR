@@ -1,4 +1,4 @@
-"""Learn VU programs from the player's own headless boot, using a scratch card."""
+"""Learn VU programs from the player's own headless boot in a temporary profile."""
 from argparse import ArgumentParser
 import os
 from pathlib import Path

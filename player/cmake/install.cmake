@@ -1,4 +1,5 @@
 install(FILES PLAY.txt DESTINATION .)
+install(FILES "${ROOT}/native/kenney/License.txt" DESTINATION licenses/Kenney)
 install(FILES "${ROOT}/LICENSE" LICENSE-MIT.txt NOTICE.txt ORIGINS.md DESTINATION licenses)
 install(FILES runtime/src/ipu/NOTICE DESTINATION licenses/runtime/src/ipu)
 install(FILES "${sdl2_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses/SDL2)
@@ -29,4 +30,6 @@ if(CTTR_HARDWARE)
         install(FILES pcsx2-gs/shaderc/LICENSE "${cttr_shaderc_SOURCE_DIR}/Silk.NET.Shaderc.Native.nuspec"
             DESTINATION licenses/shaderc-runtime)
     endif()
+else()
+    install(FILES pcsx2-gs/3rdparty/include/xxhash.h DESTINATION licenses/xxhash)
 endif()

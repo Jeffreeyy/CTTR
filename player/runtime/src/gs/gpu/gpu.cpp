@@ -1,4 +1,6 @@
 #include "gpu.hpp"
+#include "../raster.hpp"
+#include "native/prompt_textures.hpp"
 #include "hwdraw.hpp"
 #include "overlay.hpp"
 #include "setup.hpp"
@@ -72,7 +74,16 @@ static_assert(kKindMask == tiles::kKindMask, "the tile lists (tiles.cpp) read th
 constexpr std::uint32_t kSetupWords = 40;  // 25 fields, then the texture, frame and depth formats as the shader needs them (fmt_words)
 constexpr std::uint32_t kMipWords = 8;     // the mipmap words of a setup, in a table beside the setups (Batch::mips, make_mip)
 constexpr std::uint32_t kDecodedWords = 4u << 20;
-constexpr std::uint32_t kDecodedOverrideWords = 28u << 20;  // allocated in g_decoded only when PS2_TEX_OVERRIDES is enabled
+// Reserve stable slots after the transient decodes, independent of the
+// optional PNG override ring. A layout change updates only visible slots.
+constexpr std::uint32_t prompt_offset(int id) {
+    std::uint32_t offset=0;
+    for (int i=0;i<id;++i) offset+=glyph::textureWidth(i)*glyph::textureHeight(i);
+    return offset;
+}
+constexpr std::uint32_t kPromptWords = prompt_offset(glyph::textureCount);
+constexpr std::uint32_t kDecodedOverrideWords = (28u << 20) - kPromptWords;
+std::array<unsigned,glyph::textureCount> g_prompt_versions{};
 constexpr std::uint32_t kDecodePrims = 64;
 
 
@@ -2780,7 +2791,7 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
         for (auto &kv : g_tex_index) kv.second.cached_dec = 0xFFFFFFFFu;
         if (word_count > kDecodedOverrideWords) return 0xFFFFFFFFu;
     }
-    const std::uint32_t dec_offset = kCachedWords + kDecodedWords + g_override_used;
+    const std::uint32_t dec_offset = kCachedWords + kDecodedWords + kPromptWords + g_override_used;
     g_override_used += word_count;
     wgpuQueueWriteBuffer(g_queue, g_decoded, static_cast<std::uint64_t>(dec_offset) * 4, words.data(), static_cast<std::uint64_t>(word_count) * 4);
     e.cached_dec = dec_offset | (hd_shift << 28);
@@ -2788,6 +2799,31 @@ std::uint32_t resolve_tex_override(const std::uint32_t *w, std::uint32_t base_w,
     std::fprintf(stderr, "[gpu] loaded live %ux .png texture override: %s (%ux%u)\n", 1u << hd_shift, e.active_path.c_str(), png_w, png_h);
     return e.cached_dec;
 }
+
+int prompt_id(const std::uint32_t* w) {
+    if (!(w[0]&2u) || w[14]!=PSMT8 || g_state_vram_1x.size()<kMemorySize) return -1;
+    return raster::prompt_button(g_state_vram_1x.data(),w[12],w[13],w[15]&255u,w[15]>>8);
+}
+
+struct PromptUpload {
+    std::uint32_t offset;
+    int id;
+    int GetRect() const { return 0; }
+    bool Update(int,const void* source,int pitch) {
+        // The compound prompt is a 64x32 source. The shader supports
+        // uniform HD scales, so upload it at 128x64 instead of 128x128.
+        std::vector<std::uint32_t> packed;
+        if (id==glyph::flop) {
+            packed.resize(128*64);
+            for (int y=0;y<64;y++)
+                std::copy_n(static_cast<const std::uint32_t*>(source)+256*y,128,packed.data()+128*y);
+            source=packed.data();
+        }
+        const unsigned rows=id==glyph::flop?64:glyph::textureHeight(id);
+        wgpuQueueWriteBuffer(g_queue,g_decoded,std::uint64_t(offset)*4,source,rows*pitch);
+        return true;
+    }
+};
 
 struct Decode {
     // offset is the destination start in g_decoded for row v0; raster indexes with w[24] = offset - (v0 << tw).
@@ -2896,6 +2932,15 @@ void plan_decodes(std::uint32_t prims) {
                 }
             }
         }
+    }
+    for (std::uint32_t i=0;i<setups;++i) {
+        auto* w=b.setups.data()+i*kSetupWords;
+        const int id=prompt_id(w);
+        if (id<0 || self_only(i)) continue;
+        PromptUpload upload{kCachedWords+kDecodedWords+prompt_offset(id),id};
+        glyph::update(&upload,id,g_prompt_versions[id]);
+        const unsigned shift=std::countr_zero(unsigned(glyph::textureWidth(id)))-(w[15]&255u);
+        w[24]=upload.offset|(shift<<28);
     }
     if (!g_decode) return;
     const bool big = prims > kDecodePrims, cache = g_dec_on && !hw::enabled();
@@ -3640,7 +3685,7 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
             if (g_tex_index.find(upload_key) != g_tex_index.end()) note_tex_upload_key(im.dbp, upload_key);
         }
         if (upload_changed) {
-            if (g_tex_dump_enabled) {
+            if (g_tex_dump_enabled || im.dpsm==PSMT8 || im.dpsm==PSMCT32) {
                 copy_upload_to_vram_1x(im, bytes, n, pixels, lead_bits);
             } else if (source != 0) {
                 if (g_pending_vram_copies.size() >= 4096) flush_pending_vram_copies();
@@ -3662,6 +3707,10 @@ std::uint64_t queue_upload(const std::uint8_t *bytes, std::size_t size, std::uin
             }
         }
     vram_copy_done:;
+    } else if (upload_changed && (im.dpsm==PSMT8 || im.dpsm==PSMCT32)) {
+        // The game uploads indexed sprites either directly or in the
+        // pre-swizzled 32-bit transfer format. No GPU readback needed.
+        copy_upload_to_vram_1x(im,bytes,n,pixels,lead_bits);
     }
     if (g_live) hw::pal_upload(im.dbp, im.dbw, im.dpsm, im.dsax, im.dsay, im.rrw, im.done, pixels, static_cast<std::uint32_t>(lead_bits), im.bpp, bytes, size, pal_range_of_upload.lo, pal_range_of_upload.hi);
     if (hwcache::g_on)  // after queue_pre: a batch that reads this memory was flushed by it and saw the old numbers
@@ -5395,8 +5444,9 @@ static void make_memory() {
     g_clut = make_buffer(static_cast<std::uint64_t>(kClutSlots) * kClutEntries * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc | WGPUBufferUsage_CopyDst);
     g_scratch = make_buffer((static_cast<std::uint64_t>(g_copy_words) + 2ull * g_field_words) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc);
     g_cache = make_buffer(static_cast<std::uint64_t>(kCacheWords) * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
-    const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
-    g_decoded = make_buffer(decoded_words * 4, WGPUBufferUsage_Storage | (g_tex_overrides_enabled ? WGPUBufferUsage_CopyDst : 0));  // the kept textures, then this submit's pictures (plus override space only when PS2_TEX_OVERRIDES is on)
+    const std::uint64_t decoded_words = static_cast<std::uint64_t>(kCachedWords) + kDecodedWords + kPromptWords + (g_tex_overrides_enabled ? kDecodedOverrideWords : 0);
+    g_decoded = make_buffer(decoded_words * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst);
+    g_prompt_versions.fill(0);
     g_readback = make_buffer(static_cast<std::uint64_t>(g_copy_words) * 4, WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst);
 }
 
@@ -5805,6 +5855,14 @@ void draw(const State &st, const Vertex *v, int count) {
     }
     const std::uint32_t *setup = cache.setup;
     const std::uint32_t flags = cache.flags;
+    Vertex adjusted[3];
+    if (glyph::wide.load(std::memory_order_relaxed) && count>0 && count<=3 && setup[15]==0x505u) {
+        if (const int id=prompt_id(setup);id>=0) {
+            std::copy_n(v,count,adjusted);
+            glyph::widen(id,count,[&](unsigned i)->auto&{return adjusted[i].x;});
+            v=adjusted;
+        }
+    }
     const bool fst = flags & 16u, iip = flags & 1u;
     const int ofx = static_cast<int>(c.xyoffset & 0xFFFFu), ofy = static_cast<int>((c.xyoffset >> 32) & 0xFFFFu);
     const int scax0 = static_cast<int>(setup[10] & 0xFFFFu), scax1 = static_cast<int>(setup[10] >> 16);
@@ -6254,7 +6312,7 @@ void draw_strip(const State &st, const Vertex *v, int verts, std::uint64_t draw_
         for (int i = start; i <= verts - 3; ++i)
             if ((draw_mask >> i) & 1ull) draw(st, v + i, 3);
     };
-    if (g_live || stat::g_on || (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) ||
+    if (glyph::wide.load(std::memory_order_relaxed) || g_live || stat::g_on || (g_batch_log_frame > 1 && frame_count() == g_batch_log_frame) ||
         g_exact.pending_valid || g_exact.state == 1) [[unlikely]] {
         fallback(0);
         return;
@@ -6797,7 +6855,7 @@ void write_state(const std::vector<std::uint32_t> &vram, std::uint32_t scale, co
     dec_reset();  // memory and palette are new: nothing kept is valid
     const std::size_t words = kMemorySize / 4;
     const std::uint32_t from = scale * scale, to = g_scale * g_scale;
-    if ((g_tex_overrides_enabled || g_tex_dump_enabled) && from > 0 && vram.size() >= words * from) {
+    if (from > 0 && vram.size() >= words * from) {
         std::memset(g_dbp_tex_key, 0, sizeof g_dbp_tex_key);
         std::memset(g_dbp_whole_upload, 0, sizeof g_dbp_whole_upload);
         g_pending_vram_copies.clear();

@@ -69,9 +69,12 @@ inline Word vu_max(Word a, Word b) { return order_key(a) >= order_key(b) ? a : b
 inline Word vu_min(Word a, Word b) { return order_key(a) <= order_key(b) ? a : b; }
 
 inline double to_double(Word n) {
-    const auto x = Number::read(n);
-    const double m = x.sign ? -double(x.digits) : double(x.digits);
-    return std::ldexp(m, x.power - 23);
+    // Widen the 23 fraction bits exactly and rebias the exponent. The
+    // guest's exponent 255 is finite, and exponent zero is signed zero.
+    const uint64_t sign = uint64_t(n & kSign) << 32;
+    const uint64_t magnitude = n & kAbs;
+    const uint64_t biased = magnitude < unit ? 0 : magnitude + 896ull * unit;
+    return std::bit_cast<double>(sign | (biased << 29));
 }
 inline Word from_double(double n) {
     const auto bits = std::bit_cast<uint64_t>(n);

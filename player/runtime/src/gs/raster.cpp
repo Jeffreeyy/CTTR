@@ -1,6 +1,9 @@
 #include "raster.hpp"
 
 #include "lod.hpp"
+#include "native/prompt_textures.hpp"
+#define XXH_INLINE_ALL
+#include "player/pcsx2-gs/3rdparty/include/xxhash.h"
 
 #include <algorithm>
 #include <cmath>
@@ -39,6 +42,53 @@ struct Setup {
     std::uint32_t fogcol;
     int scanmsk;
     const std::uint32_t *clut;
+    const std::uint32_t *prompt;
+    int promptWidth,promptHeight;
+};
+
+}
+
+// Match the hardware cache's row-major walk of GS 16x16 PSMT8 blocks.
+// Read the source, never overwrite VRAM or the guest palette.
+int prompt_button(const std::uint8_t* base,unsigned bp,unsigned bw,unsigned tw,unsigned th) {
+    if (!glyph::candidate(1<<tw,1<<th) || !glyph::revision.load(std::memory_order_relaxed)) return -1;
+    if (tw==5 && th==5 && bp<=0x3ffc)
+        return glyph::sprite(XXH3_64bits(base+256*bp,1024),32);
+    if (th==8 || tw==8) {
+        // Avoid walking a whole 256x256 texture per triangle. Only these
+        // first blocks can begin one of the known control diagram tiles.
+        switch (XXH3_64bits(base+256*bp,256)) {
+        case 0x63dbae906178e7faull: case 0x5f41fcb4eeebfc4full: case 0xa010a9f709b14727ull:
+        case 0xa1bc31504f6b5df2ull: case 0xa68dfbb1d75c6e8dull: case 0x6eb456c2cc080db9ull:
+        case 0x2befd3b53735c6e9ull:
+        case 0x671b57f4e834b4f8ull: case 0xf58226d2f044b41bull:
+        case 0x895d48e8ef97ae08ull: case 0x3f6421e46c41018full:
+        case 0x2bbe92e071307502ull: case 0x4f5814bb8953a71eull: break;
+        default: return -1;
+        }
+    }
+    XXH3_state_t hash;
+    XXH3_64bits_reset(&hash);
+    for (unsigned y=0;y<(1u<<th);y+=16) for (unsigned x=0;x<(1u<<tw);x+=16) {
+        // A 128x64 PSMT8 page has the same block order as a 64x32
+        // PSMCT32 page. Buffer widths in TEX0 are in 64-pixel units.
+        const unsigned addr=address32(bp,bw/2,x/2,y/2);
+        XXH3_64bits_update(&hash,base+addr,256);
+    }
+    return glyph::textureId(XXH3_64bits_digest(&hash),1<<tw,1<<th);
+}
+
+namespace {
+struct PromptTexture {
+    unsigned version=0;
+    int height=0;
+    std::vector<std::uint32_t> pixels;
+    int GetRect() const { return 0; }
+    bool Update(int,const void* source,int pitch) {
+        pixels.resize(height*pitch/4);
+        std::memcpy(pixels.data(),source,height*pitch);
+        return true;
+    }
 };
 
 struct Attr {
@@ -145,6 +195,11 @@ std::uint32_t sample_mip(const Setup &s, float u, float v, float nu, float nv, f
 }
 
 std::uint32_t sample_with(const Setup &s, float u, float v, bool bilinear) {
+    if (s.prompt) {
+        const int x=std::clamp(int(u*(s.promptWidth>>s.tw)),0,s.promptWidth-1);
+        const int y=std::clamp(int(v*(s.promptHeight>>s.th)),0,s.promptHeight-1);
+        return s.prompt[y*s.promptWidth+x];
+    }
     if (!bilinear) return fetch(s, static_cast<int>(std::floor(u)), static_cast<int>(std::floor(v)));
     u -= 0.5f;
     v -= 0.5f;
@@ -571,7 +626,21 @@ Probe g_probe;
 void reset() {}
 
 void draw(const State &st, const Vertex *v, int count) {
-    const Setup s = make_setup(st);
+    Setup s = make_setup(st);
+    Vertex adjusted[3];
+    const int button=s.tme && s.tpsm==PSMT8?prompt_button(memory(),s.tbp,s.tbw,s.tw,s.th):-1;
+    if (button>=0 && count>0 && count<=3) {
+        static thread_local PromptTexture cache[glyph::textureCount];
+        auto& texture=cache[button];
+        s.promptHeight=texture.height=glyph::textureHeight(button);
+        s.promptWidth=glyph::textureWidth(button);
+        glyph::update(&texture,button,texture.version);
+        s.prompt=texture.pixels.data();
+        s.mip=false;
+        std::copy_n(v,count,adjusted);
+        glyph::widen(button,count,[&](unsigned i)->auto&{return adjusted[i].x;});
+        v=adjusted;
+    }
     switch (st.prim & 7u) {
     case 0: {
         const Attr a = attr_of(s, v[0]);

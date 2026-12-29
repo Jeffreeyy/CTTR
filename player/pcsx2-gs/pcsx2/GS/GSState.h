@@ -193,7 +193,7 @@ protected:
 	void CheckCLUTValidity(u32 prim);
 	bool CheckOverlapVerts(u32 n);
 
-	template <u32 prim, bool auto_flush> void VertexKick(u32 skip);
+	template <u32 prim, bool auto_flush, bool plain_strip = false> void VertexKick(u32 skip);
 
 	// following functions need m_vt to be initialized
 

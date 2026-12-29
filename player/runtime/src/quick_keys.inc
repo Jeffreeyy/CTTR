@@ -72,13 +72,10 @@ double recent_fps(double seconds, double &last_frame_ago) {
 
 // ---- where things go ----
 
-// One folder holds the three kinds of files: states\, reports\ and logs\. Next to the memory card file, since every way of
-// starting a game passes --memcard (the app's Play button, the desktop shortcut, play.py), so a card and its saves stay together
-// and each game has its own. Without a card: in the game folder, else next to the program. --quick-dir names it explicitly.
+// Quick states and diagnostics live in the profile unless --quick-dir is set.
 fs::path base_dir() {
     fs::path base;
     if (!g_options.quick_dir.empty()) base = os::path(g_options.quick_dir);
-    else if (!g_options.memcard_path.empty()) base = os::path(g_options.memcard_path).parent_path();
     else if (!g_options.game_dir.empty()) base = os::path(g_options.game_dir);
     else if (!g_options.program_path.empty()) base = os::path(g_options.program_path).parent_path();
     if (base.empty()) base = ".";
@@ -201,6 +198,10 @@ enum class Serialized { done, busy, failed };
 
 Serialized serialize(state::Writer &w, std::string &why) {
     w.out.clear();
+    if (saves::writing()) {
+        why = "game save in progress";
+        return Serialized::busy;
+    }
     w.out.reserve(g_size_hint);
     try {
         machine_state(w);
@@ -307,13 +308,7 @@ void record_stop() {
     g_rec.file = nullptr;
 }
 
-// Where the memory card of a recording is. The card is part of what the game sees (it reads it at the start and at every save), so a
-// replay needs the card as it was when the recording began: `state` is the copy beside the quick save that the recording began with
-// (F5 writes it, <state>.ps2); `own` is a copy of the card at this moment, written beside the recording (<recording>.ps2) - the start of a
-// run, and a quick load, which leaves the card as it is and so does not go back to the copy beside the state.
-enum class CardAt { own, state };
-
-void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
+void record_start(const fs::path &file, const fs::path &state) {
     record_stop();
     std::error_code error;
     fs::create_directories(file.parent_path(), error);
@@ -341,22 +336,6 @@ void record_start(const fs::path &file, const fs::path &state, CardAt card_at) {
     // refreshes per picture (platform/pace.hpp), with 'copy' when the hold follows the game's drawing into the shown buffer; a replay holds the
     // game the same way
     g_rec.buffer += "pace " + std::to_string(kernel::pace_every()) + (kernel::pace_sign() == pace::Sign::copy ? " copy" : "") + "\n";
-    const char *card_line = "card none\n";
-    if (!g_options.memcard_path.empty()) {
-        if (card_at == CardAt::state) {
-            card_line = "card state\n";
-        } else {
-            std::vector<std::uint8_t> card;
-            if (memory_card_image(card, true)) {
-                card_line = "card file\n";
-                worker().post([copy = with_suffix(file, ".ps2"), card = std::move(card)]() {
-                    std::string why;
-                    if (!write_whole(copy, card.data(), card.size(), why)) std::fprintf(stderr, "[replay] the card copy of the recording was not written: %s\n", why.c_str());
-                });
-            }
-        }
-    }
-    g_rec.buffer += card_line;
     rec_flush();
     std::fprintf(stderr, "[replay] recording the pad from frame %llu into %s\n", static_cast<unsigned long long>(g_frames), os::utf8(file).c_str());
 }
@@ -479,7 +458,6 @@ void prune_runs() {
     std::sort(found.begin(), found.end());
     for (std::size_t i = 0; i + kKeepRuns < found.size(); ++i) {
         fs::remove(found[i].second, error);
-        fs::remove(with_suffix(found[i].second, ".ps2"), error);
     }
 }
 
@@ -497,26 +475,24 @@ void pin_rtc() {
 void record_run_start() {
     if (!g_options.record_path.empty() || g_options.auto_record) pin_rtc();
     if (!g_options.record_path.empty()) {
-        record_start(os::path(g_options.record_path), os::path(g_options.load_state_path), CardAt::own);
+        record_start(os::path(g_options.record_path), os::path(g_options.load_state_path));
         return;
     }
     if (!g_options.auto_record) return;
     prune_runs();
-    record_start(states_dir() / ("run_" + stamp() + "_" + frame_text() + ".inputs"), os::path(g_options.load_state_path), CardAt::own);
+    record_start(states_dir() / ("run_" + stamp() + "_" + frame_text() + ".inputs"), os::path(g_options.load_state_path));
 }
 
 // A recording belongs to a state: <state>.inputs. The one before it (the attempt that ended with a quick load) is kept as <state>.prev.inputs.
-void record_for_state(const fs::path &state_file, CardAt card_at) {
+void record_for_state(const fs::path &state_file) {
     if (!g_options.auto_record || !g_options.record_path.empty()) return;
     record_stop();
     std::error_code error;
     const fs::path file = with_suffix(state_file, ".inputs");
     if (fs::exists(file, error)) {
         fs::rename(file, with_suffix(state_file, ".prev.inputs"), error);
-        worker().drain(10000);  // the card copy of that recording may still be on its way
-        fs::rename(with_suffix(file, ".ps2"), with_suffix(state_file, ".prev.inputs.ps2"), error);
     }
-    record_start(file, state_file, card_at);
+    record_start(file, state_file);
 }
 
 // ---- the quick saves ----
@@ -538,18 +514,15 @@ std::vector<fs::path> quick_states() {
     return paths;
 }
 
-// keeps the newest kKeepQuick quick saves; each one's card copy goes with it. Also clears the half-written files that a run which
+// keeps the newest kKeepQuick quick saves; also clears the half-written files that a run which
 // was ended in the middle of a write left behind (this runs on the writing thread, so none of them is being written now).
 void prune() {
     std::vector<fs::path> all = quick_states();
     std::error_code error;
     for (std::size_t i = 0; i + kKeepQuick < all.size(); ++i) {
         fs::remove(all[i], error);
-        fs::remove(with_suffix(all[i], ".ps2"), error);
         fs::remove(with_suffix(all[i], ".inputs"), error);
         fs::remove(with_suffix(all[i], ".prev.inputs"), error);
-        fs::remove(with_suffix(all[i], ".inputs.ps2"), error);
-        fs::remove(with_suffix(all[i], ".prev.inputs.ps2"), error);
     }
     for (fs::directory_iterator it(states_dir(), error), end; !error && it != end; it.increment(error)) {
         const std::string name = os::utf8(it->path().filename());
@@ -576,21 +549,6 @@ bool looks_like_state(const std::vector<std::uint8_t> &data) {
     return version >= 4 && version <= kStateVersion && std::memcmp(data.data() + data.size() - 8, kEnd, 8) == 0;
 }
 
-// A state does not hold the memory card, so a quick save has a copy of the card beside it (<state>.ps2). Loading a state never
-// changes the card: a player who goes back to an older state must keep the saves made since. This says so in the log when the
-// card in use differs from the copy, and returns a short text for the window (empty when they are the same or there is no copy).
-std::string card_note(const fs::path &state_file) {
-    if (g_options.memcard_path.empty()) return {};
-    const fs::path copy = with_suffix(state_file, ".ps2");
-    std::vector<std::uint8_t> saved, current;
-    if (!read_whole(copy, saved) || !memory_card_image(current, true)) return {};
-    if (saved == current) return {};
-    std::fprintf(stderr, "[state] note: the memory card is not the one that was in use when %s was saved.\n", os::utf8(state_file.filename()).c_str());
-    std::fprintf(stderr, "[state]       The card was not changed, so saves made since then stay on it. To go back to the card of that\n");
-    std::fprintf(stderr, "[state]       moment, close the game and copy %s over %s.\n", os::utf8(copy).c_str(), g_options.memcard_path.c_str());
-    return "memory card left as it is";
-}
-
 void save() {
     const fs::path dir = states_dir();
     std::error_code error;
@@ -613,17 +571,14 @@ void save() {
     }
     g_tries[0] = 0;
     const std::string name = unique_name(dir, "quick_" + stamp() + "_" + frame_text());
-    std::vector<std::uint8_t> card;
-    const bool has_card = memory_card_image(card, true);
     const fs::path file = dir / (name + ".state");
-    record_for_state(file, CardAt::state);  // the pad recording of the time after this save; its card is the copy beside the save
-    worker().post([file, bytes = std::move(w.out), card = std::move(card), has_card]() {
+    record_for_state(file);
+    worker().post([file, bytes = std::move(w.out)]() {
         std::string why;
         if (!write_whole(file, bytes.data(), bytes.size(), why)) {
             notice(4, "Could not save (F5): " + why);
             return;
         }
-        if (has_card && !write_whole(with_suffix(file, ".ps2"), card.data(), card.size(), why)) std::fprintf(stderr, "[keys] the card copy was not written: %s\n", why.c_str());
         prune();
         std::fprintf(stderr, "[state] quick save %s (%s)\n", os::utf8(file).c_str(), megabytes(bytes.size()).c_str());
         notice(1, "Saved (F5)");
@@ -669,10 +624,9 @@ void load() {
     program_after_load();
     apply_patches(false);
     g_resumed = true;
-    record_for_state(file, CardAt::own);  // a new recording from this state; the card is the one in use now, not the copy beside the state
+    record_for_state(file);
     std::fprintf(stderr, "[state] quick load %s (frame %llu)\n", os::utf8(file).c_str(), static_cast<unsigned long long>(g_frames));
-    const std::string note = card_note(file);
-    notice(2, note.empty() ? "Loaded (F8)" : "Loaded (F8) - " + note);
+    notice(2, "Loaded (F8)");
 }
 
 // ---- the picture of a report ----
@@ -816,7 +770,7 @@ std::string pick_lines(const std::string &text, std::initializer_list<const char
     return out;
 }
 
-std::string report_info(bool emergency, const fs::path &dir, bool has_state, bool has_card, bool has_picture, std::size_t state_bytes) {
+std::string report_info(bool emergency, const fs::path &dir, bool has_state, bool has_picture, std::size_t state_bytes) {
     std::string t;
     const auto add = [&](const std::string &label, const std::string &value) {
         t += label;
@@ -836,11 +790,9 @@ std::string report_info(bool emergency, const fs::path &dir, bool has_state, boo
     add("runner built:", std::string(__DATE__) + " " + __TIME__);
     add("program:", g_options.program_path);
     add("command line:", g_options.command_line);
-    add("memory card:", g_options.memcard_path.empty() ? "none" : g_options.memcard_path);
     add("report folder:", os::utf8(dir));
     t += "\nfiles:\n";
     t += has_state ? "    report.state       the machine at that moment (CTTR <program> --load-state report.state)\n" : "    (no save state)\n";
-    t += has_card ? "    report.state.ps2   the memory card at that moment\n" : "    (no memory card copy)\n";
     t += has_picture ? "    picture.png        the picture on the screen\n" : "    (no picture)\n";
     t += "    log.txt            the last lines of the runner's log\n";
     if (has_state) t += "\nsave state size: " + megabytes(state_bytes) + "\n";
@@ -890,15 +842,13 @@ void report(bool emergency) {
         notice(4, "Could not write the report: no folder " + os::utf8(dir));
         return;
     }
-    std::vector<std::uint8_t> card;
-    const bool has_card = memory_card_image(card, !emergency);
     std::vector<std::uint32_t> pixels;
     std::uint32_t w = 0, h = 0;
     const bool has_picture = take_picture(pixels, w, h, emergency) && w && h;
     // the pad recording since the last quick save or load (or the start of the run), and the state it began from: with those the
     // report can be replayed (docs/replay.md)
     std::string inputs;
-    fs::path inputs_state, inputs_card;
+    fs::path inputs_state;
     if (!emergency && g_rec.file) {
         rec_flush();
         std::vector<std::uint8_t> bytes;
@@ -906,15 +856,14 @@ void report(bool emergency) {
             inputs.assign(bytes.begin(), bytes.end());
             inputs += "e " + std::to_string(g_rec.last_frame) + "\n";
             inputs_state = g_rec.state;
-            inputs_card = with_suffix(g_rec.path, ".ps2");  // the recording's own card copy, if it has one (header line "card file")
         }
     }
     // The home folder shows as "~" in the text files of the report (platform/hide_home.hpp): a report is posted in public,
     // and the paths in it would name the player. The log copy has it already; the paths of info.txt and the recording's header do not.
     const std::string log = os::hide_home(g_options.recent_log ? g_options.recent_log(kReportLines) : std::string("(the log was not captured in this run)\n"));
-    const std::string info = os::hide_home(report_info(emergency, dir, has_state, has_card, has_picture, state.size()));
+    const std::string info = os::hide_home(report_info(emergency, dir, has_state, has_picture, state.size()));
     if (!inputs.empty()) inputs = os::hide_home(std::move(inputs));  // only the report's copy: the recording itself keeps the real paths
-    worker().post([dir, state = std::move(state), card = std::move(card), pixels = std::move(pixels), w, h, log, info, has_state, has_card, has_picture, inputs = std::move(inputs), inputs_state, inputs_card]() {
+    worker().post([dir, state = std::move(state), pixels = std::move(pixels), w, h, log, info, has_state, has_picture, inputs = std::move(inputs), inputs_state]() {
         std::string why;
         bool ok = write_whole(dir / "info.txt", info.data(), info.size(), why);
         ok = write_whole(dir / "log.txt", log.data(), log.size(), why) && ok;
@@ -922,7 +871,6 @@ void report(bool emergency) {
             const std::vector<std::uint8_t> png = make_png(pixels.data(), w, h);
             ok = write_whole(dir / "picture.png", png.data(), png.size(), why) && ok;
         }
-        if (has_card) ok = write_whole(dir / "report.state.ps2", card.data(), card.size(), why) && ok;
         if (has_state) ok = write_whole(dir / "report.state", state.data(), state.size(), why) && ok;
         if (!inputs.empty()) {
             // recording.state.inputs goes with recording.state (the quick save it began from); a recording from the power-on has no state
@@ -931,11 +879,9 @@ void report(bool emergency) {
             if (with_state) {
                 fs::copy_file(inputs_state, dir / "recording.state", fs::copy_options::overwrite_existing, copy_error);
                 if (copy_error) std::fprintf(stderr, "[keys] the state of the recording was not copied: %s\n", copy_error.message().c_str());
-                fs::copy_file(with_suffix(inputs_state, ".ps2"), dir / "recording.state.ps2", fs::copy_options::overwrite_existing, copy_error);
             }
             const std::string recording_name = with_state ? "recording.state.inputs" : "recording.inputs";
             ok = write_whole(dir / recording_name, inputs.data(), inputs.size(), why) && ok;
-            if (!inputs_card.empty() && fs::exists(inputs_card, copy_error)) fs::copy_file(inputs_card, dir / (recording_name + ".ps2"), fs::copy_options::overwrite_existing, copy_error);
         }
         std::fprintf(stderr, "[keys] report written: %s%s\n", os::utf8(dir).c_str(), ok ? "" : (" (a file failed: " + why + ")").c_str());
         notice(ok ? 3 : 4, ok ? "Problem noted (F9), thank you" : "The report could not be written completely: " + why);

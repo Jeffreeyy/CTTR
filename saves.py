@@ -1,4 +1,4 @@
-"""Native CTTR profiles. The game sees a private, preformatted compatibility image."""
+"""Manage optional PC profiles and verified CTTR backups."""
 import argparse
 import contextlib
 import hashlib
@@ -6,7 +6,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import struct
 import subprocess
 import sys
@@ -15,16 +14,14 @@ import time
 import zipfile
 import zlib
 
-from player import card as mc
-
 ROOT = Path(__file__).resolve().parent
 SAVES = ROOT / "saves"
-ORIGINAL = ROOT / "local/player-profile/cttr.ps2"
-
-GAME = re.compile(r"BASLUS-21191(?:[-_][A-Za-z0-9_-]+)?")
-NAME = re.compile(r"[A-Za-z0-9_. -]{1,32}")
+ORIGINAL = ROOT / "local/player-profile/saves"
 LIMIT = 8 * 1024 * 1024
-FORMAT = "CTTR-US-1"
+FORMAT = "CTTR-PC-1"
+NAMES = tuple(f"slot-{i}.sav" for i in range(1, 6))
+MAGIC = b"CTTRsav1"
+RECORD_SIZE = 5681
 
 
 def require(condition, message):
@@ -32,83 +29,38 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def pack(record):
+    require(len(record) == RECORD_SIZE and struct.unpack_from("<I", record, 8)[0] == RECORD_SIZE-24,
+            "Invalid game record")
+    return MAGIC + struct.pack("<I", zlib.crc32(record)) + record
+
+
 def checked_files(files):
-    require(len(files) <= 256 and sum(map(len, files.values())) <= LIMIT, "Save too large")
-    for path in files:
-        folder, sep, name = path.partition("/")
-        require(sep and GAME.fullmatch(folder) and NAME.fullmatch(name) and name not in (".", ".."),
-                f"Invalid game path {path!r}")
+    for name, blob in files.items():
+        require(name in NAMES, f"Invalid save filename {name!r}")
+        require(blob == pack(blob[12:]), f"Damaged file {name}")
     return files
 
 
-def card_files(raw):
-    """Read standard USA saves, following the indirect FAT and fragmented chains."""
-    require(len(raw) == mc.CARD_BYTES and raw.startswith(mc.MAGIC), "Expected a formatted 8 MB PS2 card")
-    def page(i):
-        require(0 <= i < mc.PAGES_PER_CARD, "Page outside card")
-        p = i * mc.RAW_PAGE
-        data = raw[p:p+512]
-        require(mc.ecc_page(data)[:12] == raw[p+512:p+524], f"Bad page checksum at {i}")
-        return data
+def legacy(files):
+    """Import progress from the previous source launcher's .cttr archives."""
+    result = {}
+    for i, name in enumerate(NAMES, 1):
+        key = f"BASLUS-21191-C{i}"
+        if f"{key}/{key}" in files:
+            result[name] = pack(files[f"{key}/{key}"])
+    require(result or not files, "No compatible progress in previous archive")
+    return result
 
-    sb = page(0)
-    require(struct.unpack_from("<3H", sb, 40) == (512, 2, 16), "Unsupported card geometry")
-    clusters, start, count, root, _, backup = struct.unpack_from("<6I", sb, 48)
-    require(clusters == 8192 and 0 < start < clusters and 0 < count <= clusters-start and
-            backup < 1024, "Invalid allocation layout")
-    for i in [backup*16, backup*16+1]:
-        require(raw[i*528:i*528+4] == b"\xff"*4, "Interrupted card transaction")
 
-    def cluster(n):
-        return page(2*n) + page(2*n+1)
-
-    indirect = struct.unpack_from("<I", sb, 80)[0]
-    require(0 < indirect < start, "Invalid indirect FAT")
-    indices = struct.unpack("<256I", cluster(indirect))
-    fat = []
-    for n in indices[:(count+255)//256]:
-        require(0 < n < start, "Invalid FAT")
-        fat.extend(struct.unpack("<256I", cluster(n)))
-
-    used = set()
-    def chain(n, size):
-        if not size:
-            return b""
-        blocks = []
-        while n != 0xffffffff:
-            require(0 <= n < count and n not in used and fat[n] & 0x80000000, "Invalid or shared cluster")
-            used.add(n)
-            blocks.append(cluster(start+n))
-            n = fat[n] if fat[n] == 0xffffffff else fat[n] & 0x7fffffff
-        require(len(blocks) == (size+1023)//1024, "Incomplete file chain")
-        return b"".join(blocks)[:size]
-
-    def directory(first, entries):
-        require(2 <= entries <= 2*count, "Invalid directory length")
-        data = chain(first, entries*512)
-        require(data[64:66] == b".\0" and data[576:579] == b"..\0", "Invalid directory header")
-        for p in range(1024, len(data), 512):
-            mode, size, child = struct.unpack_from("<H2xI8xI", data, p)
-            if mode & 0x8000:
-                yield data[p+64:p+96].split(b"\0")[0], mode, size, child
-
+def read_files(folder):
     files = {}
-    require(root < count, "Invalid root")
-    length = struct.unpack_from("<I", page(2*(start+root)), 4)[0]
-    for folder, mode, size, child in directory(root, length):
-        folder = folder.decode("ascii", "replace")
-        if not GAME.fullmatch(folder):
-            continue
-        require(mode & 32, "Expected game directory")
-        for name, kind, length, first in directory(child, size):
-            path = folder + "/" + name.decode("ascii")
-            require(kind & 16 and not kind & 32 and path not in files, "Invalid game entry")
-            files[path] = chain(first, length)
+    for name in NAMES:
+        path = folder / name
+        if path.exists():
+            require(path.stat().st_size == RECORD_SIZE+12, f"Damaged file {path}")
+            files[name] = path.read_bytes()
     return checked_files(files)
-
-
-def make_card(files):
-    return mc.make_card(time.gmtime(time.time()+9*3600), checked_files(files))
 
 
 def digest(files):
@@ -132,9 +84,11 @@ def decode(blob):
             require(len(set(names)) == len(names) <= 257 and "manifest.json" in names and
                     sum(i.file_size for i in z.infolist()) <= LIMIT+65536, "Invalid archive directory")
             manifest = json.loads(z.read("manifest.json"))
-            files = checked_files({k: z.read(k) for k in names if k != "manifest.json"})
+            files = {k: z.read(k) for k in names if k != "manifest.json"}
+            if manifest == {"format": "CTTR-US-1", "files": digest(files)}:
+                return legacy(files)
             require(manifest == {"format": FORMAT, "files": digest(files)}, "Save checksum mismatch")
-            return files
+            return checked_files(files)
     except (zipfile.BadZipFile, zlib.error, struct.error, RuntimeError, EOFError, OSError, UnicodeError, ValueError) as exc:
         raise ValueError(f"Unreadable save ({exc})") from exc
 
@@ -227,59 +181,35 @@ def load(folder):
 def run(folder, command):
     if command[:1] == ["--"]:
         command = command[1:]
-    require(command and "--memcard" not in command and "--quick-dir" not in command, "Invalid runner options")
+    require(command and "--save-dir" not in command and "--quick-dir" not in command, "Invalid runner options")
+    live = folder / "files"
     if not (folder / "progress.cttr").exists() and not backups(folder):
-        commit(folder, {})
+        commit(folder, read_files(live))
     files = load(folder)
-    image = make_card(files)
-    require(card_files(image) == files, "Compatibility image verification failed")
-    sessions = folder / "sessions"
-    sessions.mkdir(exist_ok=True)
-    work = Path(tempfile.mkdtemp(dir=sessions))
-    card = work / "game.ps2"
-    atomic(card, image)
-    last = card.stat().st_mtime_ns
-    cmd = [*command, "--memcard", str(card), "--quick-dir", str(folder)]
-    print(f"[save] {folder.name} loaded {len(files)} game files", flush=True)
-    env = os.environ.copy()
-    env.setdefault("CTTR_SLOT_UI", "1")
-    env["CTTR_PROFILE"] = folder.name[-1]
-    with subprocess.Popen(cmd, env=env) as child:
+    # First launch of a converted profile. Once initialized, the files are
+    # authoritative, including changes made just before an interrupted exit.
+    if not (live / ".ready").exists():
+        for name, data in files.items():
+            if not (live / name).exists():
+                atomic(live / name, data)
+        atomic(live / ".ready", b"1")
+    env = dict(os.environ, CTTR_PROFILE=folder.name[-1])
+    with subprocess.Popen([*command, "--save-dir", str(live), "--quick-dir", str(folder)], env=env) as child:
         atomic(SAVES / "last.txt", folder.name[-1].encode())
         while True:
             status = child.poll()
             try:
-                stamp = card.stat().st_mtime_ns
-                if stamp != last or status is not None:
-                    changed = card_files(card.read_bytes())
-                    if changed != files:
-                        require(card_files(make_card(changed)) == changed, "Cannot rebuild changed save")
-                        commit(folder, changed)
-                        files = changed
-                    last = stamp
+                changed = read_files(live)
+                if changed != files:
+                    commit(folder, changed)
+                    files = changed
             except (OSError, ValueError) as exc:
                 if status is not None:
-                    raise ValueError(f"Uncommitted session preserved at {card} ({exc})") from exc
+                    raise ValueError(f"Check the save files at {live} ({exc})") from exc
                 print(f"[save] Will retry ({exc})", file=sys.stderr, flush=True)
             if status is not None:
-                break
+                return status
             time.sleep(.5)
-    # Keep interrupted sessions and any alternate card created by the runtime.
-    if status == 0 and not list(work.glob("game.*.ps2")):
-        # Discard only byte-identical copies of the initial compatibility image.
-        snapshots = work / "game.backups"
-        for snapshot in snapshots.glob("game_*.ps2"):
-            if snapshot.read_bytes() == image:
-                snapshot.unlink()
-        if snapshots.is_dir() and not any(snapshots.iterdir()):
-            snapshots.rmdir()
-        card.unlink()
-        (work / "game.ps2.lock").unlink(missing_ok=True)
-        if not any(work.iterdir()):
-            work.rmdir()
-    else:
-        print(f"[save] Session retained at {work}", file=sys.stderr)
-    return status
 
 
 def main():
@@ -306,27 +236,26 @@ def main():
                     state = f"{len(decode(current.read_bytes()))} game files"
                 except ValueError:
                     state = "damaged"
-            pending = len(list((folder / "sessions").glob("*/game.ps2")))
-            print(f"{i}  {state}, {len(backups(folder))} backups, {pending} session images")
+            print(f"{i}  {state}, {len(backups(folder))} backups")
         return
     folder = slot(args.slot)
     with locked(folder):
         if args.action == "import":
-            require(not (folder / "progress.cttr").exists() and not backups(folder), "Import requires an unused slot")
-            require(args.source.stat().st_size <= mc.CARD_BYTES, "Source too large")
-            data = args.source.read_bytes()
-            files = decode(data) if args.source.suffix.lower()==".cttr" else card_files(data)
-            require(files, "No US CTTR files found")
-            require(card_files(make_card(files)) == files, "Save cannot be rebuilt")
+            require(not (folder / "progress.cttr").exists() and not backups(folder)
+                    and not (folder / "files").exists(), "Import requires an unused slot")
+            if args.source.is_dir():
+                files = read_files(args.source)
+            else:
+                require(args.source.stat().st_size <= LIMIT+131072, "Source too large")
+                files = decode(args.source.read_bytes())
+            require(files, "No CTTR saves found")
             commit(folder, files)
         elif args.action == "backup":
             path = folder / f"manual-{time.time_ns()}.cttr"
             atomic(path, encode(load(folder)))
             print(path)
         elif args.action == "export":
-            files = load(folder)
-            data = make_card(files)
-            require(card_files(data) == files, "Export verification failed")
+            data = encode(load(folder))
             with args.destination.open("xb") as out:
                 out.write(data)
         else:

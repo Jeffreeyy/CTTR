@@ -31,6 +31,16 @@ int main() {
     expect("negative clamp", fp::to_fixed(0xcf000000, 0), fp::kSign);
     expect("vector max", fp::vu_max(0, 1), 1);
     expect("vector invalid", fp::rsqrt(fp::kOne, 0).invalid, 1);
+    for (Word sign : {0u, fp::kSign})
+        for (Word e = 0; e < 256; ++e)
+            for (Word fraction : {0u, 1u, 0x345678u, fp::unit - 1}) {
+                const Word bits = sign | (e << 23) | fraction;
+                const auto x = fp::Number::read(bits);
+                const double reference = std::ldexp(sign ? -double(x.digits) : double(x.digits), x.power - 23);
+                const double value = fp::to_double(bits);
+                expect("widen", std::bit_cast<uint64_t>(value) == std::bit_cast<uint64_t>(reference), 1);
+                expect("round trip", fp::from_double(value), fp::flush(bits));
+            }
     for (int scale : {0, 4, 12, 15})
         for (int n = -10000; n <= 10000; ++n)
             expect("fixed point", fp::to_fixed(fp::from_fixed(n, scale), scale), Word(n));

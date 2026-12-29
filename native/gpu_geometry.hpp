@@ -1,9 +1,19 @@
 #pragma once
 #include "gpu_pass.hpp"
 #include <algorithm>
+#include <atomic>
+#include <cstddef>
+#include <span>
 #include <vector>
 #include <cstdio>
 #include <string>
+
+namespace cttr::world {
+// Both directional shadow grids stay parallel to these axes as the camera turns.
+inline const Vec sun=Vec{-.48f,.84f,-.27f}.unit();
+inline const Vec across=sun.cross({0,0,1}).unit();
+inline const Vec along=sun.cross(across);
+}
 
 namespace cttr::gpu {
 struct Face {Vec a,b,c;};
@@ -19,11 +29,50 @@ struct Geometry {
     static_assert(sizeof(Tile)==28 && sizeof(Face)==36);
     std::vector<Face> faces,track,localFaces;
     std::vector<Tile> tiles;
+    // CTS1 tiles can contain thousands of triangles. Keep contiguous runs in
+    // disc order and bound them once in both lamp and directional light space.
+    struct Group {
+        unsigned first,end;
+        Vec lo,hi;
+        float left,right,bottom,top;
+    };
+    std::vector<Group> groups;
+    std::vector<unsigned> active;
+    // Consecutive active tiles share one draw, including partial end groups.
+    struct Range {unsigned first,end;};
+    std::vector<Range> ranges;
+    static constexpr unsigned groupSize=32;
+    void indexTrack() {
+        groups.clear();
+        unsigned first=0;
+        for(const auto& tile:tiles) {
+            const auto end=first+tile.count;
+            while(first<end) {
+                const Vec p=track[first].a;
+                const float x=p.dot(world::across),y=p.dot(world::along);
+                Group g{first,std::min(first+groupSize,end),p,p,x,x,y,y};
+                auto include=[&](Vec v) {
+                    g.lo={std::min(g.lo.x,v.x),std::min(g.lo.y,v.y),std::min(g.lo.z,v.z)};
+                    g.hi={std::max(g.hi.x,v.x),std::max(g.hi.y,v.y),std::max(g.hi.z,v.z)};
+                    float u=v.dot(world::across),w=v.dot(world::along);
+                    g.left=std::min(g.left,u); g.right=std::max(g.right,u);
+                    g.bottom=std::min(g.bottom,w); g.top=std::max(g.top,w);
+                };
+                for(;first<g.end;++first) {
+                    const auto& f=track[first];
+                    include(f.a); include(f.b); include(f.c);
+                }
+                groups.push_back(g);
+            }
+        }
+    }
     std::string level;
-    unsigned submitted=0,unseen=0;
+    std::uint64_t revision=0;
+    unsigned submitted=0;
     void load(const char* id) {
         if (level==id) return;
-        track.clear(); tiles.clear(); level=id;
+        ++revision;
+        track.clear(); tiles.clear(); groups.clear(); active.clear(); ranges.clear(); level=id;
         const char* dir=std::getenv("CTTR_CASTERS");
         if (!dir || !*dir || level.empty() || level.find_first_not_of("abcdefghijklmnopqrstuvwxyz_0123456789")!=std::string::npos) return;
         auto file=std::fopen((std::string(dir)+"/"+level+".bin").c_str(),"rb");
@@ -61,7 +110,9 @@ struct Geometry {
         // clearing the history buffer until a real caster arrives.
         if (cut || !stamp) cache.clear();
         faces.clear();
-        actorFaces=retained=submitted=unseen=0;
+        active.clear();
+        ranges.clear();
+        actorFaces=retained=submitted=0;
         shaded=false;
         ++stamp;
     }
@@ -76,20 +127,33 @@ struct Geometry {
         auto grid=[](float v){return unsigned(int(std::round(v*5)));};
         unsigned slot=(grid(m.x)*73856093u ^ grid(m.y)*19349663u ^ grid(m.z)*83492791u)&32767;
         auto& rec=cache[slot];
-        auto near=[](Vec v){return v.dot(v)<.0064f;};
-        if (rec.seen && near(rec.face.a-a) && near(rec.face.b-b) && near(rec.face.c-c)) {
+        auto nearby=[](Vec v){return v.dot(v)<.0064f;};
+        if (rec.seen && nearby(rec.face.a-a) && nearby(rec.face.b-b) && nearby(rec.face.c-c)) {
             if (rec.seen!=stamp) rec.hits=std::min(rec.hits+1,20u);
         } else rec.hits=1;
         rec.seen=stamp;
         rec.face={a,b,c};
     }
+    static unsigned outside(const Pose& pose,Vec p) {
+        Vec v=p-pose.eye;
+        float z=v.dot(pose.forward);
+        float x=v.dot(pose.right)*pose.fx,y=v.dot(pose.up)*pose.fy;
+        return (z<0?16:0)|(x>z?1:0)|(x< -z?2:0)|(y>z?4:0)|(y< -z?8:0);
+    }
+    // Camera visibility is diagnostic only. Off-screen geometry casts shadows.
+    unsigned outsideCount(const Pose& pose) const {
+        unsigned count=0;
+        for(auto index:active) {
+            const auto& g=groups[index];
+            for(unsigned j=g.first;j<g.end;++j) {
+                const auto& f=track[j];
+                if (outside(pose,f.a)&outside(pose,f.b)&outside(pose,f.c)) ++count;
+            }
+        }
+        return count;
+    }
     void finish(const Pose& pose) {
-        auto outside=[&](Vec p) {
-            Vec v=p-pose.eye;
-            float z=v.dot(pose.forward);
-            float x=v.dot(pose.right)*pose.fx,y=v.dot(pose.up)*pose.fy;
-            return (z<0?16:0)|(x>z?1:0)|(x< -z?2:0)|(y>z?4:0)|(y< -z?8:0);
-        };
+        auto outside=[&](Vec p) {return Geometry::outside(pose,p);};
         // Build low-poly, simulation-driven silhouettes only where the
         // camera clips the actor. Visible triangles retain the game's mesh.
         for(unsigned i=0;i<pose.count && !visibleOnly;++i) {
@@ -178,21 +242,30 @@ struct Geometry {
         load(pose.level);
         // Enclose both directional frusta (31 + sqrt(46^2*2 + 128^2))
         // and nearby lamp volumes. Tiles can straddle the camera or light.
-        unsigned first=0;
+        if (groups.empty() && !track.empty()) indexTrack();
+        unsigned first=0,group=0;
         for(const auto& t:tiles) {
+            unsigned end=group+(t.count+groupSize-1)/groupSize;
             Vec a=t.lo-pose.eye,b=pose.eye-t.hi;
             Vec d{std::max({a.x,b.x,0.f}),std::max({a.y,b.y,0.f}),std::max({a.z,b.z,0.f})};
             if (d.dot(d)<176*176) {
-                for(unsigned j=first;j<first+t.count;++j) {
-                    const auto& f=track[j];
-                    if (outside(f.a)&outside(f.b)&outside(f.c)) {
-                        if (visibleOnly) continue;
-                        ++unseen;
+                if (visibleOnly) {
+                    for(unsigned j=first;j<first+t.count;++j) {
+                        const auto& f=track[j];
+                        if (outside(f.a)&outside(f.b)&outside(f.c)) continue;
+                        ++submitted;
+                        faces.push_back(f);
                     }
-                    ++submitted;
-                    faces.push_back(f);
+                } else {
+                    submitted+=t.count;
+                    if (t.count) {
+                        if (!ranges.empty() && ranges.back().end==first) ranges.back().end+=t.count;
+                        else ranges.push_back({first,first+t.count});
+                    }
+                    for(unsigned i=group;i<end;++i) active.push_back(i);
                 }
             }
+            group=end;
             first+=t.count;
         }
         if (submitted) return;
@@ -211,18 +284,24 @@ struct Geometry {
         // Cull once for all six faces. A point outside the sphere cannot
         // block a segment between the lamp and a receiver within its reach.
         localFaces.clear();
-        for(const auto& f:faces) {
+        auto append=[&](const Face& f) {
             Vec a=f.a-center,b=f.b-center,c=f.c-center;
             auto beyond=[&](float x,float y,float z) {
                 return std::min({x,y,z})>radius || std::max({x,y,z})< -radius;
             };
             if (!beyond(a.x,b.x,c.x) && !beyond(a.y,b.y,c.y) && !beyond(a.z,b.z,c.z))
                 localFaces.push_back(f);
+        };
+        for(const auto& f:faces) append(f);
+        for(auto index:active) {
+            const auto& g=groups[index];
+            Vec a=g.lo-center,b=g.hi-center;
+            if (a.x>radius || b.x< -radius || a.y>radius || b.y< -radius || a.z>radius || b.z< -radius) continue;
+            for(unsigned j=g.first;j<g.end;++j) append(track[j]);
         }
     }
-    template<class Project> void project(Project fn,bool cube=false) {
-        upload.clear();
-        for(const auto& f:(cube?localFaces:faces)) {
+    template<class Project> void appendProjected(std::span<const Face> source,Project fn) {
+        for(const auto& f:source) {
             Vertex a=fn(f.a),b=fn(f.b),c=fn(f.c);
             if (std::max({a.w,b.w,c.w})<=0 ||
                 (a.x>a.w && b.x>b.w && c.x>c.w) || (a.x< -a.w && b.x< -b.w && c.x< -c.w) ||
@@ -230,5 +309,73 @@ struct Geometry {
             upload.push_back(a);upload.push_back(b);upload.push_back(c);
         }
     }
+    void projectSun(Vec origin,float span,std::span<const Face> characters={}) {
+        auto project=[&](Vec v) {
+            return Vertex{(v.dot(world::across)-origin.x)*2/span,-(v.dot(world::along)-origin.y)*2/span,
+                          .5f+(v.dot(world::sun)-origin.z)/256,1};
+        };
+        upload.clear();
+        if (!characters.empty()) {
+            appendProjected(characters,project);
+            return;
+        }
+        appendProjected(faces,project);
+        for(auto index:active) {
+            const auto& g=groups[index];
+            // Match the exact clip comparisons, including edges and straddlers.
+            if ((g.left-origin.x)*2/span>1 || (g.right-origin.x)*2/span< -1 ||
+                (g.bottom-origin.y)*2/span>1 || (g.top-origin.y)*2/span< -1) continue;
+            appendProjected(std::span(track).subspan(g.first,g.end-g.first),project);
+        }
+    }
 };
+
+// One set of world-space triangles can feed both directional maps or
+// all six lamp views. Upload references live only for this scene draw.
+struct ShadowBatch {
+    std::span<const Face> faces;
+    const Geometry* scenery=nullptr;
+    std::uint64_t address=0,fence=0;
+    std::uint64_t* lastUse=nullptr;
+    struct Constants {
+        Vec origin; float span;
+        Vec across; float lampFace;
+        Vec along; float pad0;
+        Vec sun; float pad1;
+    } projection{};
+    static_assert(sizeof(Constants)==64);
+    void directional(Vec origin,float span) {
+        projection={origin,span,world::across,0,world::along,0,world::sun,0};
+    }
+    void lamp(Vec position,int face) {
+        projection={position,0,{},float(face),{},0,{},0};
+    }
+};
+
+// The GS lends the caster worker a completed upload slot for one scene.
+// Only the GS touches the fence, once for each command list using the data.
+struct ShadowUpload {
+    std::byte* data=nullptr;
+    std::uint64_t address=0;
+    std::uint64_t* lastUse=nullptr;
+    size_t capacity=0;
+    void stage(std::span<const Face> world,std::span<const Face> actors) {
+        if (!data) return;
+        if (world.size_bytes()+actors.size_bytes()>capacity) {
+            *this={}; // The normal stream can still draw the entire scene.
+            return;
+        }
+        if (!world.empty()) std::memcpy(data,world.data(),world.size_bytes());
+        if (!actors.empty()) std::memcpy(data+world.size_bytes(),actors.data(),actors.size_bytes());
+        // Publish writes to write-combined memory before signaling the GS.
+        std::atomic_thread_fence(std::memory_order_seq_cst);
+    }
+    void bind(ShadowBatch& world,ShadowBatch& actors) const {
+        if (!data) return;
+        world.address=address;
+        actors.address=address+world.faces.size_bytes();
+        world.lastUse=actors.lastUse=lastUse;
+    }
+};
+inline thread_local ShadowUpload (*acquireUpload)()=nullptr;
 }

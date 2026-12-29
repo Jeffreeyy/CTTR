@@ -21,6 +21,80 @@ Quad quad(int x0,int y0,int x1,int y1,unsigned z=0x2edb03,float q=2.f) {
     return {point(x0,y0),point(x1,y0),point(x1,y1),point(x0,y0),point(x1,y1),point(x0,y1)};
 }
 
+void menuSigns() {
+    MenuPan pan;
+    std::array<Vertex,16> sky{};
+    constexpr float wide=32.f/9*.75f, submenu=.0553232f, mainMenu=.0605751f;
+    auto sample=[&](float q,float expansion) {
+        sky[0].RGBAQ.Q=q;
+        sky[0].ST={.47916f*q,.12272f*q};
+        pan.begin(sky.data(),sky.size(),expansion);
+    };
+    auto offset=[&](Quad mesh,bool detail=false) {
+        const auto before=mesh;
+        pan.apply(mesh.data(),mesh.size(),left,detail);
+        const int dx=mesh[0].XYZ.X-before[0].XYZ.X;
+        for (unsigned i=0;i<mesh.size();++i) {
+            assert(mesh[i].XYZ.X==before[i].XYZ.X+dx);
+            assert(mesh[i].XYZ.Y==before[i].XYZ.Y && mesh[i].XYZ.Z==before[i].XYZ.Z);
+        }
+        return dx;
+    };
+    // At 32:9 the post, its separate bolts and the lamp glow all
+    // protrude into the left edge while the submenu is open.
+    const auto post=quad(40,200,133,299,976903,.062f);
+    const auto glow=quad(120,50,148,100,976903,.061f);
+    const auto board=quad(476,0,538,65,123,.14f);
+    sample(submenu,wide);
+    const int dx=offset(post);
+    assert(post[2].XYZ.X+dx<left);
+    assert(offset(quad(30,264,36,286,999532,.0634f))==dx && offset(glow,true)==dx);
+    assert(offset(quad(187,10,447,415,1327438,.084f))==0);
+    assert(offset(quad(40,200,133,299))==0); // flat UI
+
+    sample(mainMenu,wide);
+    assert(board[0].XYZ.X+offset(board)>left+640*16);
+    assert(offset(quad(200,20,419,415,976903,.062f))==0 && offset(glow,true)==0);
+    sample((submenu+mainMenu)*.5f,wide);
+    assert(offset(post)==0 && offset(board)==0);
+    sample(submenu,1.f);
+    assert(offset(post)==0);
+    sample(submenu,wide);
+    sky[0].ST.S=0;
+    pan.begin(sky.data(),sky.size(),wide);
+    assert(offset(post)==0); // unrelated backdrop clears the previous pan
+
+    // The rotor precedes the sky, but its glow comes after the sign.
+    // They must share the same offset while the camera is moving.
+    sample(.0569664f,wide);
+    auto rotor=quad(63,198,71,216,1095500,.0694f);
+    const int start=rotor[0].XYZ.X;
+    assert(pan.beacon(rotor.data(),rotor.size(),wide,true));
+    const int rotorDx=rotor[0].XYZ.X-start;
+    assert(rotorDx<0 && rotorDx!=offset(post));
+    sample(.056629f,wide);
+    assert(offset(post)==rotorDx && offset(glow,true)==rotorDx);
+    sample(submenu,wide);
+    auto flash=quad(239,78,251,111,2140950,.13467f);
+    assert(pan.beacon(flash.data(),flash.size(),wide,false));
+    assert(flash[2].XYZ.X<left);
+    sample(mainMenu,wide);
+    assert(pan.beacon(rotor.data(),rotor.size(),wide,false));
+    assert(rotor[2].XYZ.X<left);
+
+    // Clip only the sliding panel draw. Its vertices and the vertical
+    // bounds must stay aligned with the rest of the board.
+    struct Rect { int x,y,z,w; } clip{0,0,640,448};
+    std::array<Vertex,89> panels{};
+    panels[0].RGBAQ.Q=panels[0].ST.T=.076f;
+    assert(!shutters(panels.data(),panels.size(),1.f,clip));
+    assert(clip.x==0 && clip.z==640);
+    assert(shutters(panels.data(),panels.size(),wide,clip));
+    assert(clip.x==200 && clip.z==440 && clip.y==0 && clip.w==448);
+    panels[0].ST.S=.1f;
+    assert(!shutters(panels.data(),panels.size(),wide,clip));
+}
+
 void overlays() {
     input::current=input::Mode::race;
     for (int height : {448,480}) {
@@ -129,6 +203,22 @@ void raceHud() {
     for (auto [hud,paused] : {std::pair{50,false},{73,false},{100,false},{50,true}}) {
         prompts::paused=paused;
         live::hud=hud;
+        auto glyph=quad(248,390,280,422), map=glyph;
+        layout(glyph.data(),6,left,top,448,true);
+        layout(map.data(),6,left,top);
+        const HudScale promptSize(view(),paused);
+        assert(std::abs(int(glyph[0].XYZ.X)-left-320*16+72*16*promptSize.x)<=1);
+        if (!paused) assert(std::abs(int(map[0].XYZ.X)-left-248*16*promptSize.x)<=1);
+        // Continue after a finish is on the right, but Play Again and
+        // all the other results belong to a single centered panel.
+        auto next=quad(384,350,416,382), playAgain=next;
+        layout(next.data(),6,left,top,448,true);
+        if (!paused) assert(std::abs(int(next[0].XYZ.X)-left-640*16+256*16*promptSize.x)<=1);
+        prompts::results=true;
+        layout(playAgain.data(),6,left,top,448,true);
+        prompts::results=false;
+        const HudScale sheet(view(),true);
+        assert(std::abs(int(playAgain[0].XYZ.X)-left-320*16-64*16*sheet.x)<=1);
         for (bool finish : {false,true}) {
             const int x=finish?150:220, seam=finish?404:355, end=finish?530:420;
             const int y=finish?67:141, mid=finish?123:264, bottom=finish?151:323;
@@ -207,6 +297,7 @@ int main() {
     using namespace cttr;
     assert(view().width);
     live::hud=50;
+    menuSigns();
     overlays();
     loadingScreen();
     raceHud();

@@ -8,6 +8,7 @@
 #include "platform/system.hpp"
 #include "vector_timing.hpp"
 #include "vif.hpp"
+#include "vif_vertices.hpp"
 #include "vu_micro.hpp"
 #include <cassert>
 #include <cstdio>
@@ -96,6 +97,38 @@ static uint32_t finish(Vu0Regs &r, uint8_t *mem, const uint8_t *, uint32_t pc) {
     ++mem[0];
     r.tpc = pc + 16;
     return Done;
+}
+
+static void vertex_streams() {
+    std::mt19937 random(122);
+    constexpr unsigned column = 0x3f800000;
+    for (unsigned wrap : {256u, 1024u})
+        for (unsigned op : {0x74u, 0x78u, 0x6fu})
+            for (unsigned stride : {1u, 3u, 5u})
+                for (unsigned count : {1u, 17u, 256u}) {
+                    std::vector<uint32_t> input(3*count);
+                    for (auto& v : input) v = random();
+                    std::vector<uint32_t> actual(4*wrap,0xdeadbeef), expected=actual;
+                    const unsigned mask=op==0x74 ? 0xffffffa0u : 0xffffff80u;
+                    assert(vif::unpack_vertices(reinterpret_cast<uint8_t*>(actual.data()),wrap,wrap-2,
+                                               stride,input.data(),count,op,mask,column));
+                    for (unsigned n=0; n<count; ++n) {
+                        auto out=expected.data()+4*((wrap-2+n*stride)%wrap);
+                        if (op==0x6f) {
+                            unsigned c=input[n/2]>>(16*(n%2));
+                            for (int j=0;j<3;++j) out[j]=((c>>(5*j))&31)<<3;
+                            out[3]=((c>>15)&1)<<7;
+                        } else {
+                            const unsigned lanes=op==0x74 ? 2 : 3;
+                            for (unsigned j=0;j<4;++j)
+                                out[j]=j<lanes ? input[lanes*n+j] : column;
+                        }
+                    }
+                    assert(actual==expected);
+                }
+    // Different masks, element widths and masked colours take the general path.
+    for (unsigned op : {0x74u,0x78u,0x79u,0x7fu})
+        assert(!vif::unpack_vertices(nullptr,256,0,3,nullptr,1,op,0x40,column));
 }
 
 static void packets() {
@@ -314,6 +347,7 @@ int main() {
     assert(!cache.find(g_vu0_code, 32).run);
     cache.install(table);
     assert(cache.find(g_vu0_code, 32).run == finish);
+    vertex_streams();
     packets();
     saves();
     queued_reset();

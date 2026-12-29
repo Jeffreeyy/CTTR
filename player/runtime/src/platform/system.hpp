@@ -70,15 +70,14 @@ struct Options {
     // 37 s on one player's PC), so the window goes on answering meanwhile. Set by a Windows window run (window.cpp, while_window_answers: the
     // work on a helper thread while the calling thread takes the window's messages); empty elsewhere, and then the work runs where it is.
     std::function<void(const std::function<void()> &work)> while_busy;
-    std::string memcard_path;
-    std::function<void()> on_memcard_saved;
+    std::string save_dir;
     std::string save_state_path;
     std::uint64_t save_state_frame = 0;
     // for the keys of a window run (F5, F8, F9; docs/play-keys.md)
     std::string program_path;                                  // the game's program, set by the host
     std::string game_dir;                                      // --game-dir or the game folder found by the host; caches and build inputs
     std::string command_line;                                  // what the runner was started with, for reports
-    std::string quick_dir;                                     // --quick-dir; default: memory card folder, game folder, then program folder
+    std::string quick_dir;                                     // --quick-dir; default: game folder, then program folder
     std::function<std::string(std::size_t lines)> recent_log;  // the host's copy of the log: its last lines ...
     std::function<std::string(std::size_t lines)> first_log;   // ... and its first lines
     std::function<void()> on_exit;                             // the window run is about to end the process
@@ -194,17 +193,6 @@ std::uint16_t pad_rumble(int pad = 0);
 // The pad state set above goes on to the controller ports at a frame boundary; a test with no frames calls this to take it over now.
 void latch_pads_now();
 void set_audio_sink(std::function<void(const std::int16_t *samples, std::size_t frames)> sink);
-// Writes the memory card file if the game changed the card since the last write; call it wherever the game can end. hurry: do not wait
-// long for the card (Ctrl+C, a crash).
-void flush_memory_card(bool hurry = false);
-// A copy of the memory card as the game sees it now (the file may be up to 50 frames behind). false when no card is in use. With
-// wait false the card is given up after a moment if a card command holds it.
-bool memory_card_image(std::vector<std::uint8_t> &out, bool wait);
-// For a crash handler (runtime/src/iop/sio2.cpp): the newest card goes to "<card>.crash.ps2" beside the card file, never over it.
-// Returns 0 when the card had not changed since it was last written, 1 when the copy was written (`where`, if not null, names it),
-// 2 when the card was busy, 3 when the copy could not be written. It prints nothing.
-int save_memory_card_after_crash(const char **where);
-
 // --- Keys of a window run (docs/play-keys.md): F5 quick save, F8 quick load, F9 problem report ---
 enum class QuickKey { save, load, report, renderer };  // renderer: the game goes on with the other renderer, where the program has two (gs/backend.hpp)
 // Asks for it; any thread may call this. The emulation does the work at the next frame boundary.
@@ -219,7 +207,7 @@ bool quick_notice(QuickNotice &notice);
 // The window thread calls this in its loop: a request the emulation does not answer (the game hangs inside the runner) is given up
 // after a few seconds, and an F9 is then answered from the window thread, without a save state.
 void quick_watchdog();
-// The folder for "states", "reports" or "logs": next to the memory card file (else next to the program), or --quick-dir.
+// The folder for "states", "reports" or "logs": in the profile, or --quick-dir.
 std::string quick_folder(const char *kind);
 // The newest quick save, "" when there is none (--load-state newest).
 std::string quick_newest_state();

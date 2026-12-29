@@ -11,6 +11,7 @@ namespace cttr::pause {
 struct Sheet {
     static constexpr int title=7;
     std::array<std::string,8> text{};
+    std::array<unsigned,7> alternatives{};
     int selected=-1;
     // The logical item can change while the highlighted slot stays put
     // (for example, when paging through bindings with the shoulders).
@@ -104,10 +105,13 @@ struct WidgetEdit {
             else width+=ch==' '?0.6f:ch=='I' || ch=='1' || ch=='/'?0.65f:ch=='W' || ch=='M'?1.45f:1.f;
         }
         const float limit=heading?25.f:selected?17.2f:16.f;
-        const float normal=icon?.8f:base;
-        const float size=std::min(normal*(selected?1.2f:1.f),limit/std::max(1.f,width));
+        const float normal=icon?.72f:base;
+        const float size=std::min(normal*(selected?(icon?1.08f:1.2f):1.f),limit/std::max(1.f,width));
         put(0x58,heading?0x00240280u:0x00160280u);
-        put(0x5c,0.f);
+        // Center the full span, including the part of a multi-key sprite
+        // that extends beyond the native single-character advance.
+        const unsigned extras=heading?0:sheet.alternatives[row];
+        put(0x5c,extras?-.024f*size*extras:0.f);
         put(0x60,(heading?.609375f:.5234375f-row*.05f)+(base-size)*.015625f);
         put(0x64,0.f);
         put(0x68,0.f);

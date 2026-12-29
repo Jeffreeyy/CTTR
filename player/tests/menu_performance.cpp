@@ -127,6 +127,16 @@ static void kartMatches() {
     matches.reset(owners);
     assert(matches.resolve(0,vertices,find,score)==2 && calls==7);
     assert(matches.resolve(1,vertices,find,score)==5 && calls==9);
+
+    // On foot the prefix belongs to scenery and has no initialized
+    // ownership. A distant copy can still supply the closest UV match
+    // when a near copy of the position requests one later.
+    matches.reset({-1,-1,2,3,2,2},2);
+    assert(matches.resolve(2,vertices,find,score)==5 && calls==12);
+    assert(matches.resolve(2,vertices,find,score)==5 && calls==12);
+    matches.reset({-1,-1,2,3,4,5},2);
+    assert(matches.resolve(2,vertices,find,score)==2 && calls==13);
+    matches.reset({-1,-1},2); // scenery only
 }
 
 int main() {
@@ -144,6 +154,13 @@ int main() {
     audioReserve(true, 10);
     audioReserve(false, 10);
     assert(interpolationLimit() == Interpolation::midpoint);
+    assert(parkSampleLimit()==2);
+    audioReserve(false, 42);
+    assert(parkSampleLimit()==3);
+    audioReserve(false, 55);
+    assert(parkSampleLimit()==4);
+    audioReserve(false, 65);
+    assert(parkSampleLimit()==6 && interpolationLimit()==Interpolation::midpoint);
     audioReserve(false, 85);
     assert(interpolationLimit() == Interpolation::full);
     audioReserve(false, 65);

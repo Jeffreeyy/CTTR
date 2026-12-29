@@ -5,14 +5,25 @@
 
 namespace cttr::glyph {
 // Window publishes complete layouts. The graphics thread owns the texture
-// cache and needs the lock only when a binding or active device changes.
+// cache and needs the lock only when a binding, style or device changes.
 inline std::mutex guard;
 inline Layout current;
+struct Cards {
+    Layout foot,race;
+    Icon aim,shoot,power;
+    bool operator==(const Cards&) const = default;
+};
+inline Cards cards;
+inline bool outlined=false;
 inline std::atomic<unsigned> revision{};
-inline void publish(Layout next) {
+inline std::atomic<bool> wide{};
+inline void publish(Layout next,bool outline=false,const Cards* sheets=nullptr) {
     std::lock_guard lock(guard);
-    if (next==current) return;
+    if (next==current && outlined==outline && (!sheets || *sheets==cards)) return;
+    if (sheets) cards=*sheets;
     current=std::move(next);
+    outlined=outline;
+    wide=std::any_of(current.begin(),current.end(),[](const Icon& i){return i.group==Group::alternatives;});
     ++revision;
 }
 
@@ -37,48 +48,117 @@ inline int sprite(std::uint64_t id,int size) {
     }
 }
 
-struct Sprite {
-    static constexpr int size=96;
-    std::array<std::uint32_t,size*size> pixels{};
-    int units=15,rows=15;
-    // The game samples these icons bottom to top, with opaque alpha at 128.
-    void fill(int x,int y,int w,int h,std::uint32_t ink) {
-        const int x0=x*size/units,x1=(x+w)*size/units;
-        const int offset=(size-15*size/rows)/2;
-        for(int i=offset+y*size/rows;i<offset+(y+h)*size/rows;i++)
-            std::fill_n(pixels.data()+(size-1-i)*size+x0,x1-x0,(ink&0xffffffu)|0x80000000u);
-    }
-    void text(int x,int y,int,const std::string& str,std::uint32_t ink) {
-        for (unsigned char ch:str) {
-            const char* dots=kFont[(ch>=32 && ch<=126?ch:'?')-32];
-            for(int j=0;j<8;j++) for(int i=0;i<5;i++)
-                if (dots[j*6+i]=='#') fill(x+i,y+j,1,1,ink);
-            x+=6;
-        }
-    }
-    explicit Sprite(Icon icon) {
-        if (icon.label=="NumEnter") icon.label="NEnt";
-        if (icon.label=="Options") icon.label="Opt";
-        if (icon.label=="RShift") icon.label="RShft";
-        if (icon.label.size()>5) icon.label.resize(5);
-        units=width(icon);
-        // Long keycaps keep their landscape shape inside a square sprite.
-        rows=std::max(15,units*2/3);
-        draw(*this,0,0,1,icon);
-    }
+// Two control diagrams are shipped as padded tiles. The last, narrow
+// strip on the right is shared between both pictures.
+constexpr int flop=count, firstCard=flop+1, firstGuide=firstCard+16, textureCount=firstGuide+6;
+// Extras > Controller uses three smaller transparent diagrams with live
+// text around them. Only two tiles in each diagram contain artwork.
+constexpr std::uint64_t guides[]={
+    0xbf5ba38e56892856ull,0x96a1b986cc3a34ccull, // on foot
+    0x27a617400e3a990full,0xe21cefa14a0aba86ull, // driver
+    0xe4d936f74fcd386full,0xddda97f0dbb166e9ull  // gunner
 };
+inline constexpr int guideHeight(int i) {return (i&1)?64:128;}
+constexpr std::uint64_t tiles[]={
+    0xee9e6a571c107828ull,0xe5af5cce1437c0b0ull,0x125f38a093fcbc50ull,0xc8784391d1615dc0ull,
+    0xc76d4e3924fb89adull,0x8e31ac7764439be0ull,0x553797b634489575ull,0x304c020c01f734ddull,
+    0xa2459102be9686bbull,0x4c2fccf07a441acaull,0x3486439047d5eaf5ull,0xc8784391d1615dc0ull,
+    0xa36c04bdb517f9f9ull,0x892bc81a643da15eull,0xb499bddb5d28484cull,0x304c020c01f734ddull
+};
+inline constexpr int tileWidth(int i) {
+    constexpr int widths[]={256,256,128,32};
+    return widths[i%4];
+}
+inline bool candidate(int w,int h) {
+    return ((w==32 || w==64) && h==32) || (w==64 && h==64) ||
+        (h==256 && (w==32 || w==128 || w==256)) || (w==256 && (h==128 || h==64));
+}
+inline int textureId(std::uint64_t id,int w,int h) {
+    if (w==256 && (h==128 || h==64)) {
+        for (int i=0;i<int(std::size(guides));++i)
+            if (id==guides[i] && h==guideHeight(i)) return firstGuide+i;
+        return -1;
+    }
+    if (w==64 && h==32 && (id==0xdd9895c2f78e45f9ull || id==0xeb15fa81f8b48471ull)) return flop;
+    if (h==256) {
+        for (int i=0;i<16;++i) if (tiles[i]==id && w==tileWidth(i)) return firstCard+i;
+        return -1;
+    }
+    return w==h?sprite(id,w):-1;
+}
+
+// One texture per native text slot. Grow the slot around its center for
+// alternate bindings. Matching spaces in the string reserve the advance.
+inline float step(const Icon& icon) {
+    if (icon.group==Group::alternatives) return 1.42f;
+    if (icon.group==Group::sequence) return 1.16f;
+    return .86f;
+}
+inline float span(const Icon& icon) {
+    if (icon.group==Group::steering) return 2.9f;
+    return 1.f+step(icon)*extraColumns(icon);
+}
+template<class X>
+void widen(int button,unsigned vertices,X x) {
+    if (button<0 || button>=count || !vertices || !wide.load(std::memory_order_relaxed)) return;
+    float scale;
+    {
+        std::lock_guard lock(guard);
+        scale=span(current[button]);
+    }
+    if (scale<=1) return;
+    int lo=x(0),hi=lo;
+    for (unsigned i=1;i<vertices;++i) {
+        lo=std::min(lo,int(x(i)));
+        hi=std::max(hi,int(x(i)));
+    }
+    const float mid=.5f*(lo+hi);
+    for (unsigned i=0;i<vertices;++i)
+        x(i)=unsigned(std::clamp(mid+(x(i)-mid)*scale+.5f,0.f,65535.f));
+}
+
+struct Sprite {
+    static constexpr int size=128;
+    std::vector<std::uint32_t> pixels;
+    explicit Sprite(const Icon& icon,bool outline=false,int resolution=size);
+};
+// Native settings can use these five slots for multiple keys at once.
+// Give the label between them enough texels when the quad is widened.
+inline constexpr int textureWidth(int id) {
+    if (id>=firstGuide) return 512;
+    if (id>=firstCard) return tileWidth(id-firstCard);
+    return id==cross || id==circle || id==square || id==leftStick || id==rightStick ? 256 : Sprite::size;
+}
+inline constexpr int textureHeight(int id) {
+    if (id>=firstGuide) return guideHeight(id-firstGuide)*2;
+    return id>=firstCard?256:textureWidth(id);
+}
+std::vector<std::uint32_t> controlTile(int index,unsigned& stamp);
+std::vector<std::uint32_t> guideTile(int index,unsigned& stamp);
 
 template<class Texture>
 inline void update(Texture* texture,int button,unsigned& version) {
     if (version==revision.load()) return;
+    if (button>=firstCard) {
+        unsigned stamp;
+        const auto tile=button>=firstGuide?guideTile(button-firstGuide,stamp):controlTile(button-firstCard,stamp);
+        if (texture->Update(texture->GetRect(),tile.data(),textureWidth(button)*4)) version=stamp;
+        return;
+    }
     Icon icon;
     unsigned stamp;
+    bool outline;
     {
         std::lock_guard lock(guard);
-        icon=current[button];
+        if (button==flop) {
+            icon=cards.foot[cross];
+            icon.extra={cards.foot[circle]};
+            icon.group=Group::sequence;
+        } else icon=current[button];
+        outline=outlined;
         stamp=revision.load();
     }
-    const Sprite glyph(icon);
-    if (texture->Update(texture->GetRect(),glyph.pixels.data(),Sprite::size*4)) version=stamp;
+    const Sprite glyph(icon,outline,textureWidth(button));
+    if (texture->Update(texture->GetRect(),glyph.pixels.data(),textureWidth(button)*4)) version=stamp;
 }
 }

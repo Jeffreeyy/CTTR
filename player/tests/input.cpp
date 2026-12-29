@@ -19,6 +19,12 @@ int main(int argc,char** argv) {
     assert(state.read(ram.data())==Mode::race);
     place(0x79b770,"art/levels/solar_arena/track_english.p3d");
     assert(state.read(ram.data())==Mode::race);
+    place(0x79b770,"art/levels/adventure_arena/track_english_low_poly.p3d");
+    assert(state.read(ram.data())==Mode::splitRace && driving(Mode::splitRace));
+    place(0x79b770,"art/levels/bonus1_arena/track_english_low_poly.p3d");
+    assert(state.read(ram.data())==Mode::splitRace);
+    place(0x79b770,"art/levels/fairy_A_arena/track_english.p3d");
+    assert(state.read(ram.data())==Mode::race);
     place(0x79b770,"art/levels/solar_arena/track_other.p3d");
     assert(state.read(ram.data())==Mode::menus);
     place(0x79b770,"art/levels/onfoot_adventure/track_english.p3d");
@@ -128,6 +134,20 @@ int main(int argc,char** argv) {
     word(widget+0x6c,0);
     publish({});
     check(u"\xb9",u"\xb9");
+    interactive=true;
+    constexpr unsigned font=0x720000;
+    word(widget+0x84,font);
+    check(u"\xb9 SELECT",u"\xb9 SELECT"); // unknown font
+    word(font,0x57e648); word(font+8,0x94371965); word(font+12,0xc5d52508);
+    check(u"\xb9 SELECT",u"\xb9  SELECT");
+    check(u"SELECT\xb9",u"SELECT  \xb9");
+    check(u"\xb9  SELECT",u"\xb9  SELECT");
+    check(u"Press \xb9, \xba.",u"Press  \xb9,  \xba.");
+    check(u"\xb3 BACK ",u"\xb3  BACK ");
+    word(widget+0x6c,0x30204);
+    check(u"\xb9 SELECT",u"\xb9 SELECT");
+    word(widget+0x6c,0); word(widget+0x84,0);
+    interactive=false;
     using namespace cttr::pause;
     assert(hit(640,206,1280,720,16.f/9)==0);
     assert(hit(1280,494,2560,720,16.f/9)==6);

@@ -1697,6 +1697,11 @@ VS_OUTPUT vs_main(VS_INPUT input)
 		output.ti = 0;
 	}
 
+#if CTTR_LIFT
+	// CTTR opaque fill. Match the CPU's byte rounding before interpolation.
+	uint3 c = input.c.rgb;
+	input.c.rgb += (c * (128u - min(c, 128u)) + 384u) / 768u;
+#endif
 	output.c = input.c;
 	output.t.z = input.f.r;
 

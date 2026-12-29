@@ -5,6 +5,7 @@
 #include "prompts.hpp"
 #include "pause_sound.hpp"
 #include "vendor.hpp"
+#include "scene_animation.hpp"
 #include "scene_hud.hpp"
 #include "guest.hpp"
 #include "movie.hpp"

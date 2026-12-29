@@ -16,13 +16,59 @@ inline int refreshHz = 0;  // zero when SDL cannot query the display
 // limiter prevents the queue from recovering when the device runs ahead.
 inline std::atomic<int> periodUs{16683};
 
-// The renderer may spend the slack between EE refreshes on more samples.
-// Reserve time for the required frame. Carry overruns forward so a slow GPU
-// doesn't get more work while the producer is waiting for it.
+#ifdef _WIN32
+// Sleep through most of a frame wait. Return false for the portable
+// fallback when the host does not support high-resolution timers.
+bool sleepForFrame(std::chrono::nanoseconds left);
+#else
+inline bool sleepForFrame(std::chrono::nanoseconds) { return false; }
+#endif
 using Clock=std::chrono::steady_clock;
 // Set by geometry for a particular sample and consumed just before present.
 inline thread_local Clock::time_point due{};
 inline thread_local Clock::duration slept{};
+// A park picture occupies two NTSC fields. Budget the whole picture:
+// matching and unpacking happen only once, before the first sample.
+// FIFO absorbs the remaining variation between individual submissions.
+struct ParkCadence {
+    Clock::time_point next{},first{};
+    Clock::duration interval{};
+    int carry=0, count=0;
+    static bool supported(int hz) {return hz>=120 && hz<=150;}
+    int plan(int hz,Clock::time_point now,int fieldUs,int limit=6) {
+        using namespace std::chrono;
+        if (!supported(hz) || limit<3) { *this={}; return 0; }
+        const auto period=microseconds(2*fieldUs);
+        if (next==Clock::time_point{} || next>now+period || now>next+period) next=now;
+        const auto late=now-next;
+        const int slots=carry+hz*2*fieldUs;
+        interval=duration_cast<Clock::duration>(seconds(1))/hz;
+        // Leave half a slot for filling the next packet and matching.
+        // Carry the fractional monitor interval across both fields.
+        first=next+interval/2-interval*carry/1000000;
+        carry=slots%1000000;
+        next+=period;
+        count=slots/1000000;
+        // One long 5-draw update is normal at 144 Hz. Give back an
+        // optional slot on sustained lateness, then fall back to the
+        // per-field budget if the producer is still getting blocked.
+        if (late>interval*3/2) --count;
+        if (late>interval*3) --count;
+        if (count<3 || count>6 || late>interval*4) { *this={}; return 0; }
+        if (count>limit) {
+            count=limit;
+            // Spread a reduced series across the whole picture. Do not
+            // rush the first few samples and then hold the endpoint.
+            interval=duration_cast<Clock::duration>(period)/count;
+            first=next-period+interval/2;
+        }
+        return count;
+    }
+    Clock::time_point target(int i) const {return first+interval*(i-1);}
+};
+// The renderer may spend the slack between EE refreshes on more samples.
+// Reserve time for the required frame. Carry overruns forward so a slow GPU
+// doesn't get more work while the producer is waiting for it.
 struct Budget {
     using Clock=std::chrono::steady_clock;
     using Duration=std::chrono::duration<double,std::milli>;
@@ -34,6 +80,18 @@ struct Budget {
     int headroom=0;
     int refreshRemainder=0;
     bool overrun=false, measured=false;
+    // At three draws per game update, two equal halves produce intervals
+    // of 16.7, 8.3, 8.3 ms. Only split a pair into thirds once the budget
+    // has backed off to one sample per field but still measured an extra.
+    // Leave lighter scenes free to recover to four draws, and avoid
+    // promising a third draw when one sample approaches 10 ms.
+    bool useThirds(int syncHz) const {
+        return (syncHz==0 || syncHz>=120) && measured && samples==1 &&
+               cost*2.35>=period && cost*1.75<period;
+    }
+    Clock::time_point third(bool second) const {
+        return origin+(deadline-origin)*(second ? 1 : 2)/3;
+    }
     int subdivisions(double available,bool newPair,int syncHz=0) {
         // Matching runs once per pair. Spread that one delay over both
         // halves when choosing a rate, then check each deadline below.
@@ -65,7 +123,7 @@ struct Budget {
         return count;
     }
     void reset() {origin=deadline={}; due={}; cost=5.; samples=2; headroom=refreshRemainder=0; overrun=measured=false;}
-    void begin(Clock::time_point now) {
+    void begin(Clock::time_point now,bool earlySplit=false) {
         // Use the producer's audio-steered interval for uncapped output too.
         const auto step=std::chrono::duration_cast<Clock::duration>(
             std::chrono::microseconds(periodUs.load(std::memory_order_relaxed)));
@@ -80,7 +138,9 @@ struct Budget {
         // after a single late frame with an otherwise steady producer.
         // Presentation can finish a little beyond the target while FIFO
         // releases the back buffer. Do not compound that latency every tick.
-        const auto error=now-origin;
+        // An intentional early first sample leaves time for two more.
+        // Keep the endpoint on the guest clock in that case.
+        const auto error=(earlySplit ? std::max(origin,now) : now)-origin;
         const auto late=std::max(Clock::duration::zero(),error-step/5);
         deadline=origin+step+std::clamp((error<Clock::duration::zero()?error:late)/4,-step/24,step/24);
         if (cost>period*.5) cost*=.94;

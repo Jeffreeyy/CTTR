@@ -130,7 +130,7 @@ inline bool set_env(const char *name, const std::string &value) {
 bool move_replacing(const std::string &from, const std::string &to, std::string *why = nullptr);
 
 // Holds a lock file for as long as this object lives (in practice: the whole run), so that two runs of the program never use the
-// same memory card at the same time; each would write its own card over the other's saves. On Windows the file is opened with no
+// same save folder at the same time. On Windows the file is opened with no
 // sharing and is deleted when it is closed, which the system also does when the program crashes or is killed; elsewhere it is an
 // flock(), which ends with the process too, and the empty file stays.
 class FileLock {

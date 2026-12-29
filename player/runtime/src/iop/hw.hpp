@@ -12,8 +12,7 @@ void state(cttr::machine::state::Stream &s);
 
 void reset();
 // What an IOP reset (SIF command 0x80000003) clears of the IOP side: interrupts, DMA channels, USB. The sound chip keeps its memory
-// and voices, the pads and the memory card their state (the console does not reset them either); only the tick it had queued is
-// scheduled again.
+// and voices, and the controllers keep their state. The queued tick is scheduled again.
 void soft_reset();
 void raise_interrupt(unsigned line);
 void set_interrupt_mask(unsigned line, bool enabled);

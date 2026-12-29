@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="332" viewBox="0 0 960 332" role="img" aria-labelledby="title description">
+  <title id="title">Midway submissions per second on the warm Enhanced route</title>
+  <desc id="description">Median one-second counts across three paired replays. The optimized player stays near 90 on the bridge, up from the low 80s. It reaches 144 during a camera turn in the plaza.</desc>
+  <rect width="960" height="332" rx="14" fill="#f8fafc"/>
+  <g font-family="Segoe UI, Arial, sans-serif" font-size="14" fill="#334155">
+    <text x="34" y="34" font-size="19" font-weight="600" fill="#0f2436">Renderer submissions per second</text>
+    <text x="34" y="57">4K Enhanced  ·  Median count per second across three warm runs</text>
+    <path d="M651 35h34" stroke="#674896" stroke-width="3" stroke-dasharray="6 4"/>
+    <text x="696" y="40">Original</text>
+    <path d="M794 35h34" stroke="#007b70" stroke-width="3.5"/>
+    <text x="839" y="40">Optimized</text>
+    <rect x="76" y="96" width="280" height="162" fill="#e1eaf2"/>
+    <path d="M356 96v162" stroke="#a9bacc" stroke-dasharray="4 4"/>
+    <g text-anchor="middle" font-weight="600">
+      <text x="216" y="85">Bridge and approach</text>
+      <text x="636" y="85">Plaza camera turns</text>
+    </g>
+    <g text-anchor="end">
+      <path d="M76 258h840" stroke="#c5d0dc"/><text x="64" y="263">60</text>
+      <path d="M76 222h840" stroke="#c5d0dc"/><text x="64" y="227">80</text>
+      <path d="M76 186h840" stroke="#c5d0dc"/><text x="64" y="191">100</text>
+      <path d="M76 150h840" stroke="#c5d0dc"/><text x="64" y="155">120</text>
+      <path d="M76 114h840" stroke="#c5d0dc"/><text x="64" y="119">140</text>
+    </g>
+    <g text-anchor="middle">
+      <text x="76" y="281">2</text>
+      <text x="196" y="281">5</text>
+      <text x="316" y="281">8</text>
+      <text x="436" y="281">11</text>
+      <text x="556" y="281">14</text>
+      <text x="676" y="281">17</text>
+      <text x="796" y="281">20</text>
+      <text x="916" y="281">23</text>
+      <text x="496" y="310">Seconds since the first presentation</text>
+    </g>
+    <g fill="#674896">
+      <polyline fill="none" stroke="#674896" stroke-width="3.2" stroke-linejoin="round" stroke-dasharray="6 4" points="96,213.0 136,220.2 176,213.0 216,214.8 256,218.4 296,216.6 336,213.0 376,186.0 416,150.0 456,187.8 496,214.8 536,184.2 576,166.2 616,169.8 656,216.6 696,186.0 736,151.8 776,211.2 816,187.8 856,160.8 896,209.4"/>
+      <circle cx="96" cy="213.0" r="3.7"><title>Original, 2–3 s, 85 submissions</title></circle>
+      <circle cx="136" cy="220.2" r="3.7"><title>Original, 3–4 s, 81 submissions</title></circle>
+      <circle cx="176" cy="213.0" r="3.7"><title>Original, 4–5 s, 85 submissions</title></circle>
+      <circle cx="216" cy="214.8" r="3.7"><title>Original, 5–6 s, 84 submissions</title></circle>
+      <circle cx="256" cy="218.4" r="3.7"><title>Original, 6–7 s, 82 submissions</title></circle>
+      <circle cx="296" cy="216.6" r="3.7"><title>Original, 7–8 s, 83 submissions</title></circle>
+      <circle cx="336" cy="213.0" r="3.7"><title>Original, 8–9 s, 85 submissions</title></circle>
+      <circle cx="376" cy="186.0" r="3.7"><title>Original, 9–10 s, 100 submissions</title></circle>
+      <circle cx="416" cy="150.0" r="3.7"><title>Original, 10–11 s, 120 submissions</title></circle>
+      <circle cx="456" cy="187.8" r="3.7"><title>Original, 11–12 s, 99 submissions</title></circle>
+      <circle cx="496" cy="214.8" r="3.7"><title>Original, 12–13 s, 84 submissions</title></circle>
+      <circle cx="536" cy="184.2" r="3.7"><title>Original, 13–14 s, 101 submissions</title></circle>
+      <circle cx="576" cy="166.2" r="3.7"><title>Original, 14–15 s, 111 submissions</title></circle>
+      <circle cx="616" cy="169.8" r="3.7"><title>Original, 15–16 s, 109 submissions</title></circle>
+      <circle cx="656" cy="216.6" r="3.7"><title>Original, 16–17 s, 83 submissions</title></circle>
+      <circle cx="696" cy="186.0" r="3.7"><title>Original, 17–18 s, 100 submissions</title></circle>
+      <circle cx="736" cy="151.8" r="3.7"><title>Original, 18–19 s, 119 submissions</title></circle>
+      <circle cx="776" cy="211.2" r="3.7"><title>Original, 19–20 s, 86 submissions</title></circle>
+      <circle cx="816" cy="187.8" r="3.7"><title>Original, 20–21 s, 99 submissions</title></circle>
+      <circle cx="856" cy="160.8" r="3.7"><title>Original, 21–22 s, 114 submissions</title></circle>
+      <circle cx="896" cy="209.4" r="3.7"><title>Original, 22–23 s, 87 submissions</title></circle>
+    </g>
+    <g fill="#007b70">
+      <polyline fill="none" stroke="#007b70" stroke-width="3.2" stroke-linejoin="round" points="96,204.0 136,205.8 176,204.0 216,204.0 256,204.0 296,204.0 336,204.0 376,166.2 416,106.8 456,150.0 496,204.0 536,159.0 576,126.6 616,162.6 656,205.8 696,155.4 736,110.4 776,193.2 816,164.4 856,119.4 896,200.4"/>
+      <circle cx="96" cy="204.0" r="3.7"><title>Optimized, 2–3 s, 90 submissions</title></circle>
+      <circle cx="136" cy="205.8" r="3.7"><title>Optimized, 3–4 s, 89 submissions</title></circle>
+      <circle cx="176" cy="204.0" r="3.7"><title>Optimized, 4–5 s, 90 submissions</title></circle>
+      <circle cx="216" cy="204.0" r="3.7"><title>Optimized, 5–6 s, 90 submissions</title></circle>
+      <circle cx="256" cy="204.0" r="3.7"><title>Optimized, 6–7 s, 90 submissions</title></circle>
+      <circle cx="296" cy="204.0" r="3.7"><title>Optimized, 7–8 s, 90 submissions</title></circle>
+      <circle cx="336" cy="204.0" r="3.7"><title>Optimized, 8–9 s, 90 submissions</title></circle>
+      <circle cx="376" cy="166.2" r="3.7"><title>Optimized, 9–10 s, 111 submissions</title></circle>
+      <circle cx="416" cy="106.8" r="3.7"><title>Optimized, 10–11 s, 144 submissions</title></circle>
+      <circle cx="456" cy="150.0" r="3.7"><title>Optimized, 11–12 s, 120 submissions</title></circle>
+      <circle cx="496" cy="204.0" r="3.7"><title>Optimized, 12–13 s, 90 submissions</title></circle>
+      <circle cx="536" cy="159.0" r="3.7"><title>Optimized, 13–14 s, 115 submissions</title></circle>
+      <circle cx="576" cy="126.6" r="3.7"><title>Optimized, 14–15 s, 133 submissions</title></circle>
+      <circle cx="616" cy="162.6" r="3.7"><title>Optimized, 15–16 s, 113 submissions</title></circle>
+      <circle cx="656" cy="205.8" r="3.7"><title>Optimized, 16–17 s, 89 submissions</title></circle>
+      <circle cx="696" cy="155.4" r="3.7"><title>Optimized, 17–18 s, 117 submissions</title></circle>
+      <circle cx="736" cy="110.4" r="3.7"><title>Optimized, 18–19 s, 142 submissions</title></circle>
+      <circle cx="776" cy="193.2" r="3.7"><title>Optimized, 19–20 s, 96 submissions</title></circle>
+      <circle cx="816" cy="164.4" r="3.7"><title>Optimized, 20–21 s, 112 submissions</title></circle>
+      <circle cx="856" cy="119.4" r="3.7"><title>Optimized, 21–22 s, 137 submissions</title></circle>
+      <circle cx="896" cy="200.4" r="3.7"><title>Optimized, 22–23 s, 92 submissions</title></circle>
+    </g>
+  </g>
+</svg>

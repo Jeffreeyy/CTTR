@@ -187,7 +187,7 @@ public:
 
 	// Allocates a temporary CPU staging buffer, fires the callback with it to populate, then copies to a GPU buffer.
 	bool AllocatePreinitializedGPUBuffer(u32 size, ID3D12Resource** gpu_buffer, D3D12MA::Allocation** gpu_allocation,
-		const std::function<void(void*)>& fill_callback);
+		const std::function<void(void*)>& fill_callback, bool vertex_buffer = false);
 	void UploadIndices(D3D12StreamBuffer& buffer, const void* index, size_t count);
 
 private:
@@ -397,6 +397,16 @@ private:
 	D3D12StreamBuffer m_texture_stream_buffer;
 	ComPtr<ID3D12Resource> m_expand_index_buffer;
 	ComPtr<D3D12MA::Allocation> m_expand_index_buffer_allocation;
+	ComPtr<ID3D12Resource> m_cttr_track;
+	ComPtr<D3D12MA::Allocation> m_cttr_track_allocation;
+	u64 m_cttr_track_revision = 0;
+	struct ShadowSlot
+	{
+		D3D12StreamBuffer storage;
+		std::uint64_t last_use = 0;
+	};
+	ShadowSlot m_cttr_uploads[NUM_COMMAND_LISTS];
+	void DrawShadowBatch();
 
 	D3D12DescriptorHandle m_point_sampler_cpu;
 	D3D12DescriptorHandle m_linear_sampler_cpu;
@@ -412,6 +422,7 @@ private:
 	std::array<std::array<ComPtr<ID3D12PipelineState>, 4>, 2> m_primid_image_setup_pipelines{}; // [depth][datm]
 	ComPtr<ID3D12PipelineState> m_fxaa_pipeline;
 	ComPtr<ID3D12PipelineState> m_sun_pipeline;
+	ComPtr<ID3D12PipelineState> m_cttr_projection;
 	ComPtr<ID3D12PipelineState> m_lighting_pipeline;
 	ComPtr<ID3D12PipelineState> m_shadeboost_pipeline;
 	ComPtr<ID3D12PipelineState> m_imgui_pipeline;

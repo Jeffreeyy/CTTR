@@ -40,7 +40,8 @@ inline void pacePresent() {
         // faster displays too, where FIFO alone permits back-to-back frames.
         if(display::uncapped) target=std::max(now,display::due);
         const auto submitted=now;
-        if(target>now+milliseconds(2)) std::this_thread::sleep_until(target-microseconds(1400));
+        if(target>now && !display::sleepForFrame(target-now) && target>now+milliseconds(2))
+            std::this_thread::sleep_until(target-microseconds(1400));
         while((now=Clock::now())<target) std::this_thread::yield();
         display::slept=now-submitted;
         // Limit phase recovery to about 2 ms per refresh. A long stall,
@@ -50,7 +51,11 @@ inline void pacePresent() {
     } else t.deadline=now;
     t.last=now;
 }
+// Set only when the device successfully creates the world-space pipeline.
+inline thread_local bool projectOnDevice=false;
+struct ShadowBatch;
 struct Pass {
+    ShadowBatch* shadow=nullptr;
     const void* vertices=nullptr;
     unsigned count=0;
     bool lighting=false;

@@ -16,7 +16,7 @@ enum class Command {
     change_keys,
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     display, sound, pad, goBack, adjust, player, ldead, rdead, lsens, rsens, trigger, invertL, invertR, vibrate,
-    volume, focus, contrast, hints, hud, fxaa, subpixel, detail, grade, vsync, uncapped,
+    volume, focus, contrast, hints, iconStyle, hud, fxaa, subpixel, detail, grade, vsync, uncapped,
     key_defaults   // keys page: put back the default keys (asked once, like Quit)
 };
 
@@ -62,7 +62,11 @@ public:
     void set_picture_entries(bool usable) { picture_entries_ = usable; }
     void set_renderer_entry(bool usable) { renderer_entry_ = usable; }
     bool capturing() const { return capturing_; }        // a line waits for the next key or mouse button
-    int key_row() const { return selected_; }            // highlighted binding or option
+    // A long list of alternatives can occupy several selectable lines.
+    // Every line still edits the same binding, even across a page break.
+    int key_row() const {
+        return selected_<int(key_lines_.size())?key_lines_[selected_].row:selected_;
+    }
     void stop_capture() { capturing_ = false; }
     bool back();                                         // return to the parent and restore its highlight
 private:
@@ -81,7 +85,9 @@ private:
     std::array<int,7> slots_{};
     int page_size_=0,entry_count_=0;
     void enter(Page next);
-    int key_rows_ = 0, top_ = 0;  // keys page: number of lines, first line shown
+    struct KeyLine { int row; size_t first; };
+    std::vector<KeyLine> key_lines_;
+    int top_ = 0;
     bool capturing_ = false;
     bool defaults_armed_ = false;  // "Put back the default keys" was chosen once
     int count() const;         // lines that can be highlighted on the current page

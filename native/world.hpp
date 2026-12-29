@@ -1,14 +1,10 @@
 #pragma once
 #include "gpu_geometry.hpp"
+#include "render_worker.hpp"
 #include <algorithm>
 #include <vector>
 
 namespace cttr::world {
-// Positions are in CTTR units. The sun and both shadow grids remain parallel
-// to fixed world axes as the player turns. Larger depth is closer to the sun.
-inline const Vec sun=Vec{-.48f,.84f,-.27f}.unit();
-inline const Vec across=sun.cross({0,0,1}).unit();
-inline const Vec along=sun.cross(across);
 struct DepthMap {
     int size;
     float scale;
@@ -130,6 +126,23 @@ inline bool volumePacket(const Frame& frame,const Command& c) {
     return (p->half[0]>>60)==2 && (p->half[1]&255)==0x41 &&
            n%3==0 && c.count==1+2*n && (color==8 || color==255);
 }
+
+// Clipping the on-foot shadow into triangle fans can set alpha to 1
+// and leave varying Q values. This pass is untextured, so only the two
+// winding colors and their near-zero alpha identify the mask.
+template<class Vertex>
+inline bool volumeColors(const Vertex* vertices,unsigned count) {
+    bool front=false, back=false;
+    for (unsigned i=0;i<count;++i) {
+        const auto& c=vertices[i].RGBAQ;
+        if (c.A>1 || c.R!=c.G || c.R!=c.B) return false;
+        if (c.R==255) front=true;
+        else if (c.R==8) back=true;
+        else return false;
+    }
+    return front && back;
+}
+
 template<class Quad>
 inline bool screenPacket(const Quad* packet,unsigned n) {
     if (!n) return false;
@@ -140,6 +153,16 @@ inline bool screenPacket(const Quad* packet,unsigned n) {
     return true;
 }
 struct Scene {
+    std::vector<gpu::Vertex> directional[2];
+    gpu::ShadowUpload upload;
+    bool projected=false;
+    static constexpr float cascadeSpan(int cascade) {return cascade?92.f:28.f;}
+    Vec origin(int cascade) const {
+        const float span=cascadeSpan(cascade);
+        Vec center=pose.eye+pose.forward*(cascade?31.f:10.f);
+        auto snap=[&](Vec axis) {return std::round(center.dot(axis)*512/span)*span/512;};
+        return {snap(across),snap(along),center.dot(sun)};
+    }
     std::vector<gpu::Face> characters;
     bool foot=false;
     Pose pose{};
@@ -149,6 +172,14 @@ struct Scene {
     Lamp lamps[8]{},next[8]{};
     unsigned count=0,pending=0,lit=0,blocked=0,local=0,occluded=0;
     bool maps=true,lights=true;
+    render::Worker casters;
+    void projectCascades() {
+        for (int i=0;i<2;++i) {
+            mesh.upload.swap(directional[i]);
+            mesh.projectSun(origin(i),cascadeSpan(i));
+            mesh.upload.swap(directional[i]);
+        }
+    }
     Scene() {
         auto on=[](const char* key){const char* v=std::getenv(key);return !v || std::strcmp(v,"0");};
         maps=on("CTTR_MAPS");
@@ -158,7 +189,9 @@ struct Scene {
         if (!lights || pending>=8 || !((pos-pose.eye).dot(pos-pose.eye)<10000)) return;
         next[pending++]={pos,color,std::clamp(radius,2.f,14.f)};
     }
-    template<class Frame> void prepare(const Frame& frame) {
+    template<class Frame> void prepare(const Frame& frame,bool parallel=false) {
+        projected=false;
+        upload={};
         static bool reported=false;
         if (lit && (view().trace || !reported))
             std::fprintf(stderr,"[world] eye=%.3f,%.3f,%.3f projection=%.4f,%.4f casters=%d,%d lights=%u vertices=%u shadowed=%u local=%u occluded=%u\n",
@@ -184,6 +217,22 @@ struct Scene {
             close.clear(pose.eye+pose.forward*10);
             farther.clear(pose.eye+pose.forward*31);
         }
+        // The opaque pass only needs pose and the new light queue. Build
+        // casters and both sun maps from the immutable packet in parallel.
+        // All device calls stay on the GS. Only the worker writes the slot.
+        if (parallel && foot && maps && worldMode() && gpu::enabled()) {
+            projected=!gpu::projectOnDevice;
+            if (!projected && gpu::acquireUpload) upload=gpu::acquireUpload();
+            casters.start([this,&frame] {
+                build(frame);
+                if (projected) projectCascades();
+                else upload.stage(mesh.faces,characters);
+            });
+        } else build(frame);
+    }
+    template<class Frame> void build(const Frame& frame) {
+        const bool hardware=gpu::enabled(), world=worldMode();
+        const bool scenery=world && maps;
         // Replay only complete VU packed STQ/RGBA/XYZF2 strips. ADC on the
         // third vertex suppresses the triangle, including strip restarts.
         bool actors=false;
@@ -194,7 +243,7 @@ struct Scene {
                 if (pose.race) break;
                 actors=true;
             }
-            if (!worldMode() && !actors) continue;
+            if (!actors && (!world || (hardware && !scenery))) continue;
             if (cmd.path!=1 || cmd.count<10) continue;
             const auto* p=frame.data.data()+cmd.start;
             unsigned n=p[0].half[0]&32767;
@@ -211,8 +260,8 @@ struct Scene {
                 Vec c=pose.position(int(xy&65535)-32768,int((xy>>32)&65535)-32768,q);
                 if (++valid>=3 && !(zf&(1ull<<47))) {
                     if (actors && characters.size()<32768) characters.push_back({a,b,c});
-                    if (gpu::enabled()) {
-                        if (worldMode() && maps && !actors) mesh.add(a,b,c);
+                    if (hardware) {
+                        if (!actors) mesh.add(a,b,c);
                     }
                     else {
                         close.triangle(a,b,c);
@@ -223,7 +272,7 @@ struct Scene {
                 a=b;b=c;
             }
         }
-        if (gpu::enabled() && worldMode() && maps) mesh.finish(pose);
+        if (hardware && scenery) mesh.finish(pose);
     }
     Vec shade(Vec p, Vec normal) {
         ++lit;

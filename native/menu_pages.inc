@@ -65,8 +65,7 @@ void Menu::populate(const Values& v) {
         title_="ACCESSIBILITY";
         toggle(C::focus,"Pause on focus loss",pauseAway);
         toggle(C::contrast,"High contrast menu",contrast);
-        static const char* const styles[]={"Auto","Xbox","PlayStation","Position","Nintendo"};
-        add(C::hints,"Controller icons",styles[prompts],true);
+        add(C::hints,"Pad icons",families[prompts].name,true);
         add(C::preferences,"Game preferences",">");
     } else if (page_==Page::input) {
         title_="INPUT";
@@ -75,6 +74,7 @@ void Menu::populate(const Values& v) {
         add(C::player,"Player",std::to_string(player+1)+" / "+std::to_string(players),true);
         add(C::pad_keys,"Controller bindings",">");
         add(C::pad,"Controller tuning",">");
+        add(C::iconStyle,"Icon style",outline?"Outline":"Filled",true);
     } else {
         title_="CONTROLLER";
         const auto& pad=cttr::controllers[player];
@@ -117,7 +117,8 @@ void Menu::adjust(Command c,int step) {
     case C::volume: cttr::live::volume=change(cttr::live::volume,0,100); break;
     case C::contrast: contrast^=1; break;
     case C::focus: pauseAway^=1; break;
-    case C::hints: prompts=(prompts+step+5)%5; break;
+    case C::hints: prompts=(prompts+step+familyCount)%familyCount; break;
+    case C::iconStyle: outline=!outline; break;
     case C::hud:
         cttr::live::hud=change(int(cttr::live::hudScale(cttr::view().hud)*100+.5f),50,100);
         if (hudLocked) return;

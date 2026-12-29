@@ -7,6 +7,7 @@
 #include <set>
 #include "native/device_input.hpp"
 #include "native/prompt_textures.hpp"
+#include "native/kenney/atlas.hpp"
 
 int main() {
     using namespace cttr::ui;
@@ -39,10 +40,19 @@ int main() {
         device=d;
         cttr::glyph::Layout icons{};
         const auto page=m.game_page(v,&icons);
-        assert(page.selected==0 && page.text[6]=="\xb8 BACK");
+        assert(page.selected==0 && page.text[6]=="\xb8  BACK");
         assert(icons[cttr::glyph::r1].device==d);
     }
     choose(4); // Input
+    assert(draw().text[5]=="ICON STYLE - FILLED");
+    m.move(5); m.change(-1);
+    assert(draw().text[5]=="ICON STYLE - OUTLINE" && outline && dirty);
+    std::istringstream outlinedSettings(serialize());
+    m.change(1);
+    assert(!outline && restore(outlinedSettings) && outline);
+    std::istringstream duplicate(serialize()+"OUTLINE 0\n");
+    assert(!restore(duplicate) && outline);
+    m.change(1); m.move(-5);
     choose(4); // controller tuning
     m.change(1); m.move(1); m.change(1);
     assert(player==1 && cttr::controllers[1].dead[0]==1 && !cttr::controllers[0].dead[0]);
@@ -81,8 +91,14 @@ int main() {
     choose(1); // Accessibility
     m.change(1); assert(pauseAway==1);
     m.move(1); m.change(1); assert(contrast==1);
-    m.move(1); m.change(-1); assert(hints()==Device::nintendo);
+    m.move(1); m.change(-1); assert(hints()==Device::quest);
     m.change(1); assert(hints()==Device::playstation);
+    for (int i=1;i<=familyCount;i++) {
+        m.change(1);
+        assert(prompts==i%familyCount);
+        assert(hints()==(prompts?families[prompts].device:device));
+        assert(draw().text[2].size()<=31);
+    }
     back();
     choose(1); // Input
     choose(0,C::change_keys);
@@ -161,9 +177,30 @@ int main() {
     assert(m.pick_row(3,-1) && m.click_step()==-1 && m.choose()==C::key_edit);
     assert(m.game_page(v).text[3]=="INTERACT - PRESS KEY" && !m.pick_row(1,1));
     device=Device::mouse;
-    assert(m.game_page(v,&menuIcons).text[6]=="\xb8 CANCEL");
+    assert(m.game_page(v,&menuIcons).text[6]=="\xb8  CANCEL");
     assert(menuIcons[cttr::glyph::r1]==cttr::glyph::key("Esc"));
     m.stop_capture();
+    v.key_rows[0].icons={cttr::glyph::key("Space"),cttr::glyph::key("Enter"),cttr::glyph::key("Keypad Enter")};
+    page=m.game_page(v,&menuIcons);
+    assert(page.text[0]=="JUMP         \xb9" && page.alternatives[0]==2);
+    assert(menuIcons[cttr::glyph::cross].group==cttr::glyph::Group::alternatives);
+    assert(m.game_page(v).text[0]=="JUMP - SPACE OR ENTER OR NUMENT");
+    assert(menuIcons[cttr::glyph::cross].extra.size()==2);
+    // A long custom binding must not end up in a stack of tiny keycaps.
+    // The continuation, adjacent actions and camera options remain editable.
+    v.key_rows[0].icons.push_back(cttr::glyph::key("H"));
+    v.key_rows[0].icons.push_back(cttr::glyph::key("P"));
+    page=m.game_page(v,&menuIcons);
+    assert(page.text[1]=="OR      \xba" && page.alternatives[1]==1);
+    assert(menuIcons[cttr::glyph::circle].label=="H" &&
+           menuIcons[cttr::glyph::circle].extra.front().label=="P");
+    assert(m.pick_row(4,1) && m.key_row()==3);
+    assert(m.pick_row(1,1) && m.key_row()==0 && m.choose()==C::key_edit);
+    assert(m.game_page(v,&menuIcons).text[1]=="JUMP - PRESS KEY");
+    m.stop_capture();
+    v.key_rows[0].icons.resize(3);
+    assert(m.game_page(v,&menuIcons).selected==0 && m.key_row()==0);
+    assert(m.pick_row(3,1));
     m.move(2);
     page=m.game_page(v);
     assert(page.selected==0 && page.text[7]=="ON FOOT  2/4");
@@ -280,7 +317,8 @@ int main() {
     std::istringstream legacy("CTTR1 100 0 0 0 0\n"
         "0 0 100 100 0 0 -1 100\n0 0 100 100 0 0 -1 100\n"
         "0 0 100 100 0 0 -1 100\n0 0 100 100 0 0 -1 100\n");
-    assert(restore(legacy) && pad.source(g::cross)==g::cross);
+    outline=true;
+    assert(restore(legacy) && !outline && pad.source(g::cross)==g::cross);
     AxisActivity motion;
     for (unsigned a=0;a<6;a++) {
         assert(!motion.moved(a,1500));
@@ -296,12 +334,83 @@ int main() {
     assert(vendor==g::triangle && g::sprite(0x1179b6ea473ddc1bull,32)==vendor);
     assert(g::sprite(0xccda5d0353b8c0bfull,64)<0);
     assert(g::sprite(0x774fb6d19b1081f7ull,64)<0 && g::sprite(99,32)<0);
-    std::set<std::array<std::uint32_t,g::Sprite::size*g::Sprite::size>> art;
+    std::set<decltype(g::Sprite::pixels)> art;
     for (auto name:{"Space","Enter","Left Mouse","Middle Mouse","Right Mouse","Mouse X1","Mouse X2","Wheel Up","Wheel Down"})
         art.insert(g::Sprite(g::key(name)).pixels);
-    for (auto d:{Device::xbox,Device::playstation,Device::nintendo,Device::positions})
-        for (int i=g::triangle;i<=g::square;i++) art.insert(g::Sprite(g::pad(d,i)).pixels);
-    assert(art.size()==25);
+    assert(art.size()==9);
+    auto pair=g::key("A");
+    pair.extra={g::key("D")};
+    for (bool outline:{false,true}) {
+        pair.group=g::Group::plain;
+        const auto plain=g::Sprite(pair,outline).pixels;
+        pair.group=g::Group::alternatives;
+        const auto choices=g::Sprite(pair,outline).pixels;
+        pair.group=g::Group::sequence;
+        const auto sequence=g::Sprite(pair,outline).pixels;
+        constexpr unsigned gold=0x8054daff;
+        assert(std::count(plain.begin(),plain.end(),gold)==0);
+        assert(std::count(choices.begin(),choices.end(),gold)>0);
+        assert(std::count(sequence.begin(),sequence.end(),gold)>0);
+        assert(choices!=sequence);
+    }
+    const auto movement=g::directions({g::key("W"),g::key("A"),g::key("S"),g::key("D")});
+    assert(movement.group==g::Group::directions && g::span(movement)==1.f);
+    assert(identify(Device::positions,"DualSense Wireless Controller",0,0)==Device::ps5);
+    assert(identify(Device::xbox,"Steam Deck Controller",0,0)==Device::deck);
+    assert(identify(Device::xbox,"Valve",0x28de,0x1142)==Device::steam);
+    assert(identify(Device::positions,"Virtual",0x28de,0x11ff)==Device::positions);
+    assert(identify(Device::nintendo,"Switch 2 Pro Controller",0,0)==Device::switch2);
+    assert(identify(Device::positions,"Wii U Pro Controller",0,0)==Device::wiiU);
+    assert(identify(Device::positions,"Mayflash GameCube",0,0)==Device::gamecube);
+    assert(identify(Device::positions,"Meta Quest Touch",0,0)==Device::quest);
+    assert(g::pad(Device::quest,g::r1).art=="quest_grip_right");
+    assert(g::pad(Device::quest,g::l2).art=="quest_trigger_left");
+    assert(g::pad(Device::quest,g::dpad).art=="quest_stick_l");
+    assert(g::pad(Device::nintendo,g::cross,true).label=="A");
+    assert(g::pad(Device::nintendo,g::cross,false).label=="B");
+    assert(identify(Device::joyLeft,"Nintendo Switch Joy-Con (L/R)",0,0)==Device::nintendo);
+    assert(g::pad(Device::joyLeft,g::cross,true).art=="switch_down");
+    assert(g::pad(Device::joyLeft,g::cross,false).art=="switch_right");
+    assert(g::pad(Device::joyRight,g::cross,true).label=="X");
+    assert(g::pad(Device::joyRight,g::cross,false).label=="A");
+    assert(g::pad(Device::joyRight,g::leftStick).art=="switch_stick_r");
+    assert(g::pad(Device::ps5,g::select).art=="playstation5_button_create");
+    assert(g::pad(Device::gamecube,g::rightStick).art=="gamecube_stick_c");
+    assert(g::pad(Device::deck,g::r1).art=="steamdeck_button_r1");
+    assert(g::key("NumEnter").art!=g::key("Enter").art);
+    for (auto key:{"A","0","F12","Esc","Left Ctrl","Left Shift","Tab","Enter","Space","Keypad Enter",
+                   "Mouse X1","Mouse X2","Left Mouse","Middle Mouse","Right Mouse","Wheel Up","Wheel Down",
+                   "Wheel","Bksp","Up","Down","PageDown","CapsLock","Numlock",";","/","-","=","[","]","\\"}) {
+        const auto icon=g::key(key);
+        assert(g::findImage(icon.art) && g::findImage(icon.art+"_outline"));
+        assert(g::Sprite(icon).pixels!=g::Sprite(icon,true).pixels);
+    }
+    for (auto family:families) {
+        art.clear();
+        for (int i=0;i<g::count;++i) {
+            const auto icon=g::pad(family.device,i);
+            if (icon.art.empty()) {assert(i==g::guide);continue;}
+            if (!g::findImage(icon.art)) std::fprintf(stderr,"Missing art %s\n",icon.art.c_str());
+            assert(g::findImage(icon.art));
+            if (i>=g::triangle && i<=g::square && icon.label!="Unbound")
+                art.insert(g::Sprite(icon).pixels);
+        }
+        assert(art.size()==(family.device==Device::playdate?2:4));
+    }
+    assert(g::textureId(0xdd9895c2f78e45f9ull,64,32)==g::flop);
+    assert(g::textureId(0xdd9895c2f78e45f9ull,32,32)<0);
+    for (int i=0;i<int(std::size(g::guides));++i) {
+        const auto h=g::guideHeight(i);
+        assert(g::candidate(256,h));
+        assert(g::textureId(g::guides[i],256,h)==g::firstGuide+i);
+        assert(g::textureId(g::guides[i],256,h==128?64:128)==-1);
+        assert(g::textureId(g::guides[i],128,h)==-1);
+    }
+    for (int i=0;i<16;++i) {
+        int id=g::textureId(g::tiles[i],g::tileWidth(i),256);
+        assert(id>=g::firstCard && id<g::textureCount);
+        assert(g::textureId(g::tiles[i],64,256)<0);
+    }
     // A cached texture changes without reloading the level or re-creating
     // the source. Identical layouts and ordinary frames need no upload.
     struct Texture {
@@ -309,8 +418,9 @@ int main() {
         decltype(g::Sprite::pixels) pixels{};
         int GetRect() const { return 0; }
         bool Update(int,const void* bytes,int pitch) {
-            std::memcpy(pixels.data(),bytes,sizeof(pixels));
-            assert(pitch==g::Sprite::size*4);
+            assert(pitch==128*4 || pitch==256*4);
+            pixels.resize((pitch/4)*(pitch/4));
+            std::memcpy(pixels.data(),bytes,pixels.size()*4);
             ++uploads;
             return true;
         }
@@ -332,6 +442,46 @@ int main() {
         g::update(&texture,vendor,stamp);
         assert(texture.pixels==g::Sprite(icon).pixels);
     }
+    const auto filled=texture.pixels;
+    g::publish(layout,true);
+    g::update(&texture,vendor,stamp);
+    assert(texture.pixels!=filled && texture.pixels==g::Sprite(g::key("R"),true).pixels);
+    g::Cards sheets;
+    for (int i=0;i<g::count;++i) sheets.race[i]=sheets.foot[i]=g::pad(Device::deck,i);
+    sheets.aim=sheets.race[g::leftStick];
+    sheets.shoot=sheets.race[g::cross];
+    sheets.power=sheets.race[g::circle];
+    g::publish(layout,false,&sheets);
+    unsigned tileStamp;
+    const auto footTile=g::controlTile(9,tileStamp);
+    const auto carTile=g::controlTile(1,tileStamp);
+    const auto footGuide=g::guideTile(0,tileStamp);
+    const auto driverGuide=g::guideTile(2,tileStamp);
+    for (int i=0;i<int(std::size(g::guides));++i) {
+        auto strip=g::guideTile(i,tileStamp);
+        assert(strip.size()==unsigned(g::textureWidth(g::firstGuide+i)*g::textureHeight(g::firstGuide+i)));
+        assert(std::any_of(strip.begin(),strip.end(),[](auto p){return p!=0;}));
+        assert(strip.front()==0 && strip.back()==0);
+    }
+    assert(footTile!=carTile && tileStamp==g::revision);
+    for (int i=0;i<16;++i)
+        assert(g::controlTile(i,tileStamp).size()==256u*g::tileWidth(i));
+    g::update(&texture,g::flop,stamp);
+    const auto combo=texture.pixels;
+    sheets.foot[g::cross]=g::key("Space");
+    g::publish(layout,false,&sheets);
+    g::update(&texture,g::flop,stamp);
+    assert(combo!=texture.pixels && footTile!=g::controlTile(9,tileStamp));
+    assert(footGuide!=g::guideTile(0,tileStamp));
+    assert(driverGuide==g::guideTile(2,tileStamp));
+    assert(carTile==g::controlTile(1,tileStamp));
+    g::publish(layout,true,&sheets);
+    assert(carTile!=g::controlTile(1,tileStamp));
+    assert(driverGuide!=g::guideTile(2,tileStamp));
+    g::publish(menuIcons);
+    unsigned xs[]={1000,1100,1000,1100,1100,1000};
+    g::widen(g::cross,6,[&](unsigned i)->auto&{return xs[i];});
+    assert(xs[0]==858 && xs[1]==1242 && xs[0]+xs[1]==2100);
     std::istringstream bad("CTTR1 200 1 1 2 80");
     assert(!restore(bad) && cttr::live::volume==100);
     std::vector<std::uint8_t> ram(0xf00000);
@@ -349,9 +499,56 @@ int main() {
         assert(ram==before);
     };
     cttr::prompts::interactive=true;
+    {
+        namespace prompts=cttr::prompts;
+        const unsigned p=0xeb2540, label=0xea9c12;
+        auto word=[&](unsigned off,unsigned value) {std::memcpy(&ram[p+off],&value,4);};
+        word(0,0x574de0); word(8,0xbabfdd3c); word(0x6c,0x10204); word(0x8c,label);
+        std::memcpy(&ram[label],u"\xb9 READY",sizeof(u"\xb9 READY"));
+        const auto before=ram;
+        prompts::draw.begin(ram.data(),p);
+        assert(prompts::lobby && !std::memcmp(&ram[p+0x10],u"\xb7  READY",sizeof(u"\xb7  READY")));
+        prompts::draw.end(ram.data());
+        assert(before==ram);
+        for (int i=0;i<5;++i) prompts::tick();
+        assert(!prompts::lobby);
+    }
+    {
+        // The labels and their alignment are temporary. Other editions
+        // or menus using an object at this address must stay untouched.
+        const auto& row=g::guideRows[1][1];
+        const unsigned p=row.widget;
+        auto word=[&](unsigned off,unsigned value) {std::memcpy(&ram[p+off],&value,4);};
+        word(0,0x574de0); word(0x6c,0x10200); word(0x8c,at);
+        cttr::prompts::draw.begin(ram.data(),p);
+        assert(!cttr::prompts::draw.edit.widget);
+        cttr::prompts::draw.end(ram.data());
+        word(8,row.id);
+        const auto before=ram;
+        cttr::prompts::draw.begin(ram.data(),p);
+        assert(cttr::prompts::draw.edit.widget==p);
+        assert(!std::memcmp(&ram[p+0x10],u"ACCELERATE",sizeof(u"ACCELERATE")));
+        cttr::prompts::draw.end(ram.data());
+        assert(before==ram);
+    }
     titleDraw("Esc",cttr::title::original); // not the title widget yet
     put(0,0x574de0); put(8,0x0fbc32ec); put(12,0x7149c225); put(0x6c,0x30204); put(0x8c,at);
     titleDraw("Esc",u"Press Esc to start");
+    {
+        constexpr unsigned donor=0xebb1f0,font=0xa91040;
+        auto word=[&](unsigned where,unsigned n){std::memcpy(&ram[where],&n,4);};
+        word(donor,0x574de0); word(donor+8,0x88f191f8); word(donor+12,0x92064731);
+        word(donor+0x84,font);
+        word(font,0x57e648); word(font+8,0x94371965); word(font+12,0xc5d52508);
+        put(0x84,0x8c0b20);
+        const auto before=ram;
+        cttr::title::publish("Esc",true);
+        cttr::prompts::draw.begin(ram.data(),widget);
+        assert(!std::memcmp(&ram[at],u"PRESS  \xb8  TO START",sizeof(u"PRESS  \xb8  TO START")));
+        assert(!std::memcmp(&ram[widget+0x84],&font,4));
+        cttr::prompts::draw.end(ram.data());
+        assert(ram==before);
+    }
     titleDraw(g::pad(Device::xbox,g::start).label,u"Press Menu to start");
     titleDraw(g::pad(Device::playstation,g::start).label,u"Press Options");
     titleDraw(g::pad(Device::nintendo,g::start).label,u"Press + to start");

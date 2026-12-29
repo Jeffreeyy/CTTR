@@ -5,22 +5,97 @@
 #include "prompts.hpp"
 
 namespace cttr {
-// The front-end shutters slide just beyond the 4:3 camera. Their leading
-// corner's reciprocal depth follows the slide from closed to open. Extend
-// the travel by the extra viewport width without resizing either panel.
-template<class Vertex>
-inline void shutters(Vertex* vertices,unsigned count,int left,float expansion) {
-    if (expansion<=1.f || count<60 || count>90 || !frontEnd.load(std::memory_order_relaxed)) return;
+// The menu camera pans between a rotating signpost and the board with
+// the shutters. At wide aspect ratios the parked model can enter the
+// opposite margin. Measure the pan on the fixed sky plane and the
+// leading draw of the rotating beacon. Use one offset for a whole mesh
+// so the sign, posts, gears and lights travel together.
+struct MenuPan {
+    int shift=0, split=0;
+    int beaconShift=0;
+    bool beaconReady=false;
+    float position=-1;
+
+    static int travel(float expansion,float clearance,float t) {
+        const float extra=std::max(0.f,320.f-clearance/expansion);
+        return int(std::lround(16.f*extra*t*t*(3.f-2.f*t)));
+    }
+
+    template<class Vertex>
+    void begin(const Vertex* vertices,unsigned count,float expansion) {
+        const bool beacon=beaconReady;
+        beaconReady=false;
+        position=-1;
+        shift=0;
+        if (expansion<=1.25f || count<16 || count>32) return;
+        const auto& a=vertices[0];
+        // SLUS-21191 upper corner of the sky cutout. Its reciprocal
+        // depth ranges from the open submenu to the main signpost.
+        constexpr float board=.0553232f, post=.0605751f;
+        const float q=a.RGBAQ.Q;
+        if (!(q>=board-.0001f && q<=post+.0001f &&
+              std::abs(a.ST.S/q-.47916f)<=.001f && std::abs(a.ST.T/q-.12272f)<=.001f)) return;
+        const float pan=std::clamp((q-board)/(post-board),0.f,1.f);
+        position=pan;
+        // In the original 640-wide projection the nearest edges sit
+        // about 500 and 418 pixels away from center, respectively.
+        const float t=std::abs(2.f*pan-1.f);
+        if (pan<.5f) shift=beacon ? beaconShift : -travel(expansion,484.f,t);
+        else shift=travel(expansion,402.f,t);
+        // The frame and post share wood textures. The left edges of
+        // their meshes stay on opposite sides of this moving boundary.
+        split=int(-560.f*16*(1-pan)/expansion);
+    }
+
+    // The beacon rotor is submitted before the sky, then its glass and
+    // light after the sign. Use the rotor depth for all three. At the end
+    // of a pan the game briefly submits the opposite camera's light.
+    template<class Vertex>
+    bool beacon(Vertex* vertices,unsigned count,float expansion,bool rotor) {
+        if (position<0 || !count) return false;
+        const float q=vertices[0].RGBAQ.Q;
+        if (!(q>.04f && q<.2f)) return false;
+        const bool stale=(position<.22f && q>.11f) || (position>.78f && q<.08f);
+        if (!rotor && !stale) return false;
+        if (rotor && !beaconReady && !stale) {
+            const float t=std::clamp((.087f-q)/.026f,0.f,1.f);
+            beaconShift=-travel(expansion,484.f,t);
+            beaconReady=true;
+        }
+        for (unsigned i=0;i<count;++i) {
+            auto& x=vertices[i].XYZ.X;
+            x=stale ? 0 : std::max(0,int(x)+beaconShift);
+        }
+        return true;
+    }
+
+    template<class Vertex>
+    void apply(Vertex* vertices,unsigned count,int left,bool postDetail) const {
+        if (!shift || !count || vertices[0].RGBAQ.Q>=1.f) return;
+        bool post=postDetail;
+        for (unsigned i=0;!post && i<count;++i)
+            post=int(vertices[i].XYZ.X)<left+320*16+split;
+        if (post!=(shift<0)) return;
+        for (unsigned i=0;i<count;++i) {
+            auto& x=vertices[i].XYZ.X;
+            x=std::clamp(int(x)+shift,0,65535);
+        }
+    }
+};
+
+// The shutters slide out of the original 4:3 view behind the wooden
+// frame. Keep that mask on this draw alone so the shutters close at the
+// original speed and never detach from the board on a wider display.
+template<class Vertex,class Rect>
+inline bool shutters(const Vertex* vertices,unsigned count,float expansion,Rect& clip) {
+    if (expansion<=1.f || count<60 || count>90) return false;
     const auto& a=vertices[0];
     if (std::abs(a.ST.S)>.00001f || std::abs(a.ST.T-a.RGBAQ.Q)>.00001f ||
-        a.RGBAQ.Q<.073f || a.RGBAQ.Q>.080f) return;
-    const float slide=std::clamp((.0794866f-a.RGBAQ.Q)/.005473f,0.f,1.f);
-    const int travel=int(320*16*std::min(1.f,1.9f*(1.f-1.f/expansion))*slide);
-    for (unsigned i=0;i<count;++i) {
-        auto& p=vertices[i].XYZ;
-        if (p.X<left+320*16) p.X-=travel;
-        else p.X+=travel;
-    }
+        a.RGBAQ.Q<.073f || a.RGBAQ.Q>.080f) return false;
+    const int half=int(320.f/expansion+.5f);
+    clip.x=320-half;
+    clip.z=320+half;
+    return true;
 }
 
 // The front-end signs are models. The scenery behind them consists of
@@ -163,7 +238,7 @@ inline bool raceBannerTile(const Vertex* vertices,unsigned count,int left) {
 // SLUS-21191 draws the race UI and hub radar on distinct constant Z/Q
 // planes. Transform before vertex tracing so bounds and dirty rects agree.
 template<class Vertex>
-inline void layout(Vertex* vertices, unsigned count, int left, int top, int height=448) {
+inline void layout(Vertex* vertices, unsigned count, int left, int top, int height=448, bool prompt=false) {
     if (!count) return;
     const unsigned z = vertices[0].XYZ.Z;
     const float q = vertices[0].RGBAQ.Q;
@@ -181,7 +256,9 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
     const auto mode=input::current.load(std::memory_order_relaxed);
     const bool radar=mode==input::Mode::foot && z==0xf4240f;
     const bool loading=q==2.f && loadingCanvas(vertices,count,left,top);
-    const bool menu=v.width && !radar && (loading || mode==input::Mode::menus || prompts::paused.load(std::memory_order_relaxed));
+    const bool menu=v.width && !radar && (loading || mode==input::Mode::menus || mode==input::Mode::splitRace ||
+        (mode==input::Mode::race && prompts::results.load(std::memory_order_relaxed)) ||
+        prompts::paused.load(std::memory_order_relaxed));
     const HudScale size(v,menu);
     const float scale=size.y;
     const int cx=left+320*16, cy=top+height*8;
@@ -202,6 +279,9 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
         if (mode==input::Mode::race && x0<=192*16 && x1>=447*16 && y0<0 && y1<=100*16)
             return {0,-1};
         if (menu) return {};
+        // The race intro draws the Start Now button separately from the
+        // centered caption. Its left edge alone would attach it to the map.
+        if (prompt && mode==input::Mode::race && x0>=192*16 && x1<=320*16) return {};
         const int edge=x1<=300*16 ? -1 : x0>=340*16 ? 1 : 0;
         if (!edge) return {};
         if (mode==input::Mode::foot) {

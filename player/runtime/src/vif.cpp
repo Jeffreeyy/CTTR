@@ -1,4 +1,5 @@
 #include "vif.hpp"
+#include "vif_vertices.hpp"
 
 #include "dmac.hpp"
 #include "gs/gif.hpp"
@@ -425,6 +426,11 @@ void unpack(int unit, std::uint32_t cmd, const std::uint32_t *data, const Ctx &c
     std::uint32_t cycle = 0;
     std::uint8_t *mem = dry ? g_dry_run : vu_data(unit);
     const std::uint32_t wrap = vu_qwords(unit);
+    if (wl == 1 && cl && u.mode == 0 &&
+        unpack_vertices(mem, wrap, addr, cl, data, num, (cmd >> 24) & 0x7f, u.mask, u.col[0])) {
+        u.num = 0;
+        return;
+    }
     if (!masked && !(wl > cl) && !(vn == 3 && vl == 3)) {
         kFastUnpack[u.mode][vl][vn][usn ? 1 : 0](mem, wrap - 1, addr, wl, cl - wl, reinterpret_cast<const std::uint8_t *>(data), num, u.row);
         u.num = 0;

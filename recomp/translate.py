@@ -19,12 +19,26 @@ ERET = 0x42000018
 # and {redirect} returns to dispatch with the PC set by the hook.
 HOOKS = {
     0x12C7C8: (0x8C830020, 'cttr::vendor::resumeClosingScene(g_ram,c.r[4].w[0]);{original}'),
+    0x1CA72C: (0x8E23011C, 'set32(c.r[3],cttr::onFootAnimationState(g_ram,c.r[17].w[0],ld32(c.r[17].w[0]+0x11c)));'),
     0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}{original}'),
+    # Continue as soon as the save scan finishes. Skip only its success
+    # dialog, leaving the error and retry paths intact.
+    0x1FB110: (0x2C4207D1, 'c.r[2].sd[0]=0;'),
+    0x1FB274: (0x8E45009C, 'c.pc=0x1fb3cc;{redirect}'),
+    0x1FB2F4: (0x2C4203E9, 'c.r[2].sd[0]=0;'),
+    # First-save tutorial only. State 7 still runs the normal new-game
+    # initialization and save once it sees that no dialog is open.
+    0x1FECA0: (0x27BDFF80, 'if(c.r[31].w[0]==0x2664fc){{c.pc=0x2664fc;{redirect}}}{original}'),
     0x21B054: (0xC66D01DC, 'cttr::input::orbit.apply(g_ram,c.r[19].w[0],c.f[0]);{original}'),
     0x21C5F8: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
     0x21C604: (0xC64D01D0, 'c.f[13]=cttr::input::orbit.damping(c.r[18].w[0],ld32(c.r[18].w[0]+0x1d0));'),
     0x233CB4: (0x7BB10070, 'if(cttr::pause::beginMoveSound(c,g_ram)){redirect}{original}'),
     0x23DA68: (0x8C8600C0, 'cttr::restoreSceneHud(g_ram,c.r[4].w[0],c.r[5].w[0]);{original}'),
+    # Back from the file list exits the screen. The intermediate device
+    # picker stays hidden and follows its normal select path once ready.
+    0x265358: (0x27BDFF80, 'if(cttr::saves::leaveFiles(c,g_ram)){redirect}{original}'),
+    0x2653E8: (0x00501025, ''),  # keep the picker group invisible
+    0x26591C: (0x0040982D, 'if(cttr::saves::selectFiles(c,g_ram)){redirect}{original}'),
     0x2C5D88: (0x4600B005, 'cttr::input::turretMouse.apply(g_ram,c.r[19].w[0],c.f[22],false);{original}'),
     0x2C63E8: (0xC60000DC, 'c.f[0]=cttr::input::turretMouse.pitchTest(g_ram,c.r[16].w[0],ld32(c.r[16].w[0]+0xdc));'),
     0x2C6540: (0xC6010034, 'cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),

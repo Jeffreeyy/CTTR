@@ -10,6 +10,7 @@ namespace cttr::ui {
 inline Device device=Device::keyboard;
 inline int activePad=0;
 inline Device padDevice[4]={Device::positions,Device::positions,Device::positions,Device::positions};
+inline bool padLabels[4]{}, outline=false;
 inline int player=0, players=2, contrast=0, pauseAway=0, prompts=0, savedHud=0;
 inline bool native=false, postAvailable=false, profile=false, dirty=false, hudLocked=false;
 inline int savedSync=-1,savedUncap=-1;
@@ -29,11 +30,12 @@ inline int postMask() {
     return selection<0 ? launchPost : selection;
 }
 inline Device style(Device type) {
-    if (pc(type) || !prompts) return type;
-    return prompts==1 ? Device::xbox : prompts==2 ? Device::playstation :
-           prompts==4 ? Device::nintendo : Device::positions;
+    return pc(type) || !prompts ? type : families[prompts].device;
 }
 inline Device hints() { return style(device); }
+inline glyph::Icon padIcon(Device type,int button,int port) {
+    return glyph::pad(type,button,padLabels[port] && type==padDevice[port]);
+}
 
 inline void rememberPad() {
     if (!profile) {
@@ -55,13 +57,14 @@ inline std::string serialize() {
     }
     if(savedPost>=0) s<<"POST "<<savedBase<<' '<<savedPost<<'\n';
     if(savedSync>=0 || savedUncap>=0) s<<"DISPLAY "<<savedSync<<' '<<savedUncap<<'\n';
+    s<<"OUTLINE "<<int(outline)<<'\n';
     return s.str();
 }
 inline bool restore(std::istream& s) {
     std::string tag;
     int volume,high,pause,style,hud;
     if (!(s>>tag>>volume>>high>>pause>>style>>hud) || tag!="CTTR1" || volume<0 || volume>100 ||
-        high<0 || high>1 || pause<0 || pause>1 || style<0 || style>4 || (hud && (hud<50 || hud>100))) return false;
+        high<0 || high>1 || pause<0 || pause>1 || style<0 || style>=familyCount || (hud && (hud<50 || hud>100))) return false;
     Controller next[4];
     for (auto& c:next) {
         if (!(s>>c.dead[0]>>c.dead[1]>>c.sensitivity[0]>>c.sensitivity[1]
@@ -71,7 +74,7 @@ inline bool restore(std::istream& s) {
                 c.invert[i]<0 || c.invert[i]>1) return false;
         if (c.rumble<0 || c.rumble>100 || c.trigger < -1 || c.trigger>29490) return false;
     }
-    int base=-1,mask=-1,sync=-1,uncap=-1;
+    int base=-1,mask=-1,sync=-1,uncap=-1,lineArt=-1;
     bool gotDisplay=false, gotPad[4]{};
     while (s>>tag) {
         if (tag=="PAD") {
@@ -83,6 +86,8 @@ inline bool restore(std::istream& s) {
                 if (!(s>>value) || value>32768 || (value && !std::has_single_bit(value))) return false;
                 bit=std::uint16_t(value);
             }
+        } else if (tag=="OUTLINE" && lineArt<0) {
+            if (!(s>>lineArt) || lineArt<0 || lineArt>1) return false;
         } else if (tag=="POST" && base<0) {
             if (!(s>>base>>mask) || base<0 || base>15 || mask<0 || mask>15) return false;
         } else if (tag=="DISPLAY" && !gotDisplay) {
@@ -90,7 +95,7 @@ inline bool restore(std::istream& s) {
             gotDisplay=true;
         } else return false;
     }
-    savedSync=sync; savedUncap=uncap;
+    savedSync=sync; savedUncap=uncap; outline=lineArt==1;
     if(native && sync>=0) setVSync(sync!=0);
     if(native && geometry && uncap>=0) display::uncapped=uncap!=0;
     savedPost=mask; savedBase=base;

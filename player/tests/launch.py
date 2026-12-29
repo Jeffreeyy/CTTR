@@ -53,9 +53,9 @@ def test(player, iso=None):
         check(['--check-iso', '--disc', bad], 1, b'original US disc')
         if iso:
             check([iso, '--check-iso'], 0, b'verified SLUS-21191')
-        if profile.exists() or list(work.glob('*.ps2')) or (work / 'disc.txt').exists():
+        if profile.exists() or (work / 'saves').exists() or list(work.glob('*.ps2')) or (work / 'disc.txt').exists():
             raise RuntimeError('ISO validation changed the user profile')
-        print('ISO validation passed without a display or card')
+        print('ISO validation passed without a display or save files')
 
 
 if __name__ == '__main__':

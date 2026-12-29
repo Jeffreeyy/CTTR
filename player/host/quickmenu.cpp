@@ -8,11 +8,12 @@ namespace quickmenu {
 #include "native/menu_pages.inc"
 #include "native/game_menu.inc"
 
-int Menu::count() const { return on_keys_page() ? key_rows_+2 : int(rows_.size()); }
+int Menu::count() const { return on_keys_page() ? int(key_lines_.size())+2 : int(rows_.size()); }
 
 void Menu::enter(Page next) {
     parents_.emplace_back(page_,selected_);
     page_=next;
+    key_lines_.clear();
     selected_=top_=0;
     quit_armed_=defaults_armed_=capturing_=false;
 }
@@ -45,11 +46,11 @@ void Menu::move(int delta) {
 
 Command Menu::choose() {
     if (on_keys_page()) {
-        if (selected_ < key_rows_) {
+        if (selected_ < int(key_lines_.size())) {
             capturing_ = true;
             return Command::key_edit;
         }
-        if (selected_ == key_rows_) {
+        if (selected_ == int(key_lines_.size())) {
             if (!defaults_armed_) {
                 defaults_armed_ = true;  // asks once
                 return Command::none;

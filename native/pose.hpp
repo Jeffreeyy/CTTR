@@ -1,6 +1,7 @@
 #pragma once
 #include "view.hpp"
 #include "pc_input.hpp"
+#include "orbit.hpp"
 #include <cmath>
 
 namespace cttr {
@@ -51,6 +52,10 @@ struct Pose {
     bool race=false,merging=false;
     unsigned count=0;
     Actor actors[16]{};
+    // Sampled by the game thread, alongside the exact camera that was
+    // submitted. The render thread never reads the live mouse accumulator.
+    unsigned mouseCamera=0;
+    bool mousePan=false;
     const Actor* find(unsigned id) const {
         for(unsigned i=0;i<count;++i) if(actors[i].id==id) return actors+i;
         return nullptr;
@@ -79,6 +84,43 @@ struct Pose {
     }
     Vec position(float x,float y,float q)const {
         return eye+(forward+right*(x/(5120.f*fx))-up*(y/(3584.f*fy)))*(1.f/q);
+    }
+};
+// A quick mouse orbit can turn through the normal cut threshold in a
+// single game picture. Verify that both views look at the same pivot.
+// A camera switch, lens change or teleport must still start a new pair.
+struct OrbitArc {
+    float radius=0,yaw=0;
+    static OrbitArc fit(const Pose& a,const Pose& b) {
+        if (!b.mousePan || !b.mouseCamera || a.mouseCamera!=b.mouseCamera || a.race || b.race ||
+            std::strncmp(b.level,"onfoot_",7) || std::strcmp(a.level,b.level) ||
+            !a.fx || !a.fy || std::abs(b.fx/a.fx-1)>.02f || std::abs(b.fy/a.fy-1)>.02f)
+            return {};
+        const Vec change=b.forward-a.forward,travel=b.eye-a.eye;
+        const float turn=change.dot(change);
+        if (turn<.04f || turn>1.3f || a.up.dot(b.up)<.55f) return {};
+        const float r=-travel.dot(change)/turn;
+        const auto drift=travel+change*r;
+        if (!(r>1 && r<36 && drift.dot(drift)<2.25f)) return {};
+        const float yaw=std::atan2(a.forward.cross(b.forward).y,
+                                   a.forward.x*b.forward.x+a.forward.z*b.forward.z);
+        if (std::abs(yaw)>1.3f) return {};
+        return {r,yaw};
+    }
+    void sample(Pose& out,const Pose& a,const Pose& b,float t) const {
+        auto rotate=[](Vec v,float angle) {
+            const float s=std::sin(angle),c=std::cos(angle);
+            return Vec{c*v.x+s*v.z,v.y,c*v.z-s*v.x};
+        };
+        auto axis=[&](Vec x,Vec y) {
+            return (rotate(x,yaw*t)*(1-t)+rotate(y,yaw*(t-1))*t).unit();
+        };
+        out.forward=axis(a.forward,b.forward);
+        out.right=axis(a.up,b.up).cross(out.forward).unit();
+        out.up=out.forward.cross(out.right);
+        out.eye=(a.eye+a.forward*radius)*(1-t)+(b.eye+b.forward*radius)*t-out.forward*radius;
+        out.fx=a.fx*(1-t)+b.fx*t;
+        out.fy=a.fy*(1-t)+b.fy*t;
     }
 };
 inline thread_local Pose drawingPose{};
@@ -126,6 +168,10 @@ inline Pose snapshot(const unsigned char* ram) {
     // Carry the phase with the display list. The window can already be
     // receiving gunner input when the GS finishes the last merge picture.
     o.race=input::levelMode(o.level)==input::Mode::race;
+    if (input::orbit.active.load() && input::orbit.seen==input::orbit.generation.load()) {
+        o.mouseCamera=input::orbit.owner;
+        o.mousePan=input::orbit.fast!=0;
+    }
     o.merging=o.race && input::playerRaceState(ram).phase==3;
     if (!worldMode() && !o.race) return o;
     static ActorRegistry registry;

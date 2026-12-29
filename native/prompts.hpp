@@ -1,6 +1,8 @@
 #pragma once
 #include "pause_page.hpp"
+#include "slot_ui.hpp"
 #include "title_prompt.hpp"
+#include "control_guide.hpp"
 #include <array>
 #include <atomic>
 #include <cstdio>
@@ -16,12 +18,17 @@ using Labels=std::array<std::string,4>;
 inline std::mutex guard;
 inline Labels labels;
 inline std::atomic<bool> enabled{},paused{};
-inline std::atomic<bool> interactive{},backHint{};
-inline unsigned pauseTicks=0,backTicks=0;
+inline std::atomic<bool> interactive{},backHint{},atTitle{};
+inline std::atomic<bool> results{},lobby{};
+inline unsigned resultTicks=0,lobbyTicks=0;
+inline unsigned pauseTicks=0,backTicks=0,titleTicks=0;
 inline void tick() {
     pause::tick();
     pause::latch();
     if(backTicks && !--backTicks) backHint=false;
+    if(titleTicks && !--titleTicks) atTitle=false;
+    if(resultTicks && !--resultTicks) results=false;
+    if(lobbyTicks && !--lobbyTicks) lobby=false;
     if(pauseTicks && !--pauseTicks) paused=false;
 }
 inline void publish(Labels value) {
@@ -75,10 +82,14 @@ inline std::u16string format(const std::u16string& src,const Labels& keys) {
 // before returning to the UI. No allocation or persistent pointer in EE RAM.
 struct Draw {
     pause::WidgetEdit edit;
-    unsigned addr=0,bytes=0;
+    unsigned addr=0,bytes=0,originalFont=0;
     std::array<char16_t,256> saved{},rendered{};
     void end(unsigned char* ram) {
         edit.end(ram);
+        if (originalFont) {
+            std::memcpy(ram+title::widget+0x84,&originalFont,4);
+            originalFont=0;
+        }
         if(bytes && !std::memcmp(ram+addr,rendered.data(),bytes))
             std::memcpy(ram+addr,saved.data(),bytes);
         bytes=0;
@@ -97,10 +108,41 @@ struct Draw {
             if(!saved[n]) break;
             if(saved[n]>=0xb9 && saved[n]<=0xbc) found=true;
         }
+        if (n && n<saved.size()) {
+            const auto replacement=saves::label({saved.data(),n},word(widget+8));
+            if (!replacement.empty()) {
+                const auto count=std::min(n,replacement.size());
+                bytes=unsigned((count+1)*sizeof(char16_t));
+                std::copy_n(replacement.data(),count,rendered.data());
+                rendered[count]=0;
+                std::memcpy(ram+addr,rendered.data(),bytes);
+                return;
+            }
+        }
         static const bool trace=std::getenv("CTTR_PROMPT_TRACE")!=nullptr;
         if(trace && n && n<saved.size()) {
             static unsigned count=0;
             if(count++<40) std::fprintf(stderr,"[widget] %x %x len=%u glyph=%u\n",widget,addr,unsigned(n),unsigned(found));
+        }
+        if (interactive && widget>=0xeb5560 && widget<=0xeb67b0 && word(widget+0x6c)>>8==0x102) {
+            const unsigned id=word(widget+8);
+            for (const auto& page:glyph::guideRows) for (int i=0;i<8;i++) {
+                const auto& row=page[i];
+                if (widget!=row.widget || id!=row.id) continue;
+                edit.replaceText(ram,widget,row.label.data(),row.label.size()+1);
+                auto put=[&](int off,auto v){static_assert(sizeof(v)==4);std::memcpy(ram+widget+off,&v,4);};
+                // Face both columns inward, leaving room for the keycaps
+                // and their separators on the transparent center panel.
+                put(0x58,0x000c00b4u);
+                put(0x5c,i<4?.339f-180.f/640:.681f);
+                put(0x60,.450f-.060f*(i%4));
+                put(0x6c,i<4?0x10201u:0x10200u);
+                return;
+            }
+            for (const auto& row:glyph::mergedRows) if (widget==row.widget && id==row.id) {
+                edit.replaceText(ram,widget,u"",1);
+                return;
+            }
         }
         if(n==5 && !std::memcmp(saved.data(),u"PAUSE",10)) {
             pauseTicks=5;
@@ -110,17 +152,55 @@ struct Draw {
             const int row=pause::observe({saved.data(),n},word(widget+0x50));
             if (interactive && edit.begin(ram,widget,row,pause::visible)) return;
         }
-        // Change just the text for this draw. The scene still owns the
-        // title prompt's visibility, font, shadow and animation.
+        // The scene still owns the prompt's visibility, shadow and animation.
         if (interactive && n<saved.size()) {
             const std::u16string_view text(saved.data(),n);
+            // Results are one panel, including the prizes and Play Again
+            // button. They do not use the race HUD's left/right anchors.
+            if ((text==u"PRIZES" && word(widget+8)==0xb8bedcbe) ||
+                (text==u"\xbc Play Again" && (word(widget+8)==0x6f54889a || word(widget+8)==0xae5888ba))) {
+                resultTicks=5;
+                results=true;
+            }
+            // The two lobby columns normally share one font character.
+            // Give the second port its own two slots for joining and names.
+            if ((text==u"PRESS \xb9 TO JOIN" || text==u"\xb9 USE NAME" ||
+                 text==u"\xb9 READY" || text==u"\xbc NEW NAME") &&
+                ((widget==0xeb1b20 && word(widget+8)==0xbabfdd3d) ||
+                 (widget==0xeb2540 && word(widget+8)==0xbabfdd3c) ||
+                 (widget==0xeb1bd0 && word(widget+8)==0x719d06fd) ||
+                 (widget==0xeb25f0 && word(widget+8)==0x719d06fc))) {
+                lobbyTicks=5;
+                lobby=true;
+                if (widget==0xeb2540 || widget==0xeb25f0) {
+                    if (text==u"PRESS \xb9 TO JOIN") edit.prompt(ram,widget,u"PRESS  \xb7  TO JOIN");
+                    else if (text==u"\xb9 USE NAME") edit.prompt(ram,widget,u"\xb7  USE NAME");
+                    else if (text==u"\xb9 READY") edit.prompt(ram,widget,u"\xb7  READY");
+                    else edit.prompt(ram,widget,u"\xbd  NEW NAME");
+                    return;
+                }
+            }
             if (text==u"BACK \xb3" || text==u"\xb3 BACK " || text==u"\xb3 BACK") {
                 backTicks=5;
                 backHint=true;
             }
             if (widget==title::widget && title::matches(ram,text)) {
-                const auto prompt=title::prompt();
+                titleTicks=5;
+                atTitle=true;
+                // The title's small font has fractions in the button
+                // slots. Borrow the loaded front-end SELECT font only
+                // during this validated draw and preserve its animation.
+                constexpr unsigned donor=0xebb1f0;
+                const unsigned font=word(donor+0x84);
+                const bool valid=word(donor)==0x574de0 && word(donor+8)==0x88f191f8 &&
+                    word(donor+12)==0x92064731 && font>=0x700000 && font<=0x1ffff00 &&
+                    word(font)==0x57e648 && word(font+8)==0x94371965 && word(font+12)==0xc5d52508;
+                const auto prompt=title::prompt(valid);
                 if (!prompt[0]) return;
+                if (prompt[7]==0xb8 && word(widget+0x84)) {
+                    originalFont=word(widget+0x84);
+                    std::memcpy(ram+widget+0x84,&font,4);
+                }
                 bytes=sizeof(prompt);
                 std::memcpy(saved.data(),ram+addr,bytes);
                 std::memcpy(rendered.data(),prompt.data(),bytes);
@@ -132,6 +212,25 @@ struct Draw {
                 // opening fade, before a whole page is ready for input.
                 bytes=sizeof(u"SETTINGS");
                 std::memcpy(rendered.data(),u"SETTINGS",bytes);
+            } else if (!enabled && n>1 && n<31) {
+                // Only the button font uses these character codes for
+                // input. Keep the original localization and line breaks.
+                const unsigned font=word(widget+0x84);
+                if (font>=0x700000 && font<=0x1ffff00 && word(font)==0x57e648 &&
+                    word(font+8)==0x94371965 && word(font+12)==0xc5d52508) {
+                    auto button=[](char16_t ch){return ch==0xb2 || ch==0xb3 || (ch>=0xb7 && ch<=0xbe);};
+                    auto letter=[](char16_t ch){return (ch>='A' && ch<='Z') || (ch>='a' && ch<='z') ||
+                        (ch>='0' && ch<='9');};
+                    std::u16string spaced;
+                    for (size_t i=0;i<n;++i) {
+                        if (i && ((button(saved[i-1]) && letter(saved[i])) ||
+                                  (letter(saved[i-1]) && button(saved[i])))) spaced+=u"  ";
+                        if (i && i+1<n && saved[i]==' ' && (button(saved[i-1]) || button(saved[i+1])) &&
+                            saved[i-1]!=' ' && saved[i+1]!=' ') spaced+=' ';
+                        spaced+=saved[i];
+                    }
+                    if (spaced.size()!=n) edit.prompt(ram,widget,spaced);
+                }
             }
             if (bytes) {
                 std::memcpy(ram+addr,rendered.data(),bytes);

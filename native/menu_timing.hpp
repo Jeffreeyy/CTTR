@@ -11,6 +11,10 @@ namespace cttr::display {
 enum class Interpolation { full, midpoint, original };
 inline std::atomic<Interpolation> allowed{Interpolation::full};
 inline Interpolation interpolationLimit() { return allowed.load(std::memory_order_relaxed); }
+// A 30 Hz park update can give back one or two draws while audio
+// recovers. Retain the normal midpoint-only safety net below 40 ms.
+inline std::atomic<int> parkSamples{6};
+inline int parkSampleLimit() {return parkSamples.load(std::memory_order_relaxed);}
 inline void audioReserve(bool menu, double queuedMs) {
     auto state = interpolationLimit();
     if (queuedMs >= 82.) state = Interpolation::full;
@@ -19,6 +23,9 @@ inline void audioReserve(bool menu, double queuedMs) {
     else if (queuedMs < (menu ? 68. : 62.) || state != Interpolation::full)
         state = Interpolation::midpoint;
     allowed.store(state, std::memory_order_relaxed);
+    const int limit=menu ? (state==Interpolation::full ? 6 : 2) :
+        queuedMs<40. ? 2 : queuedMs<50. ? 3 : queuedMs<62. ? 4 : 6;
+    parkSamples.store(limit,std::memory_order_relaxed);
 }
 
 // Track a short summary in the existing player log. The renderer and the

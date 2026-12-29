@@ -44,62 +44,77 @@ void save_preferences() {
 void refresh_prompts() {
     namespace g=cttr::glyph;
     namespace ui=cttr::ui;
-    const auto type=ui::hints();
-    const auto& pad=cttr::controllers[ui::activePad];
+    const int port=g_lobby?0:ui::activePad;
+    const auto type=g_lobby?ui::style(g_primary):ui::hints();
+    const auto& pad=cttr::controllers[port];
     const bool mouse=type==ui::Device::mouse;
     const bool front=g_pc.paused || (g_pc.enabled() && g_pc.mode==cttr::input::Mode::menus);
-    auto binding=[&](int action) {
-        const auto& keys=g_keys.inputs[action];
-        for (int k:keys) {
-            if (front && menu_reserved(k)) continue;
-            if (action==keymap::Circle && k==keymap::kMouseLeft && g_pc.turret() &&
-                g_pc.mouseAllowed() && cttr::input::gunnerActive) continue;
-            return g::key(keymap::input_name(k));
+    const auto resolve=[&](const keymap::Config& keys,bool menu,bool released,bool gunner) {
+        g::Layout layout;
+        if (!ui::pc(type)) {
+            for (int i=0;i<g::count;++i)
+                layout[i]=ui::padIcon(type,i<16?pad.source(i):i,port);
+            return layout;
         }
-        return g::key("-");
-    };
-    g::Layout layout;
-    for (int i=0;i<16;++i)
-        layout[i]=ui::pc(type)?binding(actions[i]):g::pad(type,pad.source(i));
-    if (ui::pc(type)) {
-        if (front) {
+        auto binding=[&](int action) {
+            for (int k:keys.inputs[action]) {
+                if (menu && menu_reserved(k)) continue;
+                if (gunner && action==keymap::Circle && k==keymap::kMouseLeft) continue;
+                return g::key(keymap::input_name(k));
+            }
+            return g::key("Unbound");
+        };
+        for (int i=0;i<16;++i) layout[i]=binding(actions[i]);
+        if (menu) {
             if (needs_start_fallback()) layout[g::start]=g::key("Esc");
             layout[g::cross]=g::key(mouse?"Left Mouse":"Enter");
             layout[g::triangle]=g::key(mouse?"Right Mouse":"Bksp");
         }
-        if (g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive)
-            layout[g::r2]=g::key("Left Mouse");
+        if (gunner) layout[g::r2]=g::key("Left Mouse");
         const auto group=[&](int first) {
-            std::string letters;
-            for (int offset:{0,2,1,3}) {
-                const auto k=binding(first+offset);
-                if (k.label.size()!=1) return g::Icon{"Arrows",ui::Device::keyboard,g::dpad};
-                letters+=k.label;
-            }
-            return g::key(letters);
+            return g::directions({binding(first),binding(first+2),binding(first+1),binding(first+3)});
         };
-        layout[g::dpad]=mouse && front?g::key("Wheel"):group(keymap::DpadUp);
+        layout[g::dpad]=mouse && menu?g::key("Wheel"):group(keymap::DpadUp);
         layout[g::leftStick]=group(keymap::LeftUp);
         layout[g::rightStick]=group(keymap::RightUp);
-        if (!front && !g_pc.released) {
-            if (g_keys.mouse_stick==1 || (g_pc.turret() && cttr::input::gunnerActive)) layout[g::leftStick]=g::key("Mouse");
-            if (g_keys.mouse_stick==2) layout[g::rightStick]=g::key("Mouse");
+        if (!menu && !released) {
+            if (keys.mouse_stick==1 || gunner) layout[g::leftStick]=g::key("Mouse");
+            if (keys.mouse_stick==2) layout[g::rightStick]=g::key("Mouse");
         }
-    } else {
-        for (int i=g::leftStick;i<=g::dpad;i++) layout[i]=g::pad(type,i);
+        return layout;
+    };
+    auto layout=resolve(g_keys,front,g_pc.released,g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive);
+    // The title has no Start character. Borrow the R1 slot only while
+    // its animated widget is actually being drawn.
+    if (g_title) layout[g::r1]=layout[g::start];
+    if (g_lobby) {
+        const auto second=ui::style(ui::padDevice[1]);
+        const auto& pad2=cttr::controllers[1];
+        layout[g::rightStick]=ui::padIcon(second,pad2.source(g::cross),1);
+        layout[g::leftStick]=ui::padIcon(second,pad2.source(g::square),1);
     }
-    // The classic renderer uses the original text widgets for bindings.
-    cttr::prompts::Labels fallback{};
-    if (cttr::machine::gs::backend_on()) {
-        // The binding page publishes its own visible button slots.
-        if (!g_menu.is_open()) g::publish(layout);
-    } else if (ui::pc(type) || type==ui::Device::xbox || type==ui::Device::nintendo) {
-        fallback={layout[g::cross].label,layout[g::circle].label,
-                  layout[g::triangle].label,layout[g::square].label};
+    // The binding page publishes its own visible button slots.
+    if (!g_menu.is_open()) {
+        const bool race=g_pc.racing();
+        const auto& footKeys=g_pc.enabled() && race?g_otherKeys:g_keys;
+        const auto& raceKeys=g_pc.enabled() && !race?g_otherKeys:g_keys;
+        g::Cards sheets{resolve(footKeys,false,false,false),resolve(raceKeys,false,false,false)};
+        const bool aim=ui::pc(type) && g_pc.enabled() && (race?g_pc.aim:g_otherAim);
+        sheets.aim=aim?g::key("Mouse"):sheets.race[g::leftStick];
+        sheets.shoot=aim?g::key("Left Mouse"):sheets.race[g::cross];
+        sheets.power=aim?resolve(raceKeys,false,false,true)[g::circle]:sheets.race[g::circle];
+        // The driver only steers horizontally. Vertical keys belong to the turret.
+        auto& steer=sheets.race[g::leftStick];
+        if (steer.group==g::Group::directions && steer.extra.size()==3) {
+            auto left=steer.extra[0];
+            left.extra.push_back(steer.extra[2]);
+            left.group=g::Group::steering;
+            steer=std::move(left);
+        }
+        g::publish(layout,ui::outline,&sheets);
     }
-    cttr::prompts::publish(std::move(fallback));
     g_icons=std::move(layout);
-    cttr::title::publish(g_icons[g::start].label);
+    cttr::title::publish(g_icons[g::start].label,g_title);
     cttr::prompts::interactive=true;
 }
 
@@ -120,6 +135,7 @@ void track_input(const SDL_Event& e) {
         ui::activePad=port;
         ui::device=ui::padDevice[port];
     }
+    if (ui::pc(ui::device) || !ui::activePad) g_primary=ui::device;
     if (ui::device!=before || ui::activePad!=oldPort) {
         if (g_pad_log) std::fprintf(stderr,"[prompts] device=%d port=%d\n",int(ui::device),ui::activePad+1);
         refresh_prompts();

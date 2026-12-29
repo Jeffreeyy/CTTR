@@ -180,7 +180,6 @@ int Launch::prepare(int& argc, char**& argv) try {
     if (interactive && !has("--window") && !has("--fullscreen")) arguments.emplace_back("--window");
     if (!check_only) {
         settings(profile, interactive);
-        if (!has("--memcard")) arguments.insert(arguments.end(), {"--memcard", utf8(profile / "cttr.ps2")});
         if (!has("--record") && !has("--no-record")) arguments.emplace_back("--no-record");
         arguments.insert(arguments.end(), {"--game-dir", utf8(profile)});
     }

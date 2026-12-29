@@ -1,4 +1,4 @@
-// Standalone checks for input settings and startup confirmation boundaries.
+// Standalone checks for input settings and save prompts.
 #include "native/controllers.hpp"
 #include "native/slot_ui.hpp"
 #include <cassert>
@@ -40,40 +40,35 @@ int main() {
     pad.adjust(1,x,y);
     assert(x==-32768 && !y);
 
-    using UI=cttr::SlotStartup;
-    std::vector<std::uint8_t> ram(0xb00000);
-    auto put=[&](unsigned at, unsigned v){ std::memcpy(&ram[at],&v,4); };
-    auto widget=[&](unsigned base,unsigned id,unsigned group,unsigned flags,unsigned text){
-        put(base,0x574de0); put(base+8,id); put(base+12,group);
-        put(base+0x6c,flags); put(base+0x8c,text);
-    };
-    UI startup;
-    std::uint16_t buttons=0;
-    unsigned apply=0;
-    widget(UI::check,0x1531e52a,0xa34bd6e1,0x10110304,0xa87a00);
-    std::memcpy(&ram[0xa87a00],u"Checking for a memory card",sizeof(u"Checking for a memory card"));
-    startup.update(ram.data(),1940,buttons,apply);
-    assert(startup.seen && !buttons && !apply);
-    put(UI::check+0x6c,0x10100304);
-    widget(UI::message,0x2999f329,0xf5780a2a,0x10110204,0xa8e58c);
-    widget(UI::ok,0x47639577,0x8612187d,0x10110304,0xa92ab8);
-    auto no_press=[&](UI state,unsigned frame){
-        for (unsigned i=0;i<16;++i) state.update(ram.data(),frame+i,buttons,apply);
-        assert(!buttons && !apply);
-    };
-    std::memcpy(&ram[0xa8e58c],u"Overwrite?",sizeof(u"Overwrite?"));
-    std::memcpy(&ram[0xa92ab8],u"OK",sizeof(u"OK"));
-    no_press(startup,2000);
-    std::memcpy(&ram[0xa8e58c],u"Load Successful",sizeof(u"Load Successful"));
-    put(UI::ok+0x8c,0xffffffff);
-    no_press(startup,2000);
-    put(UI::ok+0x8c,0xa92ab8);
-    no_press({},2000);
-    no_press(startup,2500);
-    for (unsigned i=0;i<16;++i) {
-        buttons=0; apply=0;
-        startup.update(ram.data(),2000+i,buttons,apply);
-        assert(buttons==(i>=5 && i<=8 ? 0x4000 : 0));
-        assert(apply==(i>=5 && i<=9));
-    }
+    using cttr::saves::label;
+    assert(label(u"Checking for a memory card (8MB)",0)==u"Loading...");
+    assert(label(u"MEMORY CARD slot 1",0)==u"Save Files");
+    assert(label(u"Saving data. Do not remove memory card",0)==u"Saving...");
+    assert(label(u"Load failed! Check memory card",0)==u"Could not load this save.");
+    assert(label(u"Overwrite?",0).empty() && label(u"OK",0).empty());
+
+    cttr::machine::Cpu cpu{};
+    std::vector<unsigned char> ram(0xb00000);
+    constexpr unsigned screen=0x800000, dialog=0x810000, panel=0x820000;
+    auto put=[&](unsigned at, unsigned value){ std::memcpy(ram.data()+at,&value,4); };
+    cpu.r[16].w[0]=screen;
+    put(screen+0x20,dialog);
+    put(dialog+12,panel);
+    put(panel+0x6c,0x10000);
+    assert(!cttr::saves::selectFiles(cpu,ram.data()));
+    put(panel+0x6c,0);
+    put(screen+0x184,0xffffffff);
+    assert(!cttr::saves::selectFiles(cpu,ram.data()));
+    put(screen+0x184,0);
+    assert(cttr::saves::selectFiles(cpu,ram.data()) && cpu.pc==0x265940);
+    cpu.r[4].w[0]=screen;
+    cpu.r[5].w[0]=1;
+    assert(!cttr::saves::leaveFiles(cpu,ram.data()));
+    cpu.r[31].w[0]=0x2661d4;
+    put(screen+0x9c,1);
+    assert(!cttr::saves::leaveFiles(cpu,ram.data()));
+    put(screen+0x9c,0);
+    assert(cttr::saves::leaveFiles(cpu,ram.data()) && cpu.pc==0x267f38);
+    cpu.r[31].w[0]=0x2665d8;
+    assert(cttr::saves::leaveFiles(cpu,ram.data()));
 }

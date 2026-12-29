@@ -473,6 +473,8 @@ bool open(const BackendOptions& options)
 
 struct alignas(16) Quad
 {
+	// Both packet buffers overwrite every new quad with a complete memcpy.
+	Quad() noexcept {}
 	u64 half[2];
 };
 

@@ -14,7 +14,7 @@ struct Profiles {
     bool released=false,paused=false;
     Mouse motion;
     bool enabled() const { return !folder.empty(); }
-    bool racing() const { return mode==Mode::race; }
+    bool racing() const { return driving(mode); }
     bool mouseAllowed() const { return !paused && (!enabled() || (mode!=Mode::menus && !released)); }
     std::string path() const { return folder+(racing()?"/race.ini":"/onfoot.ini"); }
     bool raw=true,aim=true;
@@ -23,13 +23,18 @@ struct Profiles {
     }
     bool turret() const {return enabled() && racing() && aim;}
     int options() const { return enabled()?(racing()?6:7):0; }
-    void configure(const std::string& text) {
-        int fov=0,dist=100,autoCenter=0,native=1,gunner=1;
+    struct Camera { int native=1,fov=0,dist=100,autoCenter=0,gunner=1; };
+    static Camera camera(const std::string& text) {
+        Camera c;
         const auto pos=text.find("# cttr-camera ");
         if(pos!=text.npos) {
             std::istringstream input(text.substr(pos+14,60));
-            input>>native>>fov>>dist>>autoCenter>>gunner;
+            input>>c.native>>c.fov>>c.dist>>c.autoCenter>>c.gunner;
         }
+        return c;
+    }
+    void configure(const std::string& text) {
+        const auto [native,fov,dist,autoCenter,gunner]=camera(text);
         raw=native!=0; aim=gunner!=0;
         orbit.fov=std::clamp(fov,-15,25);
         orbit.distance=std::clamp(dist,75,150);
@@ -145,6 +150,7 @@ mouse_invert = both
             const int a=rowAction(i);
             rows.push_back({label(a),keymap::keys_text(keys,a)});
             for(int k:keys.inputs[a]) rows.back().icons.push_back(glyph::key(keymap::input_name(k)));
+            if (rows.back().icons.empty()) rows.back().icons.push_back(glyph::key("Unbound"));
         }
         if (enabled()) {
             rows.push_back({racing()?"Race mouse":"On-foot mouse",!racing() && raw && keys.mouse_stick==2?"Direct":keys.mouse_stick==1?"Left stick":keys.mouse_stick==2?"Right stick":"Off"});

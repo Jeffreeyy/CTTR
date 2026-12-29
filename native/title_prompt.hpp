@@ -13,10 +13,11 @@ namespace cttr::title {
 using Text=std::array<char16_t,21>;
 inline std::mutex guard;
 inline Text requested{};
+inline Text fallback{};
 inline constexpr char16_t original[]=u"Press  START  button";
 static_assert(sizeof(original)==sizeof(Text));
 
-inline void publish(const std::string& key) {
+inline void publish(const std::string& key,bool sprite=false) {
     Text text{};
     if (key.empty() || key=="-" || key=="Start" || key.size()>14 ||
         !std::all_of(key.begin(),key.end(),[](unsigned char c){ return c>=32 && c<=126; })) {
@@ -28,11 +29,18 @@ inline void publish(const std::string& key) {
         std::copy(line.begin(),line.end(),text.begin());
     }
     std::lock_guard lock(guard);
+    fallback=text;
+    if (sprite) {
+        constexpr char16_t line[]=u"PRESS  \xb8  TO START";
+        static_assert(sizeof(line)<=sizeof(Text));
+        text={};
+        std::memcpy(text.data(),line,sizeof(line));
+    }
     requested=text;
 }
-inline Text prompt() {
+inline Text prompt(bool hasButtons=true) {
     std::lock_guard lock(guard);
-    return requested;
+    return hasButtons?requested:fallback;
 }
 inline constexpr unsigned widget=0xebe2d0, at=0xea5294;
 inline unsigned widgetWord(const std::uint8_t* ram,unsigned offset) {

@@ -16,17 +16,19 @@ The Windows build targets x64 CPUs with SSE4.1 and uses Direct3D 12 by default. 
 
 > **Looking for better performance?** The downloadable build interprets the game as it runs. The [accelerated build](docs/BUILDING.md#accelerated-windows-build) translates code from your ISO on your own machine. Both builds need the disc image. Keep the accelerated executable and generated files private.
 
-## What’s in 0.1.3
+## What’s in 0.1.4
 
-- **Pause menu.** Settings now uses the game’s own menu and navigation sounds. Choose Graphics, Display, Audio, Accessibility, or Input. Under Input, you can rebind keys, mouse buttons, and controller buttons.
-- **Input prompts.** Supported prompts switch automatically as you move between keyboard, mouse, and controller. The interaction marker above a vendor shows your current binding.
-- **Outfit vendor.** If you already own the Classic Crash outfit and the vendor still offers it, the conversation can now finish without charging you again. The minimap and counters return after the cutscene, even if you skip it.
+- **Smoother park camera.** Fast mouse turns keep their intermediate frames. On 120–150 Hz displays, the player restores extra frames gradually as the audio buffer recovers.
+- **Direct3D 12 performance.** The GPU now handles more lighting and shadow calculations. See the [4K park benchmarks](docs/PERFORMANCE.md#fast-mouse-turns-in-the-maximized-park) for measured frame rates and remaining hitches.
+- **Local saves.** The player imports progress from your old virtual memory card into five PC save slots and keeps the original card. [Back up your profile before updating](docs/SAVES.md).
+- **Input prompts.** Keyboard, mouse and controller prompts follow the active device and bindings. Choose filled or outline [Kenney icons](https://kenney.nl/assets/input-prompts) in **Settings → Input → Icon style**. See [controller artwork and detection](docs/CONTROLS.md).
+- **Animation.** Walking animations resume after scenes that previously left the player sliding across the ground.
 
 ## Player features
 
 - **Display and graphics.** The camera, menus, HUD and scene fades follow the window size. Videos fill the window with a proportional crop. Direct3D 12 and Vulkan support adjustable HUD size, texture filtering, lighting and shadows. Choose a 60 FPS presentation target or uncapped interpolation. The game and audio clocks keep their original pace.
 - **PC inputs.** Separate bindings for platforming and racing, mouse camera control on foot, direct turret aiming, and controller tuning. Prompts follow the last active device and reflect remapped controls on supported screens.
-- **Saves.** In-game saves use a virtual memory card. **F5** creates a quick save and **F8** loads the newest one. Back up your profile before updating.
+- **Saves.** Manual saves and autosaves use five local PC files. **F5** creates a quick save and **F8** loads the newest one. Back up your profile before updating.
 
 | Action | On foot | Behind the wheel |
 | --- | --- | --- |
@@ -40,14 +42,14 @@ Use **Esc** for Start or pause, **F3** to release the mouse, and **Settings → 
 
 ### Where are my saves?
 
-Opening the Windows executable directly stores `cttr.ps2`, quick saves, and settings under `%APPDATA%\CTTR\Player`. The two Windows launchers in a source checkout share a separate card in `local/player-profile/`. Close the player before copying a card. See [moving progress and using save slots](docs/SAVES.md).
+Opening the Windows executable directly stores game files in `%APPDATA%\CTTR\Player\saves`. The two launchers in a source checkout share `local/player-profile/saves/`. The first launch imports previous progress automatically and keeps the original. See [moving progress and using save slots](docs/SAVES.md).
 
 ## Roadmap
 
 These are development goals. Timing and implementation may change as testing progresses.
 
 - [ ] **Full mouse and keyboard support.** Make every menu, minigame, and tutorial usable without a controller. Finish remaining click targets and prompts embedded in artwork.
-- [ ] **Multiplayer.** Test local split-screen end to end, improve player and controller assignment, and investigate online play. Online multiplayer is unavailable in 0.1.3.
+- [ ] **Multiplayer.** Test local split-screen end to end, improve player and controller assignment, and investigate online play. Online multiplayer is unavailable in 0.1.4.
 - [ ] **Performance and compatibility.** Reduce frame-time spikes and check graphics, audio, and save behavior across more tracks and park activities.
 - [ ] **Linux and macOS.** Verify installation, input, and gameplay on real hardware before offering downloads for those platforms.
 

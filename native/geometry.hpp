@@ -1,5 +1,5 @@
-// Included in the PCSX2 drawing thread's wire.cpp. Only this thread touches the
-// buffers below. Commands and vertex data are copies, never pointers into EE RAM.
+// Included in the PCSX2 drawing thread's wire.cpp. Commands and vertex
+// data are copies, never pointers into EE RAM. Only this thread drives GS.
 namespace geometry {
 inline bool enabled() {
     static const bool on = [] {
@@ -42,30 +42,39 @@ struct ReplayMemory {
         }
     }
 };
-static ReplayMemory replay;
+static ReplayMemory replay,earlierReplay;
+static cttr::OrbitArc orbitArc;
+static bool hasReplay=false,useEarlier=false;
 struct Command { int path; unsigned start, count; };
 struct Frame {
     std::vector<Quad> data;
     std::vector<Command> commands;
     void clear() { data.clear(); commands.clear(); }
     cttr::Pose pose{};
+    bool earlier=false;
     void draw(bool repeating=false) const {
-        if (repeating) replay.restore();
-        if (cttr::captureCamera()) cttr::world::scene().prepare(*this);
+        if (repeating) (earlier ? earlierReplay : replay).restore();
+        if (cttr::captureCamera()) cttr::world::scene().prepare(*this,repeating);
         for (const auto& c : commands) {
             if (c.count) original_transfer(c.path, reinterpret_cast<const u8*>(data.data()+c.start), c.count);
             else original_end(c.path);
         }
+        // A frame without a shadow receiver never enters gpu::draw.
+        if (repeating && cttr::captureCamera()) cttr::world::scene().casters.wait();
     }
 };
 static Frame current, previous, middle;
+static cttr::render::Worker motion;
+static cttr::display::ParkCadence cadence;
 // The EE has already advanced its camera while submitting the preceding
 // display list. Advance once per list, never on a repeated field.
 static cttr::Pose queuedPose{};
 static bool verticesReady=false;
 static bool pending = false, gap = false, bypass = false;
-static unsigned pairs, changed, originals;
+static unsigned pairs, changed, originals,orbitPairs;
 static void discard() {
+    cadence={};
+    hasReplay=false;
     queuedPose={};
     verticesReady=false;
     current.clear();
@@ -95,6 +104,10 @@ static unsigned mix(unsigned x) {
     x ^= x >> 15;
     return x;
 }
+static unsigned uvKey(const Vertex& v) {
+    return mix(unsigned(int(std::round(v.u*512))) ^
+               (unsigned(int(std::round(v.v*512)))*0x9e3779b9u));
+}
 static void collect(const Frame& frame, std::vector<Vertex>& out) {
     out.clear();
     for (const auto& c : frame.commands) {
@@ -123,9 +136,7 @@ static void collect(const Frame& frame, std::vector<Vertex>& out) {
             const float x=float(p[2].half[0]&65535)-32768.f;
             const float y=float((p[2].half[0]>>32)&65535)-32768.f;
             const unsigned z=unsigned(p[2].half[1]>>4)&0xffffff;
-            const unsigned key=mix(unsigned(int(std::round(u*512))) ^
-                                   (unsigned(int(std::round(v*512)))*0x9e3779b9u));
-            out.push_back({x,y,q,u,v,at,key,z,(n<<16)|j,-1});
+            out.push_back({x,y,q,u,v,at,0,z,(n<<16)|j,-1});
         }
     }
 }
@@ -193,10 +204,17 @@ struct Camera {
 };
 
 static cttr::display::Budget budget;
-struct Track {unsigned index; float x,y,ratio; bool scenery;};
+struct Track {unsigned index; float x,y,ratio;};
+// On foot, scenery is the contiguous prefix before the winding mask.
+// It only needs a camera transform, not one Track per vertex per replay.
+static unsigned sceneryCount=0;
 static std::vector<Track> paths;
 static cttr::Pose firstPose;
 static bool unlocked=false;
+static bool thirds=false;
+static int syncRate() {
+    return g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO ? cttr::display::refreshHz : 0;
+}
 
 static void configure() {
     if(!g_windowed || !cttr::render::pipeline.options.enabled) return;
@@ -211,7 +229,10 @@ static void configure() {
     if (g_gs_device)
         std::fprintf(stderr,"[surface] %dx%d\n",g_gs_device->GetWindowWidth(),g_gs_device->GetWindowHeight());
     unlocked=uncap;
+    cadence={};
+    thirds=false;
     paths.clear();
+    sceneryCount=0;
     budget.reset();
     std::fprintf(stderr,"[display] vsync=%d fifo=%d uncapped=%d refresh=%d Hz\n",int(sync),
                  int(g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO),int(uncap),cttr::display::refreshHz);
@@ -232,10 +253,10 @@ static void blendPose(Frame& sample,const cttr::Pose& next,float t) {
 
 // Evaluate the same shared vertex paths at an arbitrary point between the
 // two simulation snapshots. Preserve perspective, STQ, fog and ADC flags.
-static void sampleVertex(Frame& sample,const Vertex& b,float ax,float ay,float r,float t,bool volume=false) {
+static bool sampleVertex(Frame& sample,const Vertex& b,float ax,float ay,float r,float t,bool volume=false) {
     const float prior=(1-t)*r, denom=t+prior;
     const float x=(b.x*t+ax*prior)/denom,y=(b.y*t+ay*prior)/denom;
-    if (std::abs(x)>=32767 || std::abs(y)>=32767) return;
+    if (std::abs(x)>=32767 || std::abs(y)>=32767) return false;
     const float q=b.q/denom;
     // Distant sky uses a different depth offset. Keep the original depth
     // residual and the GS 24-bit wrap instead of saturating near the lens.
@@ -249,15 +270,16 @@ static void sampleVertex(Frame& sample,const Vertex& b,float ax,float ay,float r
     p[2].half[0]=(p[2].half[0]&0xffff0000ffff0000ull) |
         u64(x+32768.5f) | (u64(y+32768.5f)<<32);
     p[2].half[1]=(p[2].half[1]&~0xffffff0ull) | (u64(z)<<4);
+    return true;
 }
 // Shadow volumes carry RGBA/XYZF2 pairs. Reconstruct reciprocal depth
 // from the same projection as the receiver and preserve winding and ADC.
 struct VolumePath { Vertex v; float x,y,r; };
 static std::vector<VolumePath> volumes;
-static void captureVolumes(const Camera& camera) {
-    for (auto c:current.commands) {
+static void captureVolumes(const Camera& camera,const Frame& source=current) {
+    for (auto c:source.commands) {
         if (c.path!=1 || c.count<7) continue;
-        auto packet=current.data.data()+c.start;
+        auto packet=source.data.data()+c.start;
         const unsigned n=packet->half[0]&32767;
         if ((packet->half[0]>>60)!=2 || (packet->half[1]&255)!=0x41 ||
             n%3 || c.count!=1+2*n) continue;
@@ -283,8 +305,10 @@ static void captureVolumes(const Camera& camera) {
         if (volumes.size()!=start+n) volumes.resize(start);
     }
 }
-static void shadeVolumes(Frame& sample,float t) {
-    for(const auto& p:volumes) sampleVertex(sample,p.v,p.x,p.y,p.r,t,true);
+static void shadeVolumes(Frame& sample,float t,const Frame& source) {
+    for(const auto& p:volumes)
+        if (!sampleVertex(sample,p.v,p.x,p.y,p.r,t,true))
+            sample.data[p.v.offset+2]=source.data[p.v.offset+2];
 }
 
 // Camera projection moves geometry. Environment UVs and vertex lighting
@@ -294,22 +318,23 @@ static void shadeVolumes(Frame& sample,float t) {
 struct MaterialSample {
     unsigned index;
     float du,dv;
-    unsigned rgb;
+    unsigned rgb,endRgb;
 };
 static std::vector<MaterialSample> materials;
 static std::vector<int> stripSource;
 static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,unsigned newBegin) {
-    stripSource.assign(after.size(),-1);
+    stripSource.resize(after.size());
+    std::fill(stripSource.begin()+newBegin,stripSource.end(),-1);
     materials.clear();
     static cttr::render::StripIndex sources;
     sources.clear();
     auto visit=[](const auto& vertices,unsigned begin,auto fn) {
-        for(unsigned i=0;i<vertices.size();) {
+        for(unsigned i=begin;i<vertices.size();) {
             const auto& v=vertices[i];
             unsigned n=v.slot>>16;
             if ((v.slot&65535) || n<3 || i+n>vertices.size() ||
                 vertices[i+n-1].offset!=v.offset+3*(n-1)) {++i;continue;}
-            if(v.offset>=begin && v.q>.045f && v.q<1.f) fn(i,n);
+            if(v.q>.045f && v.q<1.f) fn(i,n);
             i+=n;
         }
     };
@@ -334,7 +359,7 @@ static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,un
                 materials.resize(mark);
                 return;
             }
-            unsigned rgb=0;
+            unsigned rgb=0,endRgb=0;
             bool changed=false;
             for(unsigned lane=0;lane<3;++lane) {
                 unsigned shift=32*(lane&1);
@@ -342,10 +367,11 @@ static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,un
                 unsigned end=(pb[1].half[lane/2]>>shift)&255;
                 if(std::abs(int(start)-int(end))>64) {materials.resize(mark);return;}
                 rgb|=start<<(lane*8);
+                endRgb|=end<<(lane*8);
                 changed|=start!=end;
             }
             if(changed || std::abs(du)+std::abs(dv)>.00001f)
-                materials.push_back({i+k,du,dv,rgb});
+                materials.push_back({i+k,du,dv,rgb,endRgb});
         }
         // Keep a single source position for all material passes at a
         // vertex. Reflective paint may not have a single unchanged UV.
@@ -365,21 +391,93 @@ static void shadeMaterials(Frame& frame,float t) {
         for(unsigned lane=0;lane<3;++lane) {
             unsigned shift=32*(lane&1);
             auto& word=p[1].half[lane/2];
-            float start=float((item.rgb>>(8*lane))&255),end=float((word>>shift)&255);
+            float start=float((item.rgb>>(8*lane))&255),end=float((item.endRgb>>(8*lane))&255);
             word=(word&~(255ull<<shift)) | (u64(start+(end-start)*t+.5f)<<shift);
         }
     }
 }
 
-// Evaluate scenery at exactly the pose used to rasterize shadow casters.
-// Endpoints alone do not describe the arc of a camera turn.
-static void sampleScenery(Frame& frame,const Vertex& v,const Camera& transform) {
-    float x,y,r;
-    transform.project(v,x,y,r);
-    if (r>.4f && r<2.f) sampleVertex(frame,v,x,y,r,0.f);
+// Reproject the nearer endpoint for a large orbit. This keeps the original
+// visibility list close to the sampled view, especially at screen edges.
+// The old packet is needed only in the first half, before the frame swap.
+static void sampleOrbit(Frame& sample,const Frame& next,float t) {
+    const bool early=useEarlier && t<.5f;
+    const auto& source=early ? previous : next;
+    const auto& vertices=early ? before : after;
+    sample=source;
+    sample.earlier=early;
+    sample.pose=next.pose;
+    sample.pose.interpolateActors(firstPose,t);
+    orbitArc.sample(sample.pose,firstPose,next.pose,t);
+    Camera camera;
+    camera.fromPoses(source.pose,sample.pose);
+    for (const auto& v:vertices) {
+        float x,y,r;
+        camera.project(v,x,y,r);
+        if (r>.4f && r<2.f) sampleVertex(sample,v,x,y,r,0.f);
+    }
+    volumes.clear();
+    captureVolumes(camera,source);
+    shadeVolumes(sample,0.f,source);
+}
+// Both scratch buffers contain this packet after two samples. Recompute
+// each pose from the original endpoints. Restore rejected vertices so
+// clipped geometry never retains coordinates from the last sample.
+static void makeSample(Frame& sample,const Frame& next,float t,bool reuse=false) {
+    if (orbitArc.radius) {
+        sampleOrbit(sample,next,t);
+        return;
+    }
+    if (!reuse) sample=next;
+    auto restore=[&](const Vertex& v) {
+        sample.data[v.offset]=next.data[v.offset];
+        sample.data[v.offset+2]=next.data[v.offset+2];
+    };
+    blendPose(sample,next.pose,t);
+    Camera transform;
+    if (sample.pose.fx) transform.fromPoses(next.pose,sample.pose);
+    for(unsigned j=0;j<sceneryCount;++j) {
+        const auto& v=after[j];
+        float x,y,r;
+        transform.project(v,x,y,r);
+        if (!(r>.4f && r<2.f && sampleVertex(sample,v,x,y,r,0.f))) restore(v);
+    }
+    for(auto path:paths) {
+        const auto& v=after[path.index];
+        if (!sampleVertex(sample,v,path.x,path.y,path.ratio,t)) restore(v);
+    }
+    shadeVolumes(sample,t,next);
+    shadeMaterials(sample,t);
+}
+// One on-foot simulation step spans two fields. Alternate scratch frames
+// so the next pose can be calculated while the GS submits the current one.
+static void drawSeries(const Frame& next,bool second,u32 field) {
+    static Frame other;
+    using namespace cttr::display;
+    using Ms=Budget::Duration;
+    const int series=cadence.count;
+    const int split=series/2;
+    const int last=second ? series : split;
+    for (int i=second?split+1:1;i<=last;++i) {
+        const auto begin=Clock::now();
+        auto& frame=(i&1)?middle:other;
+        if (i+1<series) {
+            auto& out=(i&1)?other:middle;
+            motion.start([&out,&next,t=float(i+1)/series,reuse=i>1]{makeSample(out,next,t,reuse);});
+        }
+        due=cadence.target(i);
+        (i==series ? next : frame).draw(true);
+        if (i<last) {
+            GSvsync(field,true);
+            cttr::render::pipeline.finish();
+            budget.observe(Ms(Clock::now()-begin-slept).count());
+            ++budget.extra;
+        }
+        motion.wait();
+    }
 }
 static void subframes(const Frame& next,float start,u32 field) {
-    if(!unlocked || paths.empty() || cttr::display::interpolationLimit()!=cttr::display::Interpolation::full) return;
+    if(!unlocked || (!sceneryCount && paths.empty()) || cttr::display::interpolationLimit()!=cttr::display::Interpolation::full) return;
     using Clock=cttr::display::Budget::Clock;
     using Ms=cttr::display::Budget::Duration;
     // Subdivide both motion and wall time. Rendering the whole set in a
@@ -388,8 +486,14 @@ static void subframes(const Frame& next,float start,u32 field) {
     const auto span=budget.deadline-budget.origin;
     cttr::display::due=budget.deadline;
     const double available=budget.remaining(first);
-    const int syncHz=g_gs_device->GetVSyncMode()==GSVSyncMode::FIFO ? cttr::display::refreshHz : 0;
-    const int count=budget.subdivisions(available,start==0.f,syncHz);
+    int count=budget.subdivisions(available,start==0.f,syncRate());
+    if (thirds) {
+        if (start==0.f) {
+            cttr::display::due=budget.third(false);
+            return;
+        }
+        count=std::min(count,2);
+    }
     if(cttr::view().trace) std::fprintf(stderr,"[sample] start=%.1f count=%d available=%.2f cost=%.2f\n",start,count,available,budget.cost);
     if(count<2) return;
     static Frame sample;
@@ -399,18 +503,9 @@ static void subframes(const Frame& next,float start,u32 field) {
             budget.overrun=true;
             break;
         }
-        cttr::display::due=budget.origin+span*i/count;
-        const float t=start+.5f*float(i)/count;
-        sample=next;
-        blendPose(sample,next.pose,t);
-        Camera transform;
-        if (sample.pose.fx) transform.fromPoses(next.pose,sample.pose);
-        for(auto path:paths) {
-            if (path.scenery) sampleScenery(sample,after[path.index],transform);
-            else sampleVertex(sample,after[path.index],path.x,path.y,path.ratio,t);
-        }
-        shadeVolumes(sample,t);
-        shadeMaterials(sample,t);
+        cttr::display::due=thirds ? budget.third(true) : budget.origin+span*i/count;
+        const float t=thirds ? 2.f/3 : start+.5f*float(i)/count;
+        makeSample(sample,next,t);
         sample.draw(true);
         GSvsync(field,true);
         cttr::render::pipeline.finish();
@@ -448,13 +543,9 @@ static const cttr::Actor* packetKart(const cttr::Pose& pose,size_t first) {
     return best;
 }
 static bool interpolate() {
-    // The last interpolation already unpacked the previous packet.
-    // Rebuild only after a gap, flush or change of cadence.
-    if (!verticesReady) collect(previous,before);
-    else before.swap(after);
-    collect(current,after);
-    verticesReady=true;
-    if (before.size()<100 || after.size()<100) return false;
+    const auto start=cttr::display::Clock::now();
+    orbitArc={};
+    useEarlier=false;
     const bool foot=current.pose.fx ? !std::strncmp(current.pose.level,"onfoot_",7)
                                     : cttr::input::current.load()==cttr::input::Mode::foot;
     const bool race=current.pose.race;
@@ -464,8 +555,36 @@ static bool interpolate() {
     const bool clash=direct && current.pose.merging;
     if (direct) {
         const auto travel=current.pose.eye-previous.pose.eye;
-        if (travel.dot(travel)>64 || current.pose.forward.dot(previous.pose.forward)<.85f ||
-            std::abs(current.pose.fx/previous.pose.fx-1)>.15f) return false;
+        if (travel.dot(travel)>64 || current.pose.forward.dot(previous.pose.forward)<.85f) {
+            orbitArc=cttr::OrbitArc::fit(previous.pose,current.pose);
+            if (!orbitArc.radius) return false;
+        }
+        if (std::abs(current.pose.fx/previous.pose.fx-1)>.15f) return false;
+    }
+    // The last interpolation already unpacked the previous packet.
+    // Rebuild only after a gap, flush or change of cadence.
+    if (!verticesReady) collect(previous,before);
+    else before.swap(after);
+    const bool copyAhead=!orbitArc.radius && unlocked && current.pose.fx && foot;
+    if (copyAhead) motion.start([]{middle=current;});
+    collect(current,after);
+    motion.wait();
+    verticesReady=true;
+    if (before.size()<100 || after.size()<100) return false;
+    paths.clear();
+    firstPose=previous.pose;
+    const int hz=aligned && unlocked ? syncRate() : 0;
+    const int series=cadence.plan(hz,start,cttr::display::periodUs.load(std::memory_order_relaxed),
+                                  cttr::display::parkSampleLimit());
+    if (orbitArc.radius) {
+        useEarlier=hasReplay && series>=3;
+        thirds=false;
+        sceneryCount=unsigned(after.size());
+        sampleOrbit(middle,current,series ? 1.f/series : .5f);
+        changed+=sceneryCount;
+        ++orbitPairs;
+        ++pairs;
+        return true;
     }
     // Static packets already have an exact camera transform. Exclude
     // them from UV searches on both sides of the simulation update.
@@ -475,27 +594,34 @@ static bool interpolate() {
         return unsigned(frame.data.size());
     };
     const unsigned actorsBegin=foot || clash ? boundary(current) : 0;
-    const unsigned oldBegin=aligned ? boundary(previous) : 0;
-    const unsigned newBegin=aligned ? actorsBegin : 0;
+    // collect() preserves packet order. The mask is a separate packet, so
+    // this cut cannot split a strip. Keep all subsequent indices absolute.
+    auto firstActor=[](const auto& vertices,unsigned offset) {
+        return unsigned(std::lower_bound(vertices.begin(),vertices.end(),offset,
+            [](const Vertex& v,unsigned at){return v.offset<at;})-vertices.begin());
+    };
+    const unsigned oldBegin=aligned ? firstActor(before,boundary(previous)) : 0;
+    const unsigned newBegin=aligned ? firstActor(after,actorsBegin) : 0;
     if (!clash) {
         std::fill_n(uvHeads,slots,-1);
-        for (int i=0;i<int(before.size());i++) {
+        for (int i=int(oldBegin);i<int(before.size());i++) {
             auto& a=before[i];
-            if(a.offset<oldBegin) continue;
+            a.key=uvKey(a);
             int& bucket=uvHeads[a.key%slots];
             a.next=bucket;
             bucket=i;
         }
     }
     const bool kartTransforms=race && direct;
-    static cttr::render::SharedMatches kartMatches;
+    static cttr::render::SharedMatches shared;
     auto findMatch=[](const Vertex& b) {
         int best=-1;
         float score=2500.f*2500.f;
         int limit=40;
-        for (int i=uvHeads[b.key%slots]; i>=0 && limit--; i=before[i].next) {
+        const unsigned key=uvKey(b);
+        for (int i=uvHeads[key%slots]; i>=0 && limit--; i=before[i].next) {
             const auto& a=before[i];
-            if (a.key!=b.key || std::abs(a.u-b.u)>.001f || std::abs(a.v-b.v)>.001f) continue;
+            if (a.key!=key || std::abs(a.u-b.u)>.001f || std::abs(a.v-b.v)>.001f) continue;
             float depth=(a.q-b.q)/b.q;
             if (std::abs(depth)>.25f) continue;
             const float dx=a.x-b.x,dy=a.y-b.y;
@@ -506,10 +632,9 @@ static bool interpolate() {
     };
     static std::vector<int> matches;
     unsigned moved=0, matched=0;
-    if (!kartTransforms) {
+    if (!kartTransforms && !aligned) {
         matches.clear();
         for (const auto& b:after) {
-            if(b.offset<newBegin) {matches.push_back(-1);continue;}
             // Strip restarts and material passes repeat exact vertices.
             if(!matches.empty()) {
                 const auto& prev=after[matches.size()-1];
@@ -529,10 +654,29 @@ static bool interpolate() {
     Camera camera;
     if (direct) camera.fromPoses(current.pose,previous.pose);
     const bool rigid=direct || camera.fit(matches);
-    middle=current;
-    paths.clear();
-    firstPose=previous.pose;
-    blendPose(middle,current.pose,.5f);
+    if (!copyAhead) middle=current;
+    sceneryCount=newBegin;
+    const bool full=aligned && unlocked && cttr::display::interpolationLimit()==cttr::display::Interpolation::full;
+    thirds=!series && full && budget.useThirds(hz);
+    const float t=series ? 1.f/series : thirds ? 1.f/3 : .5f;
+    blendPose(middle,current.pose,t);
+    if (foot && !rigid) return false;
+    unsigned sceneryMoved=0;
+    auto project=[&] {
+        Camera intermediate;
+        intermediate.fromPoses(current.pose,middle.pose);
+        for (size_t i=0;i<newBegin;++i) {
+            const Vertex& b=after[i];
+            float x,y,r;
+            intermediate.project(b,x,y,r);
+            if (r>.4f && r<2.f) {
+                if (std::abs(x-b.x)+std::abs(y-b.y)>.25f) ++sceneryMoved;
+                sampleVertex(middle,b,x,y,r,0.f);
+            }
+        }
+    };
+    if (series) motion.start(project);
+    else if (aligned) project();
     // Shared positions can have unrelated UVs at material boundaries.
     // Choose a single trajectory per geometric vertex, including across
     // clipped road strips and the kart's repeated material passes.
@@ -545,21 +689,17 @@ static bool interpolate() {
         float x=b.x-a.x,y=b.y-a.y,z=(b.q/a.q-1)*8192.f;
         return x*x+y*y+z*z;
     };
-    for (int i=0;i<int(after.size());++i) {
+    for (int i=int(newBegin);i<int(after.size());++i) {
         auto& b=after[i];
-        if(b.offset<newBegin) continue;
         unsigned h=mix((unsigned(int(b.x))<<16)^unsigned(int(b.y))^(b.z>>5))%slots;
         int j=heads[h];
         while(j>=0 && (b.x!=after[j].x || b.y!=after[j].y || (b.z>>5)!=(after[j].z>>5))) j=after[j].next;
         if (j<0) { b.next=heads[h]; heads[h]=i; j=i; }
-        else if (!kartTransforms && score(b,matches[i])<score(b,matches[j])) matches[j]=matches[i];
+        else if (!kartTransforms && !aligned && score(b,matches[i])<score(b,matches[j])) matches[j]=matches[i];
         owners[i]=j;
     }
     captureMaterials(owners,oldBegin,newBegin);
-    if (kartTransforms && !clash) kartMatches.reset(owners);
-    Camera halfway;
-    if (aligned) halfway.fromPoses(current.pose,middle.pose);
-    if (foot && !rigid) return false;
+    if (aligned || (kartTransforms && !clash)) shared.reset(owners,int(newBegin));
     if (foot && !aligned) {
         // Static wall and terrain strips can have identical layouts and UVs.
         // Never blend their materials or positions with another strip.
@@ -567,18 +707,8 @@ static bool interpolate() {
     }
     const cttr::Actor *actor=nullptr,*prior=nullptr;
     size_t packetEnd=0;
-    for (size_t i=0;i<after.size();i++) {
+    for (size_t i=newBegin;i<after.size();i++) {
         const Vertex& b=after[i];
-        if (b.offset<newBegin) {
-            float x,y,r;
-            halfway.project(b,x,y,r);
-            if (r>.4f && r<2.f) {
-                if (std::abs(x-b.x)+std::abs(y-b.y)>.25f) ++moved;
-                sampleVertex(middle,b,x,y,r,0.f);
-            }
-            if (unlocked) paths.push_back({unsigned(i),0,0,0,true});
-            continue;
-        }
         float ax=0,ay=0,r=0;
         if (rigid) camera.project(b,ax,ay,r);
         bool world=rigid && r>.55f && r<1.6f;
@@ -613,8 +743,14 @@ static bool interpolate() {
         }
         const int strip=stripSource[owners[i]];
         int match=-1;
-        if (!kartTransforms) match=matches[owners[i]];
-        else if (body && !clash) match=strip>=0 ? strip : kartMatches.resolve(owners[i],after,findMatch,score);
+        if (aligned) {
+            // A valid distant reprojection always wins below. Only search
+            // when a match can change the result, including every UV seam
+            // of the same position in the original submission order.
+            if (strip<0 && (!world || b.q>.085f))
+                match=shared.resolve(owners[i],after,findMatch,score);
+        } else if (!kartTransforms) match=matches[owners[i]];
+        else if (body && !clash) match=strip>=0 ? strip : shared.resolve(owners[i],after,findMatch,score);
         if (foot && b.offset<actorsBegin) match=-1;
         // A detached panel can move farther than a wheel or driver. Share
         // one verified strip across its seams, avoiding UV matches to the
@@ -653,31 +789,37 @@ static bool interpolate() {
         const float x=(b.x+ax*r)/(1+r), y=(b.y+ay*r)/(1+r);
         if (std::abs(x)>=32767 || std::abs(y)>=32767) continue;
         if (std::abs(x-b.x)+std::abs(y-b.y)>.5f) moved++;
-        if (unlocked) paths.push_back({unsigned(i),ax,ay,r,false});
-        sampleVertex(middle,b,ax,ay,r,.5f);
+        if (unlocked) paths.push_back({unsigned(i),ax,ay,r});
+        sampleVertex(middle,b,ax,ay,r,t);
     }
+    motion.wait();
+    moved+=sceneryMoved;
     if (moved<10) return false;
     volumes.clear();
     // Race masks travel with the cars. The scenery transform makes
     // their shadows jump away from the wheels on alternate pictures.
     if (rigid && !race) captureVolumes(camera);
-    shadeVolumes(middle,.5f);
-    shadeMaterials(middle,.5f);
+    shadeVolumes(middle,t,current);
+    shadeMaterials(middle,t);
     changed+=moved;
     pairs++;
     return true;
 }
 static void present(u32 field) {
-    if (unlocked) budget.begin(cttr::display::Budget::Clock::now());
+    if (unlocked) budget.begin(cttr::display::Budget::Clock::now(),cadence.count || (pending && thirds));
     if (!bufferFrames()) return;
     if (bypass) { bypass=false; return; }
     if (pending) {
-        subframes(previous,.5f,field);
-        previous.draw(true);
+        if (cadence.count && cttr::display::parkSampleLimit()>=3)
+            drawSeries(previous,true,field);
+        else {
+            if (!cadence.count) subframes(previous,.5f,field);
+            previous.draw(true);
+        }
         pending=false;
     }
     if (current.commands.empty()) {
-        if (gap) {verticesReady=false;previous.clear();queuedPose={};}
+        if (gap) {cadence={};verticesReady=false;hasReplay=false;previous.clear();queuedPose={};}
         gap=true;
         return;
     }
@@ -698,16 +840,25 @@ static void present(u32 field) {
     // producer needs this refresh more than an optional replay does.
     if (enabled() && gap && !transition && !previous.data.empty() &&
         cttr::display::interpolationLimit()!=cttr::display::Interpolation::original && interpolate()) {
+        // The two endpoint packets can reference different resident textures.
+        // Restore the corresponding set of pages before replaying either.
+        if (useEarlier) std::swap(earlierReplay,replay);
         replay.begin();
-        subframes(current,0.f,field);
-        middle.draw(true);
+        replay.first=!useEarlier;
+        hasReplay=true;
+        if (cadence.count) drawSeries(current,false,field);
+        else {
+            subframes(current,0.f,field);
+            middle.draw(true);
+        }
         pending=true;
-    } else {verticesReady=false;current.draw();}
+    } else {cadence={};verticesReady=false;hasReplay=false;current.draw();}
     std::swap(previous,current);
     current.clear();
     gap=false;
 }
 static void report() {
+    if(orbitPairs) std::fprintf(stderr,"[orbit] interpolated %u fast mouse turns\n",orbitPairs);
     if(budget.extra) std::fprintf(stderr,"[display] additional frames=%u\n",budget.extra);
     if (enabled())
         std::fprintf(stderr,"[geometry] %u game frames, %u midpoints, %u moved vertices\n",originals,pairs,changed);

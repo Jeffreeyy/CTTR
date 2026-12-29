@@ -9,10 +9,15 @@ inline void reset() {
     pending.reset();
     scratch.reset();
     sceneStarted=false;
-    if (enabled()) world::scene().mesh.stamp=0;
+    if (enabled()) {
+        world::scene().casters.wait();
+        world::scene().upload={};
+        world::scene().mesh.stamp=0;
+    }
 }
 inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
     auto& scene=world::scene();
+    scene.casters.wait();
     auto& mesh=scene.mesh;
     const auto& pose=scene.pose;
     if (!pose.fx || mesh.shaded || !target || !depth || !depth->IsDepthStencil() ||
@@ -46,13 +51,21 @@ inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
     };
     pack(depth,w,0);
     unsigned triangles=0;
-    auto raster=[&](int size,int x) {
+    auto raster=[&](int size,int x,const auto& vertices,ShadowBatch& batch) {
         Texture shadow(device.CreateDepthStencil(size,size,true));
         if (!shadow) return false;
         device.ClearDepth(shadow.get(),0.f);
-        if (!mesh.upload.empty()) {
-            pass.vertices=mesh.upload.data();
-            pass.count=unsigned(mesh.upload.size());
+        if (projectOnDevice) {
+            const unsigned total=unsigned(batch.faces.size())+(batch.scenery && !batch.scenery->active.empty() ? batch.scenery->submitted : 0);
+            if (total) {
+                triangles+=total;
+                pass.shadow=&batch;
+                device.FilterShadowMask(target,shadow.get());
+                pass.shadow=nullptr;
+            }
+        } else if (!vertices.empty()) {
+            pass.vertices=vertices.data();
+            pass.count=unsigned(vertices.size());
             triangles+=pass.count/3;
             device.FilterShadowMask(target,shadow.get());
             pass.vertices=nullptr;
@@ -68,30 +81,25 @@ inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
     param(1,pose.up*(1.f/pose.fy),float(h));
     const bool maps=worldMode() && scene.maps;
     param(2,pose.forward,float(maps)+2.f*float(characters));
+    ShadowBatch worldBatch{mesh.faces,&mesh}, actors{scene.characters};
+    scene.upload.bind(worldBatch,actors);
     for (int i=0;i<2;++i) {
-        float span=i?92.f:28.f;
-        Vec center=pose.eye+pose.forward*(i?31.f:10.f);
-        auto snap=[&](Vec axis) {return std::round(center.dot(axis)*512/span)*span/512;};
-        Vec origin{snap(world::across),snap(world::along),center.dot(world::sun)};
+        const float span=scene.cascadeSpan(i);
+        Vec origin=scene.origin(i);
         param(3+i,{(origin.x-pose.eye.dot(world::across))*512/span,
                    (origin.y-pose.eye.dot(world::along))*512/span,origin.z-pose.eye.dot(world::sun)},
                    float(!i && worldMode() && scene.lights));
         if (!i && characters) {
             // Reserve a separate map for animated silhouettes. The original
             // winding buffer can bleed up walls or fill an entire rectangle.
-            mesh.localFaces=scene.characters;
-            mesh.project([&](Vec v) {
-                return Vertex{(v.dot(world::across)-origin.x)*2/span,-(v.dot(world::along)-origin.y)*2/span,
-                              .5f+(v.dot(world::sun)-origin.z)/256,1};
-            },true);
-            if (!raster(512,1792)) return;
+            if (projectOnDevice) actors.directional(origin,span);
+            else mesh.projectSun(origin,span,scene.characters);
+            if (!raster(512,1792,mesh.upload,actors)) return;
         }
         if (!maps) continue;
-        mesh.project([&](Vec v) {
-            return Vertex{(v.dot(world::across)-origin.x)*2/span,-(v.dot(world::along)-origin.y)*2/span,
-                          .5f+(v.dot(world::sun)-origin.z)/256,1};
-        });
-        if (!raster(512,512*i)) return;
+        if (projectOnDevice) worldBatch.directional(origin,span);
+        else if (!scene.projected) mesh.projectSun(origin,span);
+        if (!raster(512,512*i,scene.projected ? scene.directional[i] : mesh.upload,worldBatch)) return;
     }
     param(5,{},0);param(6,{},0);param(7,{},0);
     for(unsigned i=0;i<std::min(2u,scene.count);i++) {
@@ -103,13 +111,20 @@ inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
             pass.params[19]=float(byte(l.color.x)+256*byte(l.color.y)+65536*byte(l.color.z));
         }
     }
-    if (scene.count && scene.maps) for(int face=0;face<6;face++) {
-        if (!face) mesh.prepareCube(scene.lamps[0].pos,scene.lamps[0].radius);
-        mesh.project([&](Vec v) {
-            Vec q=world::Cube::orient(v-scene.lamps[0].pos,face/2);
-            return Vertex{q.x,-q.y,.18f,(face&1)?-q.z:q.z};
-        },true);
-        if (!raster(128,1024+face*128)) return;
+    if (scene.count && scene.maps) {
+        mesh.prepareCube(scene.lamps[0].pos,scene.lamps[0].radius);
+        ShadowBatch local{mesh.localFaces};
+        for(int face=0;face<6;face++) {
+            if (projectOnDevice) local.lamp(scene.lamps[0].pos,face);
+            else {
+                mesh.upload.clear();
+                mesh.appendProjected(mesh.localFaces,[&](Vec v) {
+                    Vec q=world::Cube::orient(v-scene.lamps[0].pos,face/2);
+                    return Vertex{q.x,-q.y,.18f,(face&1)?-q.z:q.z};
+                });
+            }
+            if (!raster(128,1024+face*128,mesh.upload,local)) return;
+        }
     }
     // The GS can grow its allocation to 480 rows while the rendered
     // viewport stays at 640x448. Use the same projection as Pose::position.
@@ -121,10 +136,10 @@ inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
     pending=std::move(atlas);
     static bool logged=false;
     if (view().trace || !logged)
-        std::fprintf(stderr,"[gpu-world] target=%dx%d triangles=%u history=%u lights=%u maps=%d level=%s static=%u outside=%u actors=%u proxy=%u rigs=%u wheels=%u\n",
-                     w,h,triangles,mesh.retained,scene.count,int(scene.maps),pose.level,mesh.submitted,mesh.unseen,pose.count,mesh.actorFaces,
+        std::fprintf(stderr,"[gpu-world] target=%dx%d triangles=%u history=%u lights=%u maps=%d level=%s static=%u outside=%u actors=%u proxy=%u rigs=%u wheels=%u projection=%s\n",
+                     w,h,triangles,mesh.retained,scene.count,int(scene.maps),pose.level,mesh.submitted,mesh.outsideCount(pose),pose.count,mesh.actorFaces,
                      unsigned(std::count_if(pose.actors,pose.actors+pose.count,[](auto& a){return a.animated;})),
-                     pose.count?pose.actors[0].wheelCount:0u);
+                     pose.count?pose.actors[0].wheelCount:0u,projectOnDevice ? "gpu" : "cpu");
     logged=true;
 }
 inline bool apply(GSDevice& device, GSTexture* target) {

@@ -72,6 +72,8 @@ Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64
 
 ## Menu and gameplay performance
 
+The [Midway performance report](PERFORMANCE.md) includes the 100% test save generator, replay commands, timing results and visual checks for the Windows player.
+
 The title screen and main menus update once per game refresh. The hardware player keeps audio at normal speed by default. When the audio buffer runs low, the park and races temporarily skip extra high-refresh draws while keeping gameplay updates and the usual interpolated midpoint. Menus can also skip the midpoint until the buffer recovers. Set `PS2_AUDIO_STRETCH=1` to opt into adaptive playback throughout the game.
 
 The Windows launchers keep logs in `local/player-profile/logs/`. With geometry interpolation enabled, look for `[menu-time]` during slow sections. Each summary reports peak game processing time, time spent submitting frames, rendering time including presentation, and the lowest audio reserve. Processing and rendering can overlap.

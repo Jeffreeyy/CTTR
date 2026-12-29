@@ -12,18 +12,21 @@ https://github.com/Jeffreeyy/CTTR/blob/main/docs/BUILDING.md
 
 During play, choose Settings on the pause screen or via F1 / Guide.
 Settings > Input edits on-foot, racing and controller bindings.
+Choose Filled or Outline under Settings > Input > Icon style.
+Settings > Accessibility > Pad icons overrides automatic pad detection.
 Page Up, Page Down or the shoulder buttons switch binding pages.
 Prompts follow your last input. F3 releases or captures the mouse.
 F5 creates a quick save and F8 loads the newest one.
-The game saves to cttr.ps2 in your own profile.
+Manual saves and autosaves use five local files in the saves folder.
+The first launch imports previous progress and preserves the original.
 
 Windows    %APPDATA%\CTTR\Player
 macOS      ~/Library/Application Support/CTTR/Player
 Linux      $XDG_DATA_HOME/CTTR/Player or ~/.local/share/CTTR/Player
 
-Set CTTR_USER_DIR to use a different profile. To bring over previous saves,
-close both players, back up your cards and copy your existing cttr.ps2 into
-the new profile before first play. Never share a card between running games.
+Set CTTR_USER_DIR to use a different profile. To move progress, close
+both players, back up both profiles and copy the saves folder. Recovery
+copies are in saves/backups. Quick saves are in states.
 
 The first Enhanced launch builds a track cache from your own disc.
 Windows uses Direct3D 12. Hardware Linux builds require a Vulkan-capable

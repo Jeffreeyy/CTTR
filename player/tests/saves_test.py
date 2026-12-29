@@ -1,12 +1,14 @@
-"""Run with --native for a 4K boot and card flush on each graphics API."""
+"""Run with --native for a fresh game and PC save on each graphics API."""
 import argparse
-import hashlib
+import io
+import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
-import time
 from unittest.mock import patch
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 import saves as s
@@ -25,62 +27,58 @@ def rejects(error, callback, *args):
     raise AssertionError(f"Expected {error} from {callback}")
 
 
-def native_test(tmp, files, api):
+def native_test(tmp, number, api):
     player = s.ROOT / "local/CTTR-Windows/CTTR.exe"
-    folder = s.slot(1)
-    original_reader = s.card_files
-    flushed = []
+    profile = tmp / api
+    env = dict(PS2_GS="pcsx2", PS2_GS_API=api, CTTR_RENDER="1", CTTR_VIEW="640x448",
+               PS2_SCALE="1", CTTR_GEOMETRY="0", PS2_NO_LOG_COPY="1", PS2_NO_BEEP="1")
+    with patch.dict(os.environ, env):
+        status = cli("run", number, "--", player, "--disc", s.ROOT / "ISO/Crash Tag Team Racing (USA).iso",
+                     "--game-dir", profile, "--frames", 3450, "--press", "2190:start:5", "--press", "2510:start:5",
+                     "--press", "2730:cross:6", "--press", "3010:cross:6", "--press", "3220:cross:6")
+    files = s.load(s.slot(number))
+    assert status == 0 and list(files) == ["slot-1.sav"]
+    assert s.read_files(s.slot(number) / "files") == files
+    assert not list(tmp.rglob("*.ps2"))
+    print(api, "fresh game and PC save OK")
 
-    def inspect(raw):
-        if raw.startswith(b"CTTR card flush test, frame 100", 4000*528):
-            flushed.append(True)
-        return original_reader(raw)
 
-    env = dict(PS2_GS="pcsx2", PS2_GS_API=api, CTTR_RENDER="1", CTTR_VIEW="3840x2160",
-               PS2_SCALE="6", CTTR_GEOMETRY="1", PS2_TEST_CARD_DIRTY="100",
-               PS2_GS_CACHE=str(tmp / "cache"), CTTR_CASTERS=str(s.ROOT / "local/player-profile/tracks"),
-               CTTR_GPU="1", CTTR_WORLD="1", CTTR_MAPS="1", CTTR_LAMPS="1")
-    (tmp / "cache").mkdir(exist_ok=True)
-    with patch.dict(os.environ, env), patch.object(s, "card_files", inspect):
-        status = cli("run", 1, "--", player,
-                     "--disc", s.ROOT / "ISO/Crash Tag Team Racing (USA).iso", "--game-dir", tmp,
-                     "--frames", 220)
-    assert status == 0 and flushed and s.load(folder) == files
-    assert not list((folder / "sessions").rglob("*.ps2"))
-    print(api, "4K boot and native card flush OK")
+def record(marker):
+    data = bytearray(s.RECORD_SIZE)
+    struct.pack_into("<I", data, 8, len(data)-24)
+    data[48] = marker
+    return s.pack(data)
 
 
 def test(tmp, native):
     assert s.slot("last") == s.slot(1)
     rejects(ValueError, s.slot, 9)
-    assert s.card_files(s.make_card({})) == {}
-    game = "BASLUS-21191-C1/BASLUS-21191-C1"
-    files = {game: b"original"*300}
-    timestamp = time.gmtime(1700000000)
-    assert hashlib.sha256(s.mc.make_card(timestamp, {})).hexdigest() == (
-        "4cbce2538d3fc87dfb57a84ba2f98297d2f95423af1b710b0f03cd60fb8b5444")
-    page = bytes((i*i+17*i+7)%251 for i in range(512))
-    assert s.mc.ecc_page(page).hex() == "253d42072f5025730c22707000000000"
-    multiple = {f"BASLUS-21191-C{i//5}/data{i}": bytes([i])*(i*513) for i in range(12)}
-    assert s.card_files(s.make_card(multiple)) == multiple
-    rejects(ValueError, s.make_card, {game: bytes(s.LIMIT)})
-    raw = s.mc.make_card(timestamp, {"OTHER/secret": b"private", **files})
-    assert s.card_files(raw) == files
-    rejects(ValueError, s.card_files, raw[:-1])
-    rejects(ValueError, s.card_files, raw[:200]+bytes([raw[200]^1])+raw[201:])
-    rejects(ValueError, s.encode, {"../save": b"data"})
+    game = "slot-1.sav"
+    files = {game: record(42)}
+    rejects(ValueError, s.encode, {"../save": record(1)})
+    rejects(ValueError, s.encode, {game: record(3)[:-1] + b"x"})
     rejects(ValueError, s.decode, s.encode(files)[:-10])
-    source = tmp / "input.ps2"
-    source.write_bytes(raw)
+    source = tmp / "original"
+    source.mkdir()
+    (source / game).write_bytes(files[game])
     cli("import", 1, source)
     a = s.slot(1)
     assert s.load(a) == files
     rejects(ValueError, cli, "import", 1, source)
     with s.locked(a):
         rejects(OSError, cli, "backup", 1)
-    cli("export", 1, tmp / "export.ps2")
-    rejects(FileExistsError, cli, "export", 1, tmp / "export.ps2")
-    assert s.card_files((tmp / "export.ps2").read_bytes()) == files
+    cli("export", 1, tmp / "export.cttr")
+    rejects(FileExistsError, cli, "export", 1, tmp / "export.cttr")
+    assert s.decode((tmp / "export.cttr").read_bytes()) == files
+
+    # Older .cttr archives contain extra files that have no role on PC.
+    old = {"BASLUS-21191-C1/BASLUS-21191-C1": files[game][12:], "BASLUS-21191-C1/icon.sys": b"unused"}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({"format": "CTTR-US-1", "files": s.digest(old)}))
+        for key, value in old.items():
+            archive.writestr(key, value)
+    assert s.decode(buf.getvalue()) == files
     cli("backup", 1)
     cli("import", 2, next(a.glob("manual-*.cttr")))
     b = s.slot(2)
@@ -88,7 +86,7 @@ def test(tmp, native):
     current.write_bytes(b"damaged")
     assert s.load(b) == files and next(b.glob("damaged-*")).read_bytes() == b"damaged"
 
-    changed = {**files, game: b"changed"*500}
+    changed = {game: record(17)}
     replace = os.replace
     def fail(src, dest):
         if dest == current:
@@ -97,28 +95,30 @@ def test(tmp, native):
     with patch.object(os, "replace", fail):
         rejects(OSError, s.commit, b, changed)
     assert s.load(b) == files
-    (tmp / "change.ps2").write_bytes(s.make_card(changed))
+    (tmp / "change.sav").write_bytes(changed[game])
     child = """
 import os, sys, time
 from pathlib import Path
-card = Path(sys.argv[sys.argv.index('--memcard')+1])
+live = Path(sys.argv[sys.argv.index('--save-dir')+1]) / 'slot-1.sav'
 progress = Path(sys.argv[sys.argv.index('--quick-dir')+1])/'progress.cttr'
 old = progress.read_bytes()
-os.replace(sys.argv[1], card)
+os.replace(sys.argv[1], live)
 for _ in range(100):
     if progress.read_bytes() != old:
         sys.exit(0)
     time.sleep(.05)
 sys.exit(1)
 """
-    assert cli("run", 2, "--", sys.executable, "-c", child, tmp / "change.ps2") == 0
+    assert cli("run", 2, "--", sys.executable, "-c", child, tmp / "change.sav") == 0
     assert s.slot("last") == b and s.load(b) == changed and s.load(a) == files
+    assert s.read_files(b / "files") == changed
+    assert not list(tmp.rglob("*.ps2"))
     for i in range(12):
-        s.commit(b, {game: bytes([i])})
+        s.commit(b, {game: record(i)})
     assert len(s.backups(b)) == 10
     current.write_bytes(b"bad")
     s.backups(b)[0].write_bytes(b"bad")
-    assert s.load(b) == {game: bytes([9])}
+    assert s.load(b) == {game: record(9)}
     broken = s.slot(3)
     s.atomic(broken / "progress.cttr", b"bad")
     rejects(ValueError, s.load, broken)
@@ -126,9 +126,9 @@ sys.exit(1)
     assert cli("run", 4, "--", sys.executable, "-c", "pass") == 0
     assert s.load(s.slot(4)) == {}
     if native:
-        for api in ("d3d12", "vulkan"):
-            native_test(tmp, files, api)
-    assert source.read_bytes() == raw
+        for number, api in enumerate(("d3d12", "vulkan"), 5):
+            native_test(tmp, number, api)
+    assert s.read_files(source) == files
     print("Save tests passed, source unchanged")
 
 

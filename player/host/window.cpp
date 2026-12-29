@@ -64,6 +64,27 @@ bool backend_automatic();  // gs.cpp: PCSX2's renderer was chosen at the start b
 }
 
 #include "native/pc_keys.hpp"
+#ifdef _WIN32
+bool cttr::display::sleepForFrame(std::chrono::nanoseconds left) {
+    // The guest clock and renderer wait independently. Sharing a timer
+    // would let one thread replace the other's pending deadline.
+    struct Timer {
+        HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                              TIMER_MODIFY_STATE | SYNCHRONIZE);
+        ~Timer() { if (handle) CloseHandle(handle); }
+    };
+    static thread_local Timer timer;
+    if (!timer.handle) return false;
+    // Leave a short margin for wake latency and the final clock check.
+    const auto sleep = left - std::chrono::microseconds(550);
+    if (sleep < std::chrono::microseconds(100)) return false;
+    LARGE_INTEGER due;
+    due.QuadPart = -(sleep.count() / 100);  // relative, in 100 ns units
+    return SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE) &&
+           WaitForSingleObject(timer.handle, INFINITE) == WAIT_OBJECT_0;
+}
+#endif
+
 namespace {
 
 enum Button : std::uint16_t {
@@ -124,6 +145,8 @@ void window_stage(const char *name) {
 // gets the focus back after the file changed). The arrow keys are the D-pad only: they used to push the left stick as well, and
 // a menu that reads both moved two entries for one press.
 keymap::Config g_keys = keymap::defaults();
+keymap::Config g_otherKeys;
+bool g_otherAim=true;
 cttr::input::Profiles g_pc;
 cttr::pause::Pointer g_pause_pointer;
 unsigned g_pause_page=0;
@@ -147,6 +170,8 @@ constexpr int pad_actions[]={glyph::cross,glyph::circle,glyph::square,glyph::tri
     glyph::l1,glyph::r1,glyph::l2,glyph::r2,glyph::l3,glyph::r3,glyph::start,glyph::select,
     glyph::up,glyph::down,glyph::left,glyph::right};
 void refresh_prompts();
+bool g_title=false,g_lobby=false;
+cttr::ui::Device g_primary=cttr::ui::Device::keyboard;
 void track_input(const SDL_Event& e);
 bool g_pc_click=false;
 std::string g_keys_path;
@@ -319,13 +344,34 @@ const char *or_unknown(const char *name) { return name ? name : "a controller"; 
 
 cttr::ui::Device pad_type(SDL_GameController* pad) {
     using cttr::ui::Device;
+    Device type=Device::positions;
     switch (SDL_GameControllerGetType(pad)) {
-    case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5:
-        return Device::playstation;
-    case SDL_CONTROLLER_TYPE_XBOX360: case SDL_CONTROLLER_TYPE_XBOXONE: return Device::xbox;
-    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: return Device::nintendo;
-    default: return Device::positions;
+    case SDL_CONTROLLER_TYPE_PS3: type=Device::ps3; break;
+    case SDL_CONTROLLER_TYPE_PS4: type=Device::playstation; break;
+    case SDL_CONTROLLER_TYPE_PS5: type=Device::ps5; break;
+    case SDL_CONTROLLER_TYPE_XBOX360: type=Device::xbox360; break;
+    case SDL_CONTROLLER_TYPE_XBOXONE: case SDL_CONTROLLER_TYPE_AMAZON_LUNA:
+    case SDL_CONTROLLER_TYPE_GOOGLE_STADIA: case SDL_CONTROLLER_TYPE_NVIDIA_SHIELD: type=Device::xbox; break;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT: type=Device::joyLeft; break;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: type=Device::joyRight; break;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: type=Device::nintendo; break;
+    default: break;
     }
+    const std::string name=std::string(or_unknown(SDL_GameControllerName(pad)))+" "+
+        or_unknown(SDL_JoystickName(SDL_GameControllerGetJoystick(pad)));
+    type=cttr::ui::identify(type,name,SDL_GameControllerGetVendor(pad),SDL_GameControllerGetProduct(pad));
+    if ((type==Device::joyLeft || type==Device::joyRight) &&
+        SDL_GetHintBoolean(SDL_HINT_JOYSTICK_HIDAPI_VERTICAL_JOY_CONS,SDL_FALSE)) return Device::nintendo;
+    return type;
+}
+
+void refresh_pad_type(int port) {
+    namespace ui=cttr::ui;
+    auto* pad=g_pads[port];
+    ui::padDevice[port]=pad_type(pad);
+    ui::padLabels[port]=SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS,SDL_TRUE);
+    if (port==ui::activePad && !ui::pc(ui::device)) ui::device=ui::padDevice[port];
 }
 
 int pad_port(SDL_JoystickID id) {
@@ -349,7 +395,7 @@ void open_pad(int device) {
     for (int port = 0; port < cttr::machine::pad_count(); ++port)
         if (!g_pads[port]) {
             g_pads[port] = SDL_GameControllerOpen(device);
-            if (g_pads[port]) cttr::ui::padDevice[port]=pad_type(g_pads[port]);
+            if (g_pads[port]) refresh_pad_type(port);
             if (g_pads[port]) std::fprintf(stderr, "[pad] %s (%s) in port %d\n", or_unknown(SDL_GameControllerName(g_pads[port])), pad_kind(g_pads[port]), port + 1);
             else std::fprintf(stderr, "[pad] cannot open controller %d: %s\n", device, SDL_GetError());
             return;
@@ -367,6 +413,8 @@ void close_pad(SDL_JoystickID id) {
         pad = nullptr;
         g_activity[port]={};
         cttr::ui::padDevice[port]=cttr::ui::Device::positions;
+        cttr::ui::padLabels[port]=false;
+        if (!port) g_primary=cttr::ui::Device::keyboard;
         if (port==cttr::ui::activePad && !cttr::ui::pc(cttr::ui::device))
             cttr::ui::device=cttr::ui::Device::keyboard;
         select_since[port] = select_tap_until[port] = 0;
@@ -601,23 +649,28 @@ void remember_keys_time() {
     if (!error) g_keys_time = t;
 }
 
+bool read_keys(const std::string& path, std::string& text) {
+    auto* f=cttr::machine::os::open(path,"rb");
+    if (!f) return false;
+    char buffer[4096];
+    while (const auto n=std::fread(buffer,1,sizeof(buffer),f)) text.append(buffer,n);
+    std::fclose(f);
+    return true;
+}
+
 // Reads keys.ini; writes it with the defaults when it is missing. A line that cannot be read is logged and ignored.
 void load_keys() {
     std::string text;
-    bool have = false;
-    if (std::FILE *f = cttr::machine::os::open(g_keys_path, "rb")) {
-        char buffer[4096];
-        std::size_t n;
-        while ((n = std::fread(buffer, 1, sizeof buffer, f)) > 0) text.append(buffer, n);
-        std::fclose(f);
-        have = true;
-    } else if (std::FILE *out = cttr::machine::os::open(g_keys_path, "w")) {
-        const std::string defaults = g_pc.defaults();
-        std::fwrite(defaults.data(), 1, defaults.size(), out);
-        std::fclose(out);
-        std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
-    } else {
-        std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+    const bool have=read_keys(g_keys_path,text);
+    if (!have) {
+        if (std::FILE *out = cttr::machine::os::open(g_keys_path, "w")) {
+            const std::string defaults = g_pc.defaults();
+            std::fwrite(defaults.data(), 1, defaults.size(), out);
+            std::fclose(out);
+            std::fprintf(stderr, "[keys] wrote %s with the default keys\n", g_keys_path.c_str());
+        } else {
+            std::fprintf(stderr, "[keys] cannot write %s: the default keys are used and cannot be changed\n", g_keys_path.c_str());
+        }
     }
     keymap::Config config = g_pc.bindings();
     std::vector<std::string> problems;
@@ -632,7 +685,21 @@ void load_keys() {
     }
     for (const std::string &p : problems) std::fprintf(stderr, "[keys] %s, %s\n", g_keys_path.c_str(), p.c_str());
     g_keys = config;
-    if(g_pc.enabled()) g_pc.configure(text);
+    if(g_pc.enabled()) {
+        g_pc.configure(text);
+        // The two control diagrams can appear before the game switches
+        // profiles. Read the other layout without applying its settings.
+        auto other=g_pc;
+        other.mode=g_pc.racing()?cttr::input::Mode::foot:cttr::input::Mode::race;
+        g_otherKeys=other.bindings();
+        g_otherAim=true;
+        std::string source;
+        if (read_keys(other.path(),source)) {
+            std::vector<std::string> errors;
+            keymap::parse(source,g_otherKeys,errors);
+            g_otherAim=other.camera(source).gunner!=0;
+        }
+    }
     if (!g_look_forced && config.look >= 0) g_look = config.look;
     g_keys.look = g_look;
     apply_video_options();
@@ -1024,7 +1091,7 @@ void publish_menu() {
         for (int target:pad_actions) {
             const int source=pad.source(target);
             v.key_rows.push_back({g_pc.label(actions[target]),"Unbound"});
-            if (source>=0) v.key_rows.back().icons.push_back(cttr::glyph::pad(type,source));
+            v.key_rows.back().icons.push_back(ui::padIcon(type,source,player));
         }
         v.key_note=g_key_note;
         if (v.key_note.empty() && ui::profile) v.key_note="Controller file active. Changes last this session.";
@@ -1034,9 +1101,8 @@ void publish_menu() {
         v.key_note=g_key_note;
     }
     auto icons=g_icons;
-    const bool sprites=cttr::machine::gs::backend_on();
-    auto sheet=g_menu.game_page(v,sprites?&icons:nullptr);
-    if (sprites) glyph::publish(std::move(icons));
+    auto sheet=g_menu.game_page(v,&icons);
+    glyph::publish(std::move(icons),cttr::ui::outline);
     cttr::pause::publishSheet(std::move(sheet));
 }
 
@@ -1138,7 +1204,7 @@ bool capture_controller(const SDL_Event& e) {
             ui::rememberPad();
             g_menu.stop_capture();
             g_key_note=std::string(g_pc.label(actions[target]))+" bound to "+
-                cttr::glyph::pad(ui::hints(),physical).label+".";
+                ui::padIcon(ui::hints(),physical,ui::player).label+".";
             if (ui::profile) g_key_note+=" Session only.";
             refresh_prompts();
         }
@@ -1326,8 +1392,6 @@ void menu_command(quickmenu::Command c, int step) {
     }
     default: return; // page changes are handled by Menu
     case Command::quit:
-        std::fprintf(stderr, "[menu] Quit the game: the memory card is written, the game ends\n");
-        cttr::machine::flush_memory_card();  // right away, as when the window is closed
         cttr::machine::halt("quit from the quick menu");
         close_menu("Quit the game");
         return;
@@ -1543,6 +1607,13 @@ void poll() {
     window_stage("window thread: starting a pass of poll()");
     if (!g_menu.is_open()) {
         const auto mode=cttr::input::current.load(std::memory_order_relaxed);
+        const bool atTitle=cttr::prompts::atTitle.load();
+        const bool lobby=cttr::prompts::lobby.load();
+        if (g_title!=atTitle || g_lobby!=lobby) {
+            g_title=atTitle;
+            g_lobby=lobby;
+            refresh_prompts();
+        }
         const bool paused=cttr::prompts::paused.load() || cttr::prompts::backHint.load();
         if (paused!=g_pc.paused) {
             g_pc.paused=paused;
@@ -1600,7 +1671,6 @@ void poll() {
             g_pause_pointer.click(row,g_pause_page,cttr::machine::frames_run());
         }
         if (e.type == SDL_QUIT) {
-            cttr::machine::flush_memory_card();  // right away: a save made a moment ago must not wait for the emulation to wind down
             cttr::machine::halt("window closed");
             g_focus_hold=false;
             close_menu("the window was closed");
@@ -1675,12 +1745,21 @@ void poll() {
         }
         if (e.type == SDL_CONTROLLERDEVICEADDED) {
             open_pad(e.cdevice.which);
+            if (g_lobby) refresh_prompts();
             if (g_menu.is_open()) publish_menu();
         }
         if (e.type == SDL_CONTROLLERDEVICEREMOVED) {
             close_pad(e.cdevice.which);
             refresh_prompts();
             if (g_menu.is_open()) publish_menu();
+        }
+        if (e.type == SDL_CONTROLLERDEVICEREMAPPED) {
+            const int port=pad_port(e.cdevice.which);
+            if (port>=0) {
+                refresh_pad_type(port);
+                refresh_prompts();
+                if (g_menu.is_open()) publish_menu();
+            }
         }
         if (e.type == SDL_JOYDEVICEADDED && !SDL_IsGameController(e.jdevice.which))
             std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",
@@ -1755,14 +1834,17 @@ bool audio_paced() {
 
 constexpr double kSteerMs = 90.0;  // the sound the clock-paced game keeps waiting for the device: enough that a device taking large blocks does not dip it under the stretcher's gap guard (~45 ms with a 20 ms frame), which would stretch the sound for no reason
 
-// Waits until the performance counter reaches `target`: sleeps while more than 2 ms are left, then spins, for a frame edge within
-// a few microseconds (SDL_Delay alone wakes up to a millisecond late, which is the unevenness this is meant to remove).
+// Sleep for the coarse part of the wait, then yield until the frame edge.
+// SDL_Delay alone can wake up a millisecond late.
 void wait_until(std::uint64_t target) {
     const std::uint64_t frequency = SDL_GetPerformanceFrequency();
     for (;;) {
         const std::uint64_t now = SDL_GetPerformanceCounter();
         if (now >= target) return;
         const double left_ms = static_cast<double>(target - now) * 1000.0 / static_cast<double>(frequency);
+#ifdef _WIN32
+        if (left_ms > .65 && cttr::display::sleepForFrame(std::chrono::nanoseconds(std::int64_t(left_ms * 1e6)))) continue;
+#endif
         if (left_ms > 2.0) SDL_Delay(static_cast<Uint32>(left_ms - 1.5));
         else std::this_thread::yield();
     }
@@ -2223,7 +2305,7 @@ bool open_window(bool fullscreen) {
     if (!load_controller_file(true)) return false;
     if (!script.empty()) load_pad_script(script);
     g_keys_path = cttr::machine::os::env("PS2_KEYS");
-    if (g_keys_path.empty()) g_keys_path = cttr::machine::quick_folder("keys.ini");  // next to the memory card, like the quick saves
+    if (g_keys_path.empty()) g_keys_path = cttr::machine::quick_folder("keys.ini");  // in the profile, like the quick saves
     if (g_pc.enabled()) g_keys_path=g_pc.path();
     if (const std::string word = cttr::machine::os::env("PS2_LOOK"); !word.empty()) {
         for (int i = 0; i < keymap::kLookCount; ++i)
@@ -2283,6 +2365,16 @@ bool open_window(bool fullscreen) {
     int window_height = output_test ? preset.height : 720;
     int window_width = output_test ? preset.width : preset.width ? int(720.f*preset.ratio()+.5f)
         : (cttr::machine::g_options.widescreen ? 1280 : 960);
+    if (hidden) {
+        // Reproduce a maximized desktop client including its non-16:9
+        // aspect, while keeping the user's configured 4K render preset.
+        const auto client=cttr::machine::os::env("CTTR_TEST_CLIENT");
+        int w=0,h=0;
+        if (std::sscanf(client.c_str(),"%dx%d",&w,&h)==2 && w>=640 && h>=360 && w<=8192 && h<=8192) {
+            window_width=w;
+            window_height=h;
+        }
+    }
     SDL_Rect desktop{};
     if (!hidden && !fullscreen && preset.width && SDL_GetDisplayUsableBounds(0,&desktop)==0) {
         window_height=std::min({window_height,desktop.h*9/10,int(desktop.w*.95f/preset.ratio())});
@@ -2582,7 +2674,6 @@ int run_window(const std::function<int()> &emulate) {
     emulation.join();
     finish_audio();  // Stop callbacks once their producer exits, before GPU teardown.
     cttr::machine::gs::close_backend();
-    cttr::machine::flush_memory_card();
 #ifdef __APPLE__
     destroy_metal_view();
 #endif
