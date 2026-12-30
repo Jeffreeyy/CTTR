@@ -1,0 +1,93 @@
+# Racing online or on a LAN (Windows)
+
+## Get everyone into the same room
+
+Use the same updated Windows player on each PC with your own supported US disc. For best speed, [build the accelerated player locally](BUILDING.md). The interpreter is slower and a race waits for its slowest participant.
+
+1. Open **Multiplayer → Online / LAN**. Use the wheel or D-pad, then click or press Enter. The original Split Screen mode is still available. You can also use **Pause → Settings → Multiplayer**.
+2. Select **Nickname** before hosting or joining. Type up to eight letters or digits and press Enter to save. Backspace removes a character and Delete clears the field. Names appear in uppercase. A blank name gets an automatic name. Each name must be unique in the room.
+3. Choose the same **Network** on every PC. **Online** uses the configured lobby service. **LAN** works on a trusted local network.
+4. One player selects **Host lobby**. Use **Room options → Copy room code** or **Ctrl+C**. Share all eight digits privately. Up to seven other players can join.
+5. Guests choose **Join lobby**, type the digits or press **Ctrl+V**, then press Enter. A space or dash between groups of digits is fine. A controller can select digits with Left and Right, change them with Up and Down and confirm with the bottom face button.
+
+## Choose a driver and race
+
+- The room board lists everyone. **HOST** identifies the host, white highlights your seat and **OK** marks a ready player. Open **Room options** on the Multiplayer board to see everyone's current driver and car number.
+- Select your driver and car row. Use Left and Right on each setting to choose one of eight drivers and one of that driver's three cars. You can choose independently. Return to the roster with Back.
+- All players including the host choose **Ready up**. Choose **Mark not ready** to edit a selection. The host can select **Start race** when two to eight people are ready and nobody is still choosing.
+- Everyone loads the track browser. The host picks the track, laps, difficulty and speed. Use Left and Right and confirm with Enter or the bottom face button. Back on the track screen returns the group to the lobby. The game advances through the local controller prompts automatically. Wait for the countdown.
+- Each player drives their own car in a full-window view. **F11** toggles fullscreen. Use **W** to accelerate, **A / D** to steer, **S** to brake, **Space** to clash or separate, **E** to swap roles and **left click** to fire. Use stick or keyboard aim when gunning. Direct mouse aim is disabled during network races. See [controls](CONTROLS.md).
+
+## Finish and race again
+
+1. After you cross the line, keep the race window open. The finish counter shows how many players have finished. The game waits for every player in the starting roster, including racers who are a lap behind. There is no countdown to eliminate late finishers.
+2. **Final standings** opens automatically. The host supplies the places from the game. Each nickname appears separately, including teammates who earned the same place. In a smaller room, computer racers can take places between the human drivers. Your personal result appears in green.
+3. Choose **Return to lobby** with Enter, left click or the bottom face button. Back also takes you to the room. Keep your room code, nickname, driver and car. Everyone starts unready. Change your picks if you like, then ready up again. The same host can start the next race.
+
+**Canceling early affects the entire room.** F10, closing the race window, holding Back and pressing Start, or a disconnect stops the race. An unfinished race has no final table. Remaining players can ready up again. The room closes if its host leaves.
+
+## How synchronization works
+
+The temporary match process on each Windows PC enables the 15 race tracks, eight drivers, 24 cars and three speed settings without changing a player's normal saves. Quick saves and loads are disabled in this process. Each PC renders its own camera and HUD.
+
+The players exchange numbered controller samples at about 30 steps per second, including sticks, buttons and trigger pressures. A two-sample input buffer absorbs short delays. After loading, clients wait for the full native grid and use the same simulation timestep. The host also supplies vehicle orientation, position, velocity and spin at each step to keep camera-dependent impact effects from accumulating into different trajectories. The game checks race state periodically. A missing input stalls the race and a timeout or mismatch ends it. Network delay and slower PCs can affect the entire room. The host resolves clash eligibility, partners, merge timing, and driver and gunner changes. When all human drivers finish, the host sends the final places in one last numbered message. Guests acknowledge the same result before the host ends the match. The lobby connection stays open. Nicknames, selections, controls, results and car positions travel through the relay when playing online. Disc images, saves, video and audio stay on your PC.
+
+### LAN
+
+No server or account is needed. The host listens on UDP port 21191. Discovery uses an IPv4 broadcast with the first four digits, then the PCs exchange the full code, ready status and race inputs directly. Recent samples are repeated to recover from dropped packets. LAN messages are unencrypted. Use a trusted private network. A guest Wi-Fi network or router that isolates clients can prevent discovery. Only one LAN lobby can be hosted per PC. If prompted, allow CTTR on the private network you intend to use. No router port forwarding is required.
+
+### Online
+
+The Windows ZIP includes a preconfigured `lobby.txt`. Keep it beside `CTTR.exe`. Windows source builds use [the same relay](../lobby/lobby.txt) unless `local/lobby.txt` overrides it. To use your own relay, replace the single line with its public address, for example `wss://cttr-lobby.example.workers.dev`. All PCs must have the same address. Start the player again after changing the file. The environment variable `CTTR_LOBBY_URL` takes precedence. There are no player accounts or API keys. Only the server owner needs a Cloudflare account.
+
+## Deploy an internet server once
+
+The [Worker](../lobby/worker.js) uses one SQLite-backed Durable Object per eight-digit invitation. It stores room state on the players' WebSockets through [hibernation](https://developers.cloudflare.com/durable-objects/best-practices/websockets/). It has no persistent player database. Room codes are sent in the join header. Keep them private.
+
+Use a **Workers Free** account. The [Worker](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Object](https://developers.cloudflare.com/durable-objects/platform/pricing/) free quotas are separate. At the time of writing, each includes 100,000 requests per day. Incoming WebSocket messages count at 20 per Durable Object request, with a separate daily duration limit. Free-tier requests can fail once quotas run out. A paid plan raises the limits if the owner chooses to upgrade. The deployment script does not change plans.
+
+Install Node.js 22.19 or later. Run these PowerShell commands from the repository root. The first command installs the pinned tooling if needed, runs local tests and checks the deployment bundle without publishing.
+
+```powershell
+./lobby/deploy.ps1 -DryRun
+./lobby/node_modules/.bin/wrangler.cmd login
+./lobby/deploy.ps1
+```
+
+Sign in to the intended account and check the account and Worker name before publishing. The final command creates or updates `cttr-lobby` at the account's [workers.dev address](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). It saves the public URL in `local/lobby.txt`, updates existing local Windows build folders and includes the file in future Windows installs and ZIPs. Give players the current interpreter build with `lobby.txt` or let them build their own copy. Keep your Wrangler credentials and accelerated builds private.
+
+The Worker limits connection attempts to 30 per minute per source IP per Cloudflare location and caps each connection at 120 commands per ten seconds in the lobby and 450 messages per ten seconds during a race. At full speed an eight-player race uses about 43,200 Durable Object request units per hour for inputs alone, before heartbeats and room setup. These [edge limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) are approximate. Clients send a heartbeat every 15 seconds. The server checks for stale sockets whenever a room is accessed. After a network loss, allow about a minute for the seat to clear.
+
+## Verify the protocol without opening the game
+
+Use `./build-player.ps1 -Generic -NoLaunch -Jobs 4` to build the interpreter and standalone checks. The following commands run the LAN protocol over loopback and the native Windows clients against a temporary local Worker. The tests need UDP 21191 and TCP 8787 free on loopback. No Cloudflare login is needed.
+
+```powershell
+./local/desktop-generic/cttr_lobby.exe loopback
+Push-Location lobby
+try {
+    npm.cmd ci
+    $env:CTTR_LOBBY_TEST = (Resolve-Path ../local/desktop-generic/cttr_lobby.exe).Path
+    npm.cmd test
+} finally {
+    Remove-Item Env:CTTR_LOBBY_TEST -ErrorAction SilentlyContinue
+    Pop-Location
+}
+```
+
+After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. To develop locally, run `npm.cmd run dev` in `lobby/` and set `CTTR_LOBBY_URL` to `ws://127.0.0.1:8787`. This is the only supported plaintext WebSocket endpoint.
+
+## Verify an eight-player race on one machine
+
+After an accelerated Windows build, run this from a fresh PowerShell window in the repository root. It opens eight hidden copies with temporary saves and individual cameras. The host chooses Deep Sea Driving. All eight players send separate inputs including steering, clash, weapon and swap commands. The test saves screenshots for each driver and checks for matching simulation state. It requires your own US disc. Change the player count to any number from 2 to 8.
+
+```powershell
+$env:PS2_WINDOW_HIDDEN = '1'
+$env:PS2_PAD_NO_HARDWARE = '1'
+$env:SDL_AUDIODRIVER = 'dummy'
+$env:CTTR_VIEW = '960x540'
+$env:PS2_SCALE = '2'
+./local/desktop-win/cttr_lobby.exe loopback ./local/desktop-win/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./local/online-test/grid --players=8
+```
+
+Replace `loopback` with the server's public `wss://` address to test the live relay. To check a different Windows build on the guest side, insert its `CTTR.exe` path before the flags. Use `--wide-guest` to test an ultrawide guest at 1280×540 with 80% HUD size against the 960×540 host. Add `--full` for a longer timed drive or `--finish` to test finishing, agreeing on results, returning to the same room and starting another match. The test stops after 60,000 fields or one hour if a scripted driver gets stuck. A run with eight accelerated players on one PC can take about half an hour. Live races have no finish deadline. Close the test shell afterwards to discard the hidden-window and muted-audio settings.

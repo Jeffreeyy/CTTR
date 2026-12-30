@@ -11,6 +11,7 @@
 #include "iop/iop.hpp"
 #include "iop/sif.hpp"
 #include "native/orbit.hpp"
+#include "player/host/race.hpp"
 #include "native/prompts.hpp"
 #include "iop/sio2.hpp"
 #include "iop/spu2.hpp"
@@ -64,6 +65,7 @@
 
 namespace cttr::machine {
 
+unsigned gridStep=0;
 Cpu g_cpu;
 Options g_options;
 
@@ -231,6 +233,9 @@ void pad_init() {
     (void)once;
 }
 
+#include "race_pads.inc"
+#include "grid_controls.inc"
+
 void latch_pads() {
     PadSample pads[kPads];
     unsigned apply;
@@ -240,6 +245,10 @@ void latch_pads() {
         for (int p = 0; p < kPads; ++p) pads[p] = g_pad_in[p];
         apply = g_pad_dirty;
         g_pad_dirty = 0;
+    }
+    if (online::game) {
+        racePads(*online::game,pads);
+        apply=3;
     }
     quick::pads_hook(pads, apply);
     for (int p = 0; p < pad_count(); ++p) {

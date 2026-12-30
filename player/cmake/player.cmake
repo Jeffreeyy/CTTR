@@ -67,7 +67,7 @@ set(services
     runtime/src/iop/romdir.cpp runtime/src/iop/sif.cpp runtime/src/iop/sio2.cpp runtime/src/iop/spu2.cpp)
 add_executable(CTTR WIN32 MACOSX_BUNDLE ${services}
     host/main.cpp host/crash.cpp host/cpu_check.cpp host/window.cpp host/keymap.cpp
-    host/quickmenu.cpp host/stretch.cpp host/switch_file.cpp host/start.cpp host/tracks.cpp
+    host/quickmenu.cpp host/lobby.cpp host/stretch.cpp host/switch_file.cpp host/start.cpp host/tracks.cpp
     runtime/src/vector_port.cpp)
 set(prompt_art "${ROOT}/native/kenney")
 set(prompt_data "${CMAKE_CURRENT_BINARY_DIR}/input_prompts.cpp")
@@ -94,7 +94,8 @@ endif()
 target_link_libraries(CTTR PRIVATE cttr_prompts)
 if(WIN32)
     target_link_options(CTTR PRIVATE -Wl,--stack,16777216)
-    target_link_libraries(CTTR PRIVATE winmm ole32 shell32 version comdlg32 synchronization)
+    target_sources(CTTR PRIVATE host/lobby_lan.cpp)
+    target_link_libraries(CTTR PRIVATE winmm ole32 shell32 version comdlg32 synchronization winhttp ws2_32 bcrypt)
 elseif(APPLE)
     enable_language(OBJCXX)
     target_sources(CTTR PRIVATE host/choose.mm)

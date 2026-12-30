@@ -1,4 +1,5 @@
 #include "start.hpp"
+#include "race.hpp"
 #include "disc_input.hpp"
 #ifdef CTTR_INTERPRETED_DISC
 #include "disc_labels.hpp"
@@ -80,6 +81,14 @@ static void default_env(const char* key, const std::string& value) {
 
 static void settings(const fs::path& profile, bool interactive) {
     default_env("PS2_WINDOW_TITLE", "Crash Tag Team Racing");
+#ifdef _WIN32
+    if (interactive && cttr::machine::os::env("CTTR_LOBBY_URL").empty()) {
+        std::ifstream config(sdl_path(SDL_GetBasePath()) / "lobby.txt");
+        std::string endpoint;
+        if (config>>endpoint && (endpoint.starts_with("wss://") || endpoint=="ws://127.0.0.1:8787"))
+            default_env("CTTR_LOBBY_URL",endpoint);
+    }
+#endif
     default_env("CTTR_GEOMETRY", "1");
 #ifdef PS2_GS_PCSX2
     default_env("PS2_GS", "pcsx2");
@@ -128,6 +137,19 @@ int Launch::prepare(int& argc, char**& argv) try {
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg.starts_with("-psn_")) continue;
+#ifdef _WIN32
+        if (arg=="--race" && i+1<argc) {
+            online::game=online::openRace(argv[++i]);
+            if (!online::game) return 1;
+            machine::os::set_env("PS2_MULTITAP","0");
+            machine::os::set_env("PS2_EE_SPEED","100");
+            const auto& game=*online::game;
+            const auto title=std::string("Online race - ")+game.racers[game.seat].name+
+                (game.host?" (Host)":"")+" - F10 cancels for everyone";
+            machine::os::set_env("PS2_WINDOW_TITLE",title);
+            continue;
+        }
+#endif
         if (arg == "--choose") { choose = true; continue; }
         if (arg == "--check-iso") { check_only = true; continue; }
         if (arg == "--prepare-cache") { prepare_cache = true; check_only = true; continue; }

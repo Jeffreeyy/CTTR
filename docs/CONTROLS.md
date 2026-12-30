@@ -50,7 +50,7 @@ Use `./play.ps1 -Controls Legacy` to use the previous keys.ini layout. A pre-exi
 
 ## Controller settings
 
-The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The two-player lobby shows each player's own Join, name and Ready buttons. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. The US game still showed two join slots when tested with four virtual pads.
+The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The original local Split Screen menu shows each player's own Join, name and Ready buttons. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. The US game still showed two join slots when tested with four virtual pads.
 
 Under **Settings → Input**, choose the player, then **Controller bindings**. Select an action and press the new button or trigger on that player’s controller. The previous button takes over the displaced action. Esc, right click or Guide cancels capture. **Restore defaults** resets that player’s button assignments. **Controller tuning** adjusts stick dead zones, sensitivity, Y inversion, trigger threshold and vibration.
 
@@ -63,6 +63,11 @@ Press **Esc** or **Start** during play and select **Settings** on the original p
 - **Audio** adjusts master volume. **Game sound settings** leads to the game’s dialogue, music and sound effects mixer.
 - **Accessibility** controls high contrast, pause on focus loss and the controller family used for prompts. If pause on focus loss is enabled, the game waits until you return to its window. **Game preferences** leads to the original gameplay, camera and HUD options.
 - **Input** changes icon style, keyboard, mouse and controller bindings, and controller tuning. Navigation inside Settings uses the original SDL buttons even after a gameplay remap.
+- **Multiplayer → Online / LAN** on the Windows main menu opens [racing for two to eight players](MULTIPLAYER.md). Scroll to the lower option and left-click or press Enter. F1 or Guide also opens the lobby controls from this board. Set **Nickname** first, then choose **Host lobby** or **Join lobby**. Select the driver and car row in the room before marking yourself ready. Ctrl+C copies the eight-digit room code. Ctrl+V pastes it on the join screen. With a controller, move between digits with Left and Right, change a digit with Up and Down, and use the bottom face button to confirm.
+- Use **Left / Right** to choose your character and car. Once everyone chooses **Ready up**, the host can select **Start race** and pick the track, laps, difficulty and speed.
+- Each player has a full-window camera. Use **W** to accelerate, **A / D** to steer and **S** to brake. **F11** toggles fullscreen. Local quick saves, quick loads and settings are unavailable during a network race.
+- After finishing, wait for the other players. **Final standings** shows the places and nicknames. Select **Return to lobby** or press Back to rejoin the same room. Ready up again for the next race.
+- **F10**, closing the race window or holding **Back** and pressing **Start** cancels the race for everyone.
 
 The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#accelerated-windows-build) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
 
@@ -111,4 +116,4 @@ b = cross
 | trigger_deadzone | 0–90 | Percent of travel ignored before activating a trigger. The remaining range controls pressure when mapped to L2 or R2. |
 | vibration | 0–100 | Percent strength for both motors on supported hardware |
 
-Omitted settings use the existing behavior. The legacy keyboard layout is kept in `local/player-profile/keys.ini`. Use F1 for the quick menu and keyboard bindings. The physical Guide button and Back + Start shortcut remain reserved for the quick menu. For devices SDL does not recognize, add an SDL2 mapping to `gamecontrollerdb.txt` beside `CTTR.exe`.
+Omitted settings use the existing behavior. The legacy keyboard layout is kept in `local/player-profile/keys.ini`. Use F1 for the quick menu and keyboard bindings. During an online race, Back + Start leaves the race. During ordinary play, Guide and Back + Start open the quick menu. For devices SDL does not recognize, add an SDL2 mapping to `gamecontrollerdb.txt` beside `CTTR.exe`.

@@ -1,5 +1,7 @@
 #pragma once
 #include "pause_page.hpp"
+#include "multiplayer_board.hpp"
+#include "race_setup.hpp"
 #include "slot_ui.hpp"
 #include "title_prompt.hpp"
 #include "control_guide.hpp"
@@ -23,6 +25,7 @@ inline std::atomic<bool> results{},lobby{};
 inline unsigned resultTicks=0,lobbyTicks=0;
 inline unsigned pauseTicks=0,backTicks=0,titleTicks=0;
 inline void tick() {
+    board::tick();
     pause::tick();
     pause::latch();
     if(backTicks && !--backTicks) backHint=false;
@@ -82,9 +85,11 @@ inline std::u16string format(const std::u16string& src,const Labels& keys) {
 // before returning to the UI. No allocation or persistent pointer in EE RAM.
 struct Draw {
     pause::WidgetEdit edit;
+    board::Rows rows;
     unsigned addr=0,bytes=0,originalFont=0;
     std::array<char16_t,256> saved{},rendered{};
     void end(unsigned char* ram) {
+        rows={};
         edit.end(ram);
         if (originalFont) {
             std::memcpy(ram+title::widget+0x84,&originalFont,4);
@@ -95,6 +100,11 @@ struct Draw {
         bytes=0;
     }
     void begin(unsigned char* ram,unsigned widget) {
+        if (rows.index>0 && edit.widget==widget && board::visible.active()) {
+            edit.end(ram);
+            edit.begin(ram,widget,rows.index,board::visible,true);
+            return;
+        }
         end(ram);
         if(widget<0x700000 || widget>0x1ffff00 || (widget&3)) return;
         auto word=[&](unsigned at){unsigned v;std::memcpy(&v,ram+at,4);return v;};
@@ -109,6 +119,17 @@ struct Draw {
             if(saved[n]>=0xb9 && saved[n]<=0xbc) found=true;
         }
         if (n && n<saved.size()) {
+            if (online::game) {
+                if (auto label=online::setup.observe(widget,word(widget+8),{saved.data(),n})) {
+                    const size_t count=std::char_traits<char16_t>::length(label);
+                    if (count<=n) {
+                        bytes=unsigned((count+1)*sizeof(char16_t));
+                        std::copy_n(label,count+1,rendered.data());
+                        std::memcpy(ram+addr,rendered.data(),bytes);
+                    } else edit.prompt(ram,widget,label);
+                    return;
+                }
+            }
             const auto replacement=saves::label({saved.data(),n},word(widget+8));
             if (!replacement.empty()) {
                 const auto count=std::min(n,replacement.size());
@@ -155,6 +176,10 @@ struct Draw {
         // The scene still owns the prompt's visibility, shadow and animation.
         if (interactive && n<saved.size()) {
             const std::u16string_view text(saved.data(),n);
+            if (board::enabled && (word(widget+0x6c)&255)==4) {
+                const auto row=board::observe(word(widget+8),word(widget+12),text,word(widget+0x50));
+                if (rows.begin(ram,widget,row,edit)) return;
+            }
             // Results are one panel, including the prizes and Play Again
             // button. They do not use the race HUD's left/right anchors.
             if ((text==u"PRIZES" && word(widget+8)==0xb8bedcbe) ||

@@ -1,5 +1,5 @@
-// The pause scene supplies seven centered text objects and a heading.
-// Leave unused objects empty and keep Back at the bottom of every list.
+// Both menus use seven centered rows and a heading. The pause scene has
+// one widget per row, while the Multiplayer board repeats its second one.
 cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
     namespace g=cttr::glyph;
     using cttr::pause::Sheet;
@@ -30,6 +30,32 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
     selected_=std::clamp(selected_,0,count()-1);
     sheet.section=static_cast<int>(page_);
     sheet.item=selected_;
+    if (showing_results() && v.lobby.phase==cttr::online::Phase::room) {
+        // Use the same tilting board and the two native roster columns.
+        // On the in-game pause menu each pair shares one text widget.
+        static constexpr const char* ordinal[]={"","1ST","2ND","3RD","4TH","5TH","6TH","7TH","8TH"};
+        sheet.text[Sheet::title]=title_;
+        const bool pair=results_.count>4;
+        sheet.standings=true;
+        const unsigned split=pair?4:results_.count;
+        for (unsigned i=0;i<results_.count;++i) {
+            const auto& row=results_.rows[i];
+            const std::string place=ordinal[row.place];
+            sheet.places[i]=row.place;
+            sheet.roster[i]=place+"  "+row.name;
+            sheet.text[i%split]+=(i>=split?"    ":"")+sheet.roster[i];
+            if (row.local) {
+                if (pair) sheet.seat=int(i);
+                sheet.text[4]=row.name+" - YOU PLACED "+place;
+            }
+        }
+        sheet.text[5]="ROOM "+cttr::online::grouped(v.lobby.code);
+        sheet.text[6]="RETURN TO LOBBY";
+        sheet.selected=6;
+        slots_[6]=0;
+        entry_count_=page_size_=1;
+        return sheet;
+    }
     const int entries=bindings?int(key_lines_.size()):count()-(on_shortcuts()?0:1);
     const int capacity=bindings?5:6;
     page_size_=capacity;
@@ -101,8 +127,57 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
         }
     }
     if (bindings) line(5,entries,defaults_armed_?"Restore defaults?":"Restore defaults");
+    if (entering_code()) {
+        sheet.text[4]="Left / Right - Move";
+        sheet.text[5]=code.hint.empty()?"Up / Down - Change digit":code.hint;
+    }
+    const bool showPicks=on_board() && page_==Page::room;
+    if (on_lobby() || showPicks) {
+        const auto& room=v.lobby;
+        if (room.phase==cttr::online::Phase::room) {
+            if (room.match.empty()) {
+                slots_.fill(-1);
+                sheet.text.fill("");
+                sheet.seat=int(room.slot);
+                for (int i=0;i<8;i++) {
+                    const auto& m=room.members[i];
+                    const std::string label=std::to_string(i+1)+" "+(m?m.name+(m.ready?" OK":""):"-");
+                    sheet.roster[i]=(i==0?"HOST ":std::to_string(i+1)+" ")+(m?m.name+(m.ready?" OK":"  -"):"OPEN");
+                    if (i==sheet.seat) sheet.roster[i]=std::string(i?"YOU ":"HOST ")+m.name+(m.ready?" OK":"");
+                    if (!i && m.name=="HOST") sheet.roster[i]=m.ready?"HOST OK":"HOST";
+                    if (showPicks && m) {
+                        auto& entry=sheet.roster[i];
+                        entry=m.name+" - "+std::string(cttr::online::drivers[m.driver])+" "+std::to_string(m.car+1);
+                        for (char& ch:entry) if (ch>='a' && ch<='z') ch=char(ch-'a'+'A');
+                    }
+                    sheet.ready[i]=m.ready;
+                    if (i<4) sheet.text[i]=label;
+                    else sheet.text[i-4]+="     "+label;
+                }
+                heading=showPicks?"DRIVERS AND CARS":("ROOM "+cttr::online::grouped(room.code)+"   "+std::to_string(room.size())+"/8");
+                if (!v.lobbyNote.empty()) heading=v.lobbyNote;
+                for (int i=0;i<(showPicks?2:3);i++) line(i+4,i,rows_[i].label);
+                if (showPicks) sheet.text[4]+=" - "+cttr::online::grouped(room.code);
+            } else {
+                sheet.text[1]="You - "+room.members[room.slot].name;
+                sheet.text[2]="F10 cancels for everyone";
+                sheet.text[5]=v.lobbyNote;
+            }
+        } else if (room.phase==cttr::online::Phase::offline) {
+            sheet.text[4]=v.lan?"Same local network":v.configured?"Private room - 8 players":"Set server in lobby.txt";
+            sheet.text[5]=room.error.empty()?"Host chooses track":room.error;
+        }
+    }
     if (page_==Page::display && entries<6 && cttr::view().width) sheet.text[5]=subtitle_;
-    if (!on_shortcuts()) {
+    if (entering_name()) {
+        sheet.text[4]="A-Z and 0-9 - Max 8";
+        sheet.text[5]="Empty - Automatic name";
+    }
+    if (in_garage()) {
+        sheet.text[4]=v.lobby.ready()?"Mark not ready to edit":"Left / Right to choose";
+        sheet.text[5]="You - "+v.lobby.members[v.lobby.slot].name;
+    }
+    if (!on_shortcuts() && !(on_lobby() && v.lobby.phase==cttr::online::Phase::room && v.lobby.match.empty())) {
         std::string action=capturing_?"Cancel":"Back";
         if (icons) {
             const auto device=cttr::ui::hints();

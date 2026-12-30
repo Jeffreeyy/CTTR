@@ -3,6 +3,7 @@
 
 #include "GS/GSState.h"
 #include "native/hud.hpp"
+#include "native/race_view.hpp"
 #include "native/prompt_textures.hpp"
 #include "GS/Renderers/HW/GSTextureCache.h"
 #include "native/clash.hpp"
@@ -2613,10 +2614,32 @@ void GSState::FlushPrim()
 		m_env.CTXT[PRIM->CTXT].UpdateScissor();
 		const int height = m_context->scissor.in.height();
 		const GSVector4i original_clip = m_context->scissor.in;
+		using cttr::online::RaceDraw;
+		RaceDraw raceDraw = RaceDraw::common;
+		if (cttr::online::game && m_context->FRAME.FBW == 10 &&
+			cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::splitRace)
+		{
+			const int seat = cttr::online::game->host ? 1 : 2;
+			const int left = m_context->XYOFFSET.OFX, top = m_context->XYOFFSET.OFY;
+			if (height==224 && !original_clip.x && original_clip.z==640 && PRIM->TME && !PRIM->FST)
+				cttr::online::nameTags.place(vtx_buff.buff, vtx_buff.tail, left, top, original_clip.y, seat,
+					m_context->TEX0.TW, m_context->TEX0.TH, PRIM->PRIM);
+			raceDraw = cttr::online::worldView(vtx_buff.buff, vtx_buff.tail, left, top, m_context->scissor.in, seat);
+			if (raceDraw == RaceDraw::common && height == 448 && PRIM->TME && !PRIM->FST)
+				raceDraw = cttr::online::raceHud(vtx_buff.buff, vtx_buff.tail, left, top, seat,
+					m_context->TEX0.TW, m_context->TEX0.TH, PRIM->PRIM);
+		}
+		bool previewClip = false;
+		if (cttr::online::game && m_context->FRAME.FBW == 10 && !PRIM->FST &&
+			cttr::frontEnd.load(std::memory_order_relaxed) && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS)
+		{
+			previewClip = cttr::online::menuView(vtx_buff.buff, vtx_buff.tail,
+				m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, cttr::view(), m_context->scissor.in);
+		}
 		bool shutterClip = false;
 		const bool mirror = m_context->FRAME.FBW == 10 && cttr::layoutMirror(vtx_buff.buff, vtx_buff.tail,
 			m_context->XYOFFSET.OFX, m_context->XYOFFSET.OFY, m_context->scissor.in);
-		if (m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && (height == 448 || height == 480))
+		if (raceDraw == RaceDraw::common && m_context->FRAME.FBW == 10 && m_context->scissor.in.width() == 640 && (height == 448 || height == 480))
 		{
 			const auto& output = cttr::view();
 			const bool triangles = !PRIM->FST && GSUtil::GetPrimClass(PRIM->PRIM) == GS_TRIANGLE_CLASS;
@@ -2718,7 +2741,7 @@ void GSState::FlushPrim()
 		}
 
 		// Skip a guaranteed depth failure or the low-resolution clash blur.
-		const bool skip_draw = (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER) ||
+		const bool skip_draw = raceDraw == RaceDraw::hidden || (m_context->TEST.ZTE && m_context->TEST.ZTST == ZTST_NEVER) ||
 			(PRIM->PRIM == GS_SPRITE && cttr::clashBlur(*m_context, *PRIM));
 		m_quad_check_valid = false;
 		m_quad_check_valid_shuffle = false;
@@ -2741,7 +2764,7 @@ void GSState::FlushPrim()
 
 		if (!skip_draw)
 			Draw();
-		if (mirror || shutterClip)
+		if (mirror || shutterClip || previewClip || raceDraw == RaceDraw::local)
 			m_context->scissor.in = original_clip;
 
 		g_perfmon.Put(GSPerfMon::Draw, 1);

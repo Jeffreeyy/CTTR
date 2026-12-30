@@ -37,11 +37,13 @@ inline int observe(std::u16string_view name,unsigned color) {
     return -1;
 }
 // SDL thread. Map through letterboxing and the original UI's 4:3 canvas.
-inline int hit(int x,int y,int w,int h,float aspect) {
+// Leave space for the front-end board's existing Multiplayer title.
+inline constexpr float boardOffset=.0734375f;
+inline int hit(int x,int y,int w,int h,float aspect,bool board=false) {
     if (h<=0 || w<=0 || aspect<=0) return -1;
     float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));
     if (std::abs(x-w*.5f)>height*.325f) return -1;
-    float at=((y-h*.5f)/height+.245f)*15.f;
+    float at=((y-h*.5f)/height+.245f-(board?boardOffset*4/3:0.f))*15.f;
     return at>=0 && at<7 ? int(at) : -1;
 }
 // Shortcuts request a real Start press, then wait for the pause screen.

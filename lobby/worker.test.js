@@ -1,0 +1,196 @@
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { once } from "node:events";
+import WebSocket from "ws";
+import { readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const config = JSON.parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url)));
+const runtime = new Miniflare(convertV4MiniflareOptions({
+  host: "127.0.0.1",
+  // The whole suite shares one loopback address, including the native clients.
+  ratelimits: { ATTEMPTS: { ...config.ratelimits[0], simple: { ...config.ratelimits[0].simple, limit: 90 } } },
+  port: process.env.CTTR_LOBBY_TEST ? 8787 : 0,
+  name: config.name,
+  modules: true, scriptPath: config.main, compatibilityDate: config.compatibility_date,
+  durableObjects: { ROOMS: { className: "Room", useSQLite: true } }
+}));
+after(() => runtime.dispose());
+
+if (process.env.CTTR_LOBBY_TEST) {
+  test("native Windows clients", { timeout: 60000 }, async () => {
+    await runtime.ready;
+    await promisify(execFile)(process.env.CTTR_LOBBY_TEST, ["ws://127.0.0.1:8787"],
+      { timeout: 55000, windowsHide: true });
+  });
+}
+
+async function connect(route, code, racing=true, name) {
+  const url = new URL((name === undefined ? "/v1/" : "/v2/") + route, await runtime.ready);
+  url.protocol = "ws:";
+  const headers = code === undefined ? {} : { "X-CTTR-Code": code };
+  if (name !== undefined) headers["X-CTTR-Name"]=name;
+  if (racing) headers["X-CTTR-Netplay"]="1";
+  const socket = new WebSocket(url, { headers });
+  const queue = [];
+  let receive;
+  socket.addEventListener("message", ({ data }) => {
+    if (receive) {
+      receive(data);
+      receive = undefined;
+    } else queue.push(data);
+  });
+  const status = await new Promise((resolve, reject) => {
+    socket.once("open", () => resolve(101));
+    socket.once("error", reject);
+    socket.once("unexpected-response", (request, response) => {
+      request.destroy();
+      resolve(response.statusCode);
+    });
+  });
+  if (status !== 101) return status;
+  return {
+    socket,
+    read: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => { receive = resolve; })
+  };
+}
+
+test("named grid, locked picks, host-only start and mid-race join", {timeout: 10000}, async () => {
+  const host=await connect("host",undefined,true,"JEFFREY");
+  const code=(await host.read()).split(" ")[1];
+  assert.equal(await connect("join",code,true,"BAD NAME"),422);
+  assert.equal(await connect("join",code,true,"JEFFREY"),422);
+  const guest=await connect("join",code,true,"SECOND");
+  async function check(roster) {
+    for (const [i, player] of [host,guest].entries())
+      assert.equal(await player.read(),`GRID ${code} ${i} ${roster} - - - - - -`);
+  }
+  await check("000JEFFREY 010SECOND");
+  guest.socket.send("PICK 02");
+  await check("000JEFFREY 002SECOND");
+  guest.socket.send("READY 1");
+  await check("000JEFFREY 102SECOND");
+  guest.socket.send("PICK 71");
+  await check("000JEFFREY 102SECOND");
+  host.socket.send("READY 1");
+  await check("100JEFFREY 102SECOND");
+  guest.socket.send("START");
+  guest.socket.send("PING");
+  await check("100JEFFREY 102SECOND");
+  host.socket.send("START");
+  const play=await host.read();
+  assert.match(play,/^PLAY [a-f0-9]{8}$/);
+  assert.equal(await guest.read(),play);
+  assert.equal(await connect("join",code,true,"THIRD"),423);
+  const token=play.slice(5);
+  const input="I "+token+" 00000000 8080808000004000 00000000";
+  guest.socket.send(input);
+  assert.equal(await host.read(),"1"+input);
+  const motion=input+"A_Z-".repeat(320)+"QBAAAAAA";
+  host.socket.send(motion);
+  assert.equal(await guest.read(),"0"+motion);
+  guest.socket.send("STOP "+token);
+  for (const player of [host, guest]) assert.equal(await player.read(),"STOP "+token);
+  await check("000JEFFREY 002SECOND");
+  host.socket.close();
+  assert.equal(await guest.read(),"CLOSED");
+  guest.socket.close();
+});
+
+test("invalid and missing codes, unsupported routes and missing upgrade", async () => {
+  assert.equal(await connect("join"), 400);
+  assert.equal(await connect("join", "1234567A"), 400);
+  assert.equal(await connect("join", "00123456"), 404);
+  assert.equal(await connect("anything"), 404);
+  assert.equal((await runtime.dispatchFetch("http://localhost/v1/host")).status, 426);
+});
+
+test("rooms are isolated, have two seats and close when the host leaves", { timeout: 10000 }, async () => {
+  const host = await connect("host");
+  const initial = await host.read();
+  assert.match(initial, /^ROOM [0-9]{8} H 0 -$/);
+  const code = initial.split(" ")[1];
+  const other = await connect("host", code);
+  const separate = await other.read();
+  assert.notEqual(separate, initial);
+  const guest = await connect("join", code);
+  async function check(ready) {
+    assert.equal(await host.read(), `ROOM ${code} H ${ready}`);
+    assert.equal(await guest.read(), `ROOM ${code} G ${ready}`);
+  }
+  await check("0 0");
+  assert.equal(await connect("join", code), 409);
+  guest.socket.send("READY 1");
+  await check("0 1");
+  host.socket.send("READY 1");
+  await check("1 1");
+  guest.socket.send("READY 0");
+  await check("1 0");
+  guest.socket.close(1000);
+  assert.equal(await host.read(), `ROOM ${code} H 1 -`);
+  const replacement = await connect("join", code);
+  assert.equal(await replacement.read(), `ROOM ${code} G 1 0`);
+  await host.read();
+  host.socket.close(1000);
+  assert.equal(await replacement.read(), "CLOSED");
+  replacement.socket.close();
+  assert.equal(await connect("join", code), 404);
+  other.socket.send("PING");
+  assert.equal(await other.read(), separate);
+  other.socket.close(1000);
+});
+
+test("host starts only after both ready, routes input by seat and stops on disconnect", {timeout: 10000}, async () => {
+  const h = await connect("host");
+  const code = (await h.read()).split(" ")[1];
+  const g = await connect("join",code);
+  const both = async () => {await h.read(); await g.read();};
+  await both();
+  h.socket.send("START");
+  h.socket.send("READY 1");
+  assert.match(await h.read(), / H 1 0$/);
+  await g.read();
+  g.socket.send("READY 1");
+  await both();
+  g.socket.send("START");
+  g.socket.send("PING");
+  assert.match(await g.read(), / G 1 1$/);
+  await h.read();
+  h.socket.send("START");
+  const play = await h.read();
+  assert.match(play,/^PLAY [a-f0-9]{8}$/);
+  assert.equal(await g.read(),play);
+  const id = play.slice(5);
+  const packet = `I ${id} 00000000 80808080ffff4000 00000011`;
+  g.socket.send(packet);
+  assert.equal(await h.read(),packet);
+  g.socket.close(1000);
+  assert.equal(await h.read(),"STOP "+id);
+  assert.match(await h.read(), / H 0 -$/);
+  h.socket.close(1000);
+});
+
+test("a guest cannot impersonate the host", { timeout: 10000 }, async () => {
+  const host = await connect("host");
+  const code = (await host.read()).split(" ")[1];
+  const guest = await connect("join", code);
+  await host.read();
+  const closed = once(guest.socket, "close");
+  guest.socket.send("ROOM " + code + " H 1 1");
+  assert.equal((await closed)[0], 1008);
+  assert.equal(await host.read(), `ROOM ${code} H 0 -`);
+  host.socket.close(1000);
+});
+
+test("simultaneous guests cannot claim the same seat", { timeout: 10000 }, async () => {
+  const host = await connect("host");
+  const code = (await host.read()).split(" ")[1];
+  const guests = await Promise.all([connect("join", code), connect("join", code)]);
+  assert.equal(guests.filter(result => result === 409).length, 1);
+  const winner = guests.find(result => result !== 409);
+  assert.equal(await winner.read(), `ROOM ${code} G 0 0`);
+  winner.socket.close(1000);
+  host.socket.close(1000);
+});

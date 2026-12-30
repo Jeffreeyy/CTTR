@@ -15,6 +15,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <psapi.h>
+#include "race_window.hpp"
 #endif
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -157,7 +158,7 @@ cttr::input::Mode g_play_mode{};
 bool g_edit_layout=false;
 int g_game_row=-1;
 cttr::pause::Pointer g_game_pointer;
-void open_menu(const char* why,bool from_pause);
+void open_menu(const char* why,bool from_pause,bool board=false);
 // Order matches the game's button bits, shared by controller capture and hints.
 constexpr int actions[]={
     keymap::Select,keymap::L3,keymap::R3,keymap::Start,keymap::DpadUp,keymap::DpadRight,
@@ -207,8 +208,19 @@ bool g_beep_on = true;
 // Only focus loss stops the EE thread. The pause scene keeps drawing
 // while its settings are active and consumes the menu's inputs.
 quickmenu::Menu g_menu;
+bool g_board_wheel=false;
+cttr::online::Client g_online;
+bool g_lan=false;
+std::string g_lobby_url,g_nickname;
+cttr::online::Status g_room;
+std::string g_room_note;
+Uint32 g_room_note_until=0;
 cttr::pause::Shortcut g_shortcut;
 std::atomic<bool> g_focus_hold{false};
+#ifdef _WIN32
+cttr::online::RaceWindow g_race_window;
+bool g_in_race=false;
+#endif
 std::string g_key_note;  // the keys page's message line: what the last change did
 Uint32 g_menu_opened_ticks = 0;
 bool g_block_input[4] = {};
@@ -312,7 +324,9 @@ void rumble(int port) {
     static Uint32 sent[4] = {};
     SDL_GameController *pad = g_pads[port];
     if (!pad) return;
-    const std::uint16_t motors = cttr::machine::pad_rumble(port);
+    const auto& session=cttr::online::game;
+    if (session && port!=0) return;
+    const std::uint16_t motors = cttr::machine::pad_rumble(session && !session->host?1:port);
     const double strong = (motors >> 8) < 16 ? 0.0 : std::sqrt((motors >> 8) / 255.0);
     const bool weak = motors & 1u;
     const Uint32 now = SDL_GetTicks();
@@ -801,7 +815,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         }
     };
     const bool front=g_pc.paused || (g_pc.enabled() && g_pc.mode==cttr::input::Mode::menus);
-    const bool gunner=g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive.load();
+    const bool gunner=!cttr::online::game && g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive.load();
     if (front) {
         if (!down(keymap::kMouseLeft)) g_pc_click=false;
         if ((!g_pc_click && down(keymap::kMouseLeft)) || down(SDL_SCANCODE_RETURN) || down(SDL_SCANCODE_KP_ENTER)) pressed|=kCross;
@@ -848,7 +862,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         push_stick(walking ? ldx : g_last_dx, walking ? ldy : g_last_dy, rx, ry);
     }
     if (g_pc.enabled() && ((pressed & kR3) || rdx || rdy)) cttr::input::orbit.release();
-    if (g_pc.mouseAllowed() && g_pc.direct(g_keys) && !g_menu.is_open()) {
+    if (!cttr::online::game && g_pc.mouseAllowed() && g_pc.direct(g_keys) && !g_menu.is_open()) {
         auto& motion=g_pc.motion;
         if (motion.dx || motion.dy) {
             cttr::input::orbit.move(motion.dx,motion.dy,g_keys.mouse_speed,g_keys.mouse_invert);
@@ -928,9 +942,9 @@ void poll_port(int port) {
         stick(port, pad, SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY, lx, ly);
         stick(port, pad, SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY, rx, ry);
     }
-    // On the recognized pause page only, intercept the Settings row
-    // after mapping physical buttons and acknowledged pointer clicks.
-    if (!port && !g_menu.is_open() && !g_block_input[0]) {
+    // Intercept the board and pause rows after mapping physical buttons
+    // and acknowledged pointer clicks.
+    if (!port && !g_menu.is_open() && !g_block_input[0] && !cttr::online::game) {
         const auto frame=cttr::machine::frames_run();
         if (g_shortcut.pulse(frame)) pressed = kStart;
         // A link to an original submenu uses the same acknowledged
@@ -948,6 +962,11 @@ void poll_port(int port) {
             case Action::confirm: pressed|=kCross;break;
             case Action::none: break;
             }
+        } else if (!g_pause_page && (pressed&kCross) &&
+                   cttr::board::handles(cttr::board::Input::confirm)) {
+            // Consume the mapped confirmation before the PS2 network
+            // configuration screen can receive it. Split Screen passes through.
+            open_menu("Online / LAN",false,true);
         } else if (cttr::pause::settingsSelected(g_pause_page) && (pressed&kCross)) {
             g_pause_pointer.cancel();
             open_menu("Settings",true);
@@ -1072,6 +1091,14 @@ void publish_menu() {
     if (!g_menu.on_keys_page()) finish_layout_edit();
     g_scale_now = g_scale_next = static_cast<int>(cttr::machine::video_scale());
     quickmenu::Values v;
+#ifdef _WIN32
+    v.multiplayer=true;
+#endif
+    v.lobby=g_room;
+    v.nickname=g_nickname;
+    v.lan=g_lan;
+    v.configured=!g_lobby_url.empty();
+    v.lobbyNote=g_room_note;
     v.look = keymap::look_name(g_look);
     v.scale_now = g_scale_now;
     v.sharp_next = g_sharp_next;
@@ -1103,7 +1130,8 @@ void publish_menu() {
     auto icons=g_icons;
     auto sheet=g_menu.game_page(v,&icons);
     glyph::publish(std::move(icons),cttr::ui::outline);
-    cttr::pause::publishSheet(std::move(sheet));
+    if (g_menu.on_board()) cttr::board::publish(std::move(sheet));
+    else cttr::pause::publishSheet(std::move(sheet));
 }
 
 void set_notice(const std::string &text) {
@@ -1114,14 +1142,104 @@ void set_notice(const std::string &text) {
 
 #include "native/menu_host.inc"
 
-void open_menu(const char *why,bool from_pause) {
-    if (g_menu.is_open() || !g_pause_page) return;
+void refresh_room() {
+    bool redraw=false;
+    if (g_online.changed()) {
+        const auto room=g_online.status();
+        if (room!=g_room) {
+            if (room.phase!=g_room.phase) g_room_note.clear();
+            if (room.phase!=cttr::online::Phase::room || room.code!=g_room.code ||
+                (!room.match.empty() && room.match!=g_room.match)) g_menu.clear_results();
+            if (g_menu.is_open() && g_menu.on_lobby() && !room.error.empty() &&
+                g_room.phase==cttr::online::Phase::connecting && !g_room.host)
+                g_menu.retry_code(room.error);
+            if (!g_menu.on_lobby() || !g_menu.is_open()) {
+                if (!room.error.empty()) set_notice(room.error);
+                else if (room.phase==cttr::online::Phase::room && room.host && room.size()!=g_room.size())
+                    set_notice(room.size()>g_room.size()?"Player joined the lobby":"Player left the lobby");
+            }
+            g_room=room;
+            redraw=true;
+        }
+    }
+#ifdef _WIN32
+    using cttr::online::Race;
+    auto& race=g_race_window;
+    if (race.exited()) {
+        const auto why=race.link->reason.load();
+        const bool complete=why==Race::ended && race.link->standings.load() &&
+                            g_room.phase==cttr::online::Phase::room;
+        if (complete) {
+            if (!g_menu.is_open() && cttr::board::selection.load()!=cttr::board::Selection::away)
+                open_menu("Race results",false,true);
+            g_menu.show_results(*race.link);
+            std::fprintf(stderr,"[race] final standings %08x, %u racers\n",
+                         race.link->standings.load(),race.link->count);
+        }
+        race.link.reset();
+        g_in_race=false;
+        g_focus_hold=false;
+        if (cttr::machine::os::env("PS2_WINDOW_HIDDEN")!="1") {
+            SDL_ShowWindow(g_window);
+            SDL_RaiseWindow(g_window);
+        }
+        g_room_note=complete?"":why==Race::mismatch?"Race out of sync":why==Race::timeout?"Other player timed out":
+                    why==Race::failed?"Race could not start":"Race ended";
+        g_room_note_until=SDL_GetTicks()+5000;
+        for (auto& block:g_block_input) block=true;
+        redraw=true;
+    }
+    if (!g_room.match.empty() && !race.link) {
+        auto link=g_online.race();
+        if (link && !link->reason) {
+            std::wstring exe(32768,L'\0');
+            exe.resize(GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size())));
+            const auto& config=cttr::machine::g_options;
+            if (!race.launch(link,exe,cttr::machine::os::path(config.disc_path),
+                             cttr::machine::os::path(config.game_dir),L"",
+                             (SDL_GetWindowFlags(g_window)&SDL_WINDOW_FULLSCREEN)!=0)) {
+                link->end(Race::failed);
+                g_room_note="Race could not start";
+                g_room_note_until=SDL_GetTicks()+5000;
+            } else {
+                std::fprintf(stderr,"[race] preparing player %u of %u\n",link->seat+1,link->count);
+            }
+            redraw=true;
+        }
+    }
+    if (race.link && !race.link->reason) {
+        const auto frame=race.link->frame.load();
+        const auto note=frame<cttr::online::barrier?
+            "Loading tracks - "+std::to_string(frame*100/cttr::online::barrier)+"%":"Waiting for players";
+        if (note!=g_room_note) {
+            g_room_note=note;
+            g_room_note_until=SDL_GetTicks()+5000;
+            redraw=true;
+        }
+        if (!g_in_race && race.link->available() && frame>=cttr::online::barrier) {
+            g_in_race=true;
+            g_focus_hold=true;
+            SDL_HideWindow(g_window);
+        }
+    }
+#endif
+    if (!g_room_note.empty() && Sint32(SDL_GetTicks()-g_room_note_until)>=0) {
+        g_room_note.clear();
+        redraw=true;
+    }
+    if (redraw && g_menu.is_open()) publish_menu();
+}
+
+void open_menu(const char *why,bool from_pause,bool board) {
+    if (g_menu.is_open() || (!board && !g_pause_page)) return;
     reload_keys_if_changed();
     g_pause_pointer.cancel();
     g_key_note.clear();
     cttr::ui::players=std::clamp(cttr::machine::pad_count(),1,4);
     g_shortcut.target=cttr::pause::Shortcut::none;
-    g_menu.open(!from_pause);
+    g_board_wheel=false;
+    if (board) g_menu.open_board();
+    else g_menu.open(!from_pause);
     g_play_mode=g_pc.mode;
     g_menu.set_picture_entries(!cttr::machine::gs::backend_on());
 #ifdef PS2_GPU
@@ -1132,7 +1250,7 @@ void open_menu(const char *why,bool from_pause) {
     g_menu_opened_ticks = SDL_GetTicks();
     SDL_SetRelativeMouseMode(SDL_FALSE);  // the pointer can click the entries
     SDL_ShowCursor(SDL_ENABLE);
-    std::fprintf(stderr,"[menu] pause page opens (%s) at frame %llu\n",why,
+    std::fprintf(stderr,"[menu] %s opens (%s) at frame %llu\n",board?"Multiplayer board":"pause page",why,
                  static_cast<unsigned long long>(cttr::machine::frames_run()));
     publish_menu();
 }
@@ -1141,7 +1259,8 @@ void close_menu(const char *why) {
     if (!g_menu.is_open()) return;
     save_preferences();
     finish_layout_edit();
-    cttr::pause::publishSheet({});
+    if (g_menu.on_board()) cttr::board::publish({});
+    else cttr::pause::publishSheet({});
     g_menu.close();
     refresh_prompts();
     g_speed_start = 0;  // exclude paused time from the first FPS reading after a settings change
@@ -1267,6 +1386,49 @@ void menu_command(quickmenu::Command c, int step) {
     using quickmenu::Command;
     switch (c) {
     case Command::none: publish_menu(); return;  // (Quit asked once: the entry shows the question)
+    case Command::network:
+        g_lan=!g_lan;
+        g_online.leave();
+        refresh_room();
+        break;
+    case Command::hostRoom: case Command::joinRoom: {
+        g_online.connect(g_lan?"lan":g_lobby_url,c==Command::hostRoom?"":g_menu.code.digits,g_nickname);
+        refresh_room();
+        break;
+    }
+    case Command::leaveRoom:
+        g_online.leave();
+        refresh_room();
+        break;
+    case Command::startRace: g_online.start(); break;
+    case Command::endRace: g_online.stopRace(); break;
+    case Command::nickname: g_menu.draftName=g_nickname;break;
+    case Command::saveName: {
+        g_nickname=g_menu.draftName;
+        const auto path=cttr::machine::quick_folder("nickname.txt");
+        if (auto* f=cttr::machine::os::open(path,"w")) {
+            std::fprintf(f,"%s\n",g_nickname.c_str());
+            std::fclose(f);
+        } else set_notice("Could not save nickname");
+        break;
+    }
+    case Command::driver: g_online.pick(step,0);break;
+    case Command::car: g_online.pick(0,step);break;
+    case Command::ready:
+        if (g_menu.in_garage() && !g_room.ready()) g_menu.back();
+        g_online.toggle();
+        break;
+    case Command::copyCode:
+        g_room_note=SDL_SetClipboardText(g_room.code.c_str())==0?"Code copied":"Could not copy";
+        g_room_note_until=SDL_GetTicks()+2500;
+        break;
+    case Command::pasteCode: {
+        char* text=SDL_GetClipboardText();
+        if (!text || !g_menu.code.paste(text)) g_menu.code.hint="Paste an 8 digit code";
+        SDL_free(text);
+        g_menu.focus_code();
+        break;
+    }
     case Command::adjust: g_menu.change(step); break;
     case Command::resume: {
         const bool start=g_menu.on_shortcuts();
@@ -1414,12 +1576,16 @@ bool menu_pointer_select() {
     int x = 0, y = 0, ww = 1, wh = 1;
     SDL_GetMouseState(&x, &y);
     SDL_GetWindowSize(g_window, &ww, &wh);
-    return g_menu.pick_row(cttr::pause::hit(x,y,ww,wh,cttr::view().ratio()),x<ww/2?-1:1);
+    return g_menu.pick_row(cttr::pause::hit(x,y,ww,wh,cttr::view().ratio(),g_menu.on_board()),x<ww/2?-1:1);
 }
 
 void menu_shortcut(cttr::pause::Shortcut::Target target) {
     using namespace cttr::pause;
     if (!g_pause_page) {
+        if (target==Shortcut::utilities && cttr::board::handles(cttr::board::Input::shortcut)) {
+            open_menu("Multiplayer shortcut",false,true);
+            return;
+        }
         if (!g_pc.paused && cttr::input::current.load()!=cttr::input::Mode::menus)
             g_shortcut.request(target,cttr::machine::frames_run());
         return;
@@ -1430,6 +1596,55 @@ void menu_shortcut(cttr::pause::Shortcut::Target target) {
         g_menu.open_bindings();
         menu_command(g_pc.racing()?quickmenu::Command::race_keys:quickmenu::Command::change_keys,1);
     }
+}
+
+// Handle digits before remapped shortcuts. Keep the eight slots editable
+// without a keyboard, including a leading zero and corrections in the middle.
+bool room_code_event(const SDL_Event& e) {
+    using quickmenu::Command;
+    auto& code=g_menu.code;
+    const bool editing=g_menu.editing_digit();
+    if (e.type==SDL_KEYDOWN) {
+        const auto key=e.key.keysym.scancode;
+        if (key==SDL_SCANCODE_V && (e.key.keysym.mod&KMOD_CTRL)) {
+            if (!e.key.repeat) menu_command(Command::pasteCode,1);
+            return true;
+        }
+        if (key>=SDL_SCANCODE_1 && key<=SDL_SCANCODE_0)
+            code.type((key-SDL_SCANCODE_1+1)%10);
+        else if (key>=SDL_SCANCODE_KP_1 && key<=SDL_SCANCODE_KP_0)
+            code.type((key-SDL_SCANCODE_KP_1+1)%10);
+        else if (key==SDL_SCANCODE_BACKSPACE) code.erase();
+        else if (key==SDL_SCANCODE_DELETE) code={};
+        else if (key==SDL_SCANCODE_TAB) {
+            g_menu.move(e.key.keysym.mod&KMOD_SHIFT?-1:1);
+            publish_menu();
+            return true;
+        } else if (editing && key==SDL_SCANCODE_LEFT) code.move(-1);
+        else if (editing && key==SDL_SCANCODE_RIGHT) code.move(1);
+        else if (editing && key==SDL_SCANCODE_UP) code.cycle(1);
+        else if (editing && key==SDL_SCANCODE_DOWN) code.cycle(-1);
+        else return false;
+    } else if (e.type==SDL_CONTROLLERBUTTONDOWN) {
+        const auto button=e.cbutton.button;
+        if (button==SDL_CONTROLLER_BUTTON_X) {
+            menu_command(Command::pasteCode,1);
+            return true;
+        }
+        if (!editing) return false;
+        if (button==SDL_CONTROLLER_BUTTON_DPAD_LEFT) code.move(-1);
+        else if (button==SDL_CONTROLLER_BUTTON_DPAD_RIGHT) code.move(1);
+        else if (button==SDL_CONTROLLER_BUTTON_DPAD_UP) code.cycle(1);
+        else if (button==SDL_CONTROLLER_BUTTON_DPAD_DOWN) code.cycle(-1);
+        else if (button==SDL_CONTROLLER_BUTTON_A && !cttr::online::validCode(code.digits) &&
+                 (code.cursor<7 || code.digits[code.cursor]=='-')) {
+            if (code.digits[code.cursor]=='-') code.type(0);
+            else code.move(1);
+        } else return false;
+    } else return false;
+    g_menu.focus_code();
+    publish_menu();
+    return true;
 }
 
 // Keys, buttons and the mouse for the menu. True when the event was the menu's (while it is open every key and button is).
@@ -1468,6 +1683,23 @@ bool menu_event(const SDL_Event &e) {
         else close_menu(why);
     };
     if (g_menu.capturing()) return capture_event(e);
+    if (g_menu.entering_name() && e.type==SDL_KEYDOWN) {
+        const auto key=e.key.keysym.sym?e.key.keysym.sym:SDL_GetKeyFromScancode(e.key.keysym.scancode);
+        auto& name=g_menu.draftName;
+        if (key==SDLK_BACKSPACE || key==SDLK_DELETE || (key>='a' && key<='z') || (key>='0' && key<='9')) {
+            if (key==SDLK_DELETE) name.clear();
+            else if (key==SDLK_BACKSPACE) { if (!name.empty()) name.pop_back(); }
+            else if (name.size()<cttr::online::maxName) name+=char(key>='a'?key-32:key);
+            publish_menu();
+            return true;
+        }
+    }
+    if (g_menu.entering_code() && room_code_event(e)) return true;
+    if (g_menu.on_lobby() && g_room.phase==cttr::online::Phase::room && e.type==SDL_KEYDOWN &&
+        e.key.keysym.scancode==SDL_SCANCODE_C && (e.key.keysym.mod&KMOD_CTRL)) {
+        if (!e.key.repeat) menu_command(Command::copyCode,1);
+        return true;
+    }
     switch (e.type) {
     case SDL_KEYDOWN: {
         const SDL_Scancode k = e.key.keysym.scancode;
@@ -1523,6 +1755,7 @@ bool menu_event(const SDL_Event &e) {
             else close_menu("the Guide button");
             break;
         case SDL_CONTROLLER_BUTTON_START:
+            if (g_menu.on_board()) { close_menu("Start"); break; }
             close_menu("Start");
             g_shortcut.request(cttr::pause::Shortcut::resume,cttr::machine::frames_run());
             break;
@@ -1543,15 +1776,24 @@ bool menu_event(const SDL_Event &e) {
         }
         return true;
     case SDL_MOUSEMOTION:
-        if ((e.motion.xrel || e.motion.yrel) && menu_pointer_select()) publish_menu();  // only a pointer that moved (not one that the window moved under)
+        if (e.motion.xrel || e.motion.yrel) {
+            g_board_wheel=false;
+            if (menu_pointer_select()) publish_menu();
+        }
         return true;
     case SDL_MOUSEBUTTONDOWN:
-        if (e.button.button == SDL_BUTTON_LEFT && menu_pointer_select()) menu_command(g_menu.choose(), g_menu.click_step());
+        if (e.button.button == SDL_BUTTON_LEFT && (g_board_wheel || menu_pointer_select()))
+            menu_command(g_menu.choose(), g_menu.click_step());
         else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
         return true;
     case SDL_MOUSEBUTTONUP: return true;
     case SDL_MOUSEWHEEL:
-        if (e.wheel.y) move(e.wheel.y > 0 ? -1 : 1);
+        if (e.wheel.y) {
+            // The board advertises wheel navigation and left-click to select.
+            // Keep the highlighted row until the pointer actually moves.
+            g_board_wheel=g_menu.on_board();
+            move(e.wheel.y > 0 ? -1 : 1);
+        }
         return true;
     default: return false;
     }
@@ -1605,6 +1847,22 @@ struct EventTimer {
 
 void poll() {
     window_stage("window thread: starting a pass of poll()");
+    refresh_room();
+#ifdef _WIN32
+    if (auto& game=cttr::online::game) {
+        static HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,game->parent);
+        if (!parent || WaitForSingleObject(parent,0)!=WAIT_TIMEOUT) game->end();
+        static bool showing=false;
+        if (!showing && game->available() && game->frame>=cttr::online::barrier) {
+            showing=true;
+            if (cttr::machine::os::env("PS2_WINDOW_HIDDEN")!="1") {
+                SDL_ShowWindow(g_window);
+                SDL_RaiseWindow(g_window);
+                apply_mouse_mode();
+            }
+        }
+    }
+#endif
     if (!g_menu.is_open()) {
         const auto mode=cttr::input::current.load(std::memory_order_relaxed);
         const bool atTitle=cttr::prompts::atTitle.load();
@@ -1646,10 +1904,11 @@ void poll() {
             refresh_prompts();
         }
     }
-    if (g_menu.is_open() && !cttr::pause::page.load()) {
+    if (g_menu.is_open() && (g_menu.on_board()?cttr::board::selection.load()==cttr::board::Selection::away:
+                                             !cttr::pause::page.load())) {
         // A state load or a scene change must not leave the controls captured.
         g_pause_page=0;
-        close_menu("Pause scene closed");
+        close_menu("Menu scene closed");
     }
     const auto target=g_shortcut.update(g_pause_page,cttr::machine::frames_run());
     if (target!=cttr::pause::Shortcut::none) menu_shortcut(target);
@@ -1675,14 +1934,33 @@ void poll() {
             g_focus_hold=false;
             close_menu("the window was closed");
         }
+#ifdef _WIN32
+        if (g_in_race) continue;
+        if (g_race_window.link && e.type==SDL_KEYDOWN && e.key.keysym.scancode==SDL_SCANCODE_F10) {
+            g_online.stopRace();
+            continue;
+        }
+#endif
         if (e.type==SDL_WINDOWEVENT) {
             if (e.window.event==SDL_WINDOWEVENT_FOCUS_GAINED) g_focus_hold=false;
-            if (e.window.event==SDL_WINDOWEVENT_FOCUS_LOST && cttr::ui::pauseAway &&
+            if (e.window.event==SDL_WINDOWEVENT_FOCUS_LOST && !cttr::online::game && cttr::ui::pauseAway &&
                 g_script.empty() && !g_menu.is_open() && cttr::machine::frames_run()>0)
                 g_focus_hold=true;
         }
         track_input(e);
-        if (menu_event(e)) continue;
+        if (cttr::online::game) {
+            // Local state loads, quick menus and input edits would break lockstep.
+            if (e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_F10)
+                cttr::online::game->end();
+            if (e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_F11)
+                toggle_fullscreen();
+            if (e.type==SDL_CONTROLLERBUTTONDOWN && e.cbutton.button==SDL_CONTROLLER_BUTTON_START) {
+                auto* pad=SDL_GameControllerFromInstanceID(e.cbutton.which);
+                if (pad && SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_BACK))
+                    cttr::online::game->end();
+            }
+            if (e.type==SDL_KEYDOWN || e.type==SDL_KEYUP) continue;
+        } else if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); an optional help key opens the in-game binding editor
@@ -1851,7 +2129,7 @@ void wait_until(std::uint64_t target) {
 }
 
 void pace() {
-    if (no_limit()) return;
+    if (cttr::online::preparing() || no_limit()) return;
     static bool stuck = false;  // the device took no sound for a second; the clock paces the game until it takes some again
     if (g_audio && !audio_paced() && !stuck) {
         const bool menu = cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::menus;
@@ -2192,6 +2470,7 @@ void mix_beep(std::int16_t *samples, std::size_t frames) {
 
 // The sound chip's batches of 32 frames arrive here on the emulation thread.
 void queue_audio(const std::int16_t *samples, std::size_t frames) {
+    if (cttr::online::preparing()) return;
     const double now = audio_seconds();
     pushlog().add(0, static_cast<int>(frames), now);
     g_pipe->push(samples, frames, now);
@@ -2355,7 +2634,8 @@ bool open_window(bool fullscreen) {
     if (!std::getenv("PS2_SDL_RENDERER")) flags |= SDL_WINDOW_METAL;
 #endif
     const bool hidden = cttr::machine::os::env("PS2_WINDOW_HIDDEN") == "1";  // for tests while somebody works on the PC: the window is never shown
-    if (hidden) flags |= SDL_WINDOW_HIDDEN;
+    const bool waiting=bool(cttr::online::game);
+    if (hidden || waiting) flags |= SDL_WINDOW_HIDDEN;
     g_game_title = cttr::machine::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
     // A hidden timing run should exercise the requested swap chain as well
@@ -2388,21 +2668,35 @@ bool open_window(bool fullscreen) {
     int pixel_width=0,pixel_height=0;
     SDL_GetWindowSizeInPixels(g_window,&pixel_width,&pixel_height);
     cttr::setDrawable(pixel_width,pixel_height);
-    if (!hidden) {
+    if (!hidden && !waiting) {
         SDL_ShowWindow(g_window);
         SDL_RaiseWindow(g_window);
     }
 #ifdef _WIN32
     SDL_SysWMinfo wm_info;
     SDL_VERSION(&wm_info.version);
-    if (!hidden && SDL_GetWindowWMInfo(g_window, &wm_info) && wm_info.subsystem == SDL_SYSWM_WINDOWS) {
+    if (!hidden && !waiting && SDL_GetWindowWMInfo(g_window, &wm_info) && wm_info.subsystem == SDL_SYSWM_WINDOWS) {
         ShowWindow(static_cast<HWND>(wm_info.info.win.window), SW_SHOWNORMAL);
         SetForegroundWindow(static_cast<HWND>(wm_info.info.win.window));
     }
 #endif
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
     update_display_rate();
+    g_lobby_url=cttr::machine::os::env("CTTR_LOBBY_URL");
+    g_lan=g_lobby_url.empty();
+    if (auto* f=cttr::machine::os::open(cttr::machine::quick_folder("nickname.txt"),"r")) {
+        char name[16]{};
+        if (std::fscanf(f,"%15s",name)==1 && cttr::online::validName(name)) g_nickname=name;
+        std::fclose(f);
+    }
+#ifdef _WIN32
+    cttr::board::enabled=!cttr::online::game;
+#endif
     load_preferences();
+    if (cttr::online::game) {
+        cttr::ui::pauseAway=0;
+        cttr::ui::players=2;
+    }
     refresh_prompts();
     SDL_AudioSpec want{}, have{};
     want.freq = 48000;
@@ -2672,6 +2966,7 @@ int run_window(const std::function<int()> &emulate) {
         if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+    g_online.leave();
     finish_audio();  // Stop callbacks once their producer exits, before GPU teardown.
     cttr::machine::gs::close_backend();
 #ifdef __APPLE__

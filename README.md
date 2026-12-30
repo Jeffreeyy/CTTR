@@ -2,7 +2,7 @@
 
 **CTTR is an unofficial, standalone desktop player for the US PlayStation 2 edition of *Crash Tag Team Racing*.** Explore the park on foot, jump into a race, and take over the turret with a mouse or controller. The player runs the original game from your own disc image and adds PC controls, widescreen rendering, and an in-game settings menu.
 
-[Download for Windows](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build from source](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Saves](docs/SAVES.md) · [Roadmap](#roadmap)
+[Download for Windows](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build from source](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Multiplayer](docs/MULTIPLAYER.md) · [Saves](docs/SAVES.md) · [Roadmap](#roadmap)
 
 ## Getting started
 
@@ -16,13 +16,14 @@ The Windows build targets x64 CPUs with SSE4.1 and uses Direct3D 12 by default. 
 
 > **Looking for better performance?** The downloadable build interprets the game as it runs. The [accelerated build](docs/BUILDING.md#accelerated-windows-build) translates code from your ISO on your own machine. Both builds need the disc image. Keep the accelerated executable and generated files private.
 
-## What’s in 0.1.4
+## What's new in 0.1.5
 
-- **Smoother park camera.** Fast mouse turns keep their intermediate frames. On 120–150 Hz displays, the player restores extra frames gradually as the audio buffer recovers.
-- **Direct3D 12 performance.** The GPU now handles more lighting and shadow calculations. See the [4K park benchmarks](docs/PERFORMANCE.md#fast-mouse-turns-in-the-maximized-park) for measured frame rates and remaining hitches.
-- **Local saves.** The player imports progress from your old virtual memory card into five PC save slots and keeps the original card. [Back up your profile before updating](docs/SAVES.md).
-- **Input prompts.** Keyboard, mouse and controller prompts follow the active device and bindings. Choose filled or outline [Kenney icons](https://kenney.nl/assets/input-prompts) in **Settings → Input → Icon style**. See [controller artwork and detection](docs/CONTROLS.md).
-- **Animation.** Walking animations resume after scenes that previously left the player sliding across the ground.
+- **Online and LAN racing for 2–8 players on Windows.** Open **Multiplayer → Online / LAN**, set a nickname and host a room or join with its eight-digit code. The Windows ZIP includes the online relay address.
+- **Driver and car selection.** Everyone chooses their own driver and car. Once everyone is ready, the host selects the track, laps, difficulty and speed.
+- **A full view for each player.** Drive, clash, fire and swap roles with your own camera and HUD. Split Screen remains available for local play.
+- **Standings and rematches.** Wait for the last player to finish, check the results by nickname and choose **Return to lobby**. The room code and vehicle selections carry over. Ready up again for the next race.
+
+Use the same version on every PC. A race waits for its slowest participant, and disconnecting or pressing **F10** ends the race for everyone. See the [multiplayer guide](docs/MULTIPLAYER.md) for setup and controls.
 
 ## Player features
 
@@ -33,7 +34,7 @@ The Windows build targets x64 CPUs with SSE4.1 and uses Direct3D 12 by default. 
 | Action | On foot | Behind the wheel |
 | --- | --- | --- |
 | Move or drive | W A S D | W / S for throttle and brake, A / D to steer |
-| Look or aim | Move the mouse | Move the mouse as gunner |
+| Look or aim | Move the mouse | Move the mouse as gunner offline, use keys or a stick online |
 | Jump or clash | Space | Space or right click |
 | Attack | Left click to spin | Left click to fire |
 | Interact | E | E to swap roles |
@@ -49,7 +50,7 @@ Opening the Windows executable directly stores game files in `%APPDATA%\CTTR\Pla
 These are development goals. Timing and implementation may change as testing progresses.
 
 - [ ] **Full mouse and keyboard support.** Make every menu, minigame, and tutorial usable without a controller. Finish remaining click targets and prompts embedded in artwork.
-- [ ] **Multiplayer.** Test local split-screen end to end, improve player and controller assignment, and investigate online play. Online multiplayer is unavailable in 0.1.4.
+- [ ] **Multiplayer.** Expand online race selection and test more controller layouts and network conditions.
 - [ ] **Performance and compatibility.** Reduce frame-time spikes and check graphics, audio, and save behavior across more tracks and park activities.
 - [ ] **Linux and macOS.** Verify installation, input, and gameplay on real hardware before offering downloads for those platforms.
 

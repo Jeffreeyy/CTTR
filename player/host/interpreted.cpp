@@ -20,6 +20,7 @@ void cttr::disc::index(std::span<const std::uint8_t> elf) {
     };
     labels.reset();
     mark(base + 8);
+    mark(0x30c4b8); // Same Multiplayer text draw continuation as translate.labels.
     for (size_t j = 0; j < segment.size()/4; ++j) mark(word(j));
     for (std::uint32_t i = 0; i < disc_words.size(); ++i) {
         const auto w = disc_words[i], pc = base + 4*i, op = w >> 26, rs = w >> 21 & 31, rt = w >> 16 & 31;

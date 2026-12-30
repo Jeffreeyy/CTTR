@@ -12,6 +12,11 @@ struct Sheet {
     static constexpr int title=7;
     std::array<std::string,8> text{};
     std::array<unsigned,7> alternatives{};
+    std::array<std::string,8> roster{};
+    std::array<bool,8> ready{};
+    bool standings=false;
+    std::array<unsigned,8> places{};
+    int seat=-1;
     int selected=-1;
     // The logical item can change while the highlighted slot stays put
     // (for example, when paging through bindings with the shoulders).
@@ -79,9 +84,12 @@ struct WidgetEdit {
         std::memcpy(w+0x8c,&scratch,4);
     }
 
-    bool begin(unsigned char* ram,unsigned at,int row,const Sheet& sheet) {
+    bool begin(unsigned char* ram,unsigned at,int row,const Sheet& sheet,bool board=false) {
+        const bool pair=board && sheet.seat>=0 && (row<4 || (row>=8 && row<12));
+        const int seat=row>=8?row-4:row;
+        if (pair) row=seat%4;
         if (!sheet.active() || row<0 || row>Sheet::title || at<0x700000 || at>0x1ffff00 || (at&3)) return false;
-        const auto& text=sheet.text[row];
+        const auto& text=pair?sheet.roster[seat]:sheet.text[row];
         if (text.size()>31) return false;
         auto* w=ram+at;
         auto word=[&](int off){ unsigned n; std::memcpy(&n,w+off,4); return n; };
@@ -92,27 +100,31 @@ struct WidgetEdit {
         replaceText(ram,at,label.data(),text.size()+1);
         put(0x6c,word(0x6c)&~0x20000u);
         const bool heading=row==Sheet::title, selected=row==sheet.selected;
-        const unsigned color=heading?0xffff6600u:selected?0xffffcc00u:sheet.contrast?0xffffffffu:0xffaa70aau;
+        const bool table=sheet.standings && row<4 && (pair || sheet.seat<0);
+        const auto rank=table?sheet.places[seat]:0u;
+        const unsigned color=rank?(rank==1?0xffffcc00u:rank==2?0xffdedfffu:rank==3?0xffffad71u:0xffffffffu):
+            sheet.standings && row==4?0xff96eb83u:pair?(seat==sheet.seat?0xffffffffu:sheet.ready[seat]?0xff96eb83u:0xffc48abdu):heading?0xffff6600u:selected?0xffffcc00u:sheet.contrast?0xffffffffu:0xffaa70aau;
         put(0x50,color);
         put(0x54,color);
         // All seven lines use the full centered canvas. In particular
         // PREFERENCES normally has a much narrower, offset text box.
-        const float base=heading?1.5f:22.f/24;
+        const float base=pair?(table?.84f:.68f):heading?(board?1.2f:1.5f):22.f/24;
         float width=0;
         bool icon=false;
         for (unsigned char ch:text) {
             if (ch>=0xb7 && ch<=0xbd) { width+=2.f; icon=true; }
             else width+=ch==' '?0.6f:ch=='I' || ch=='1' || ch=='/'?0.65f:ch=='W' || ch=='M'?1.45f:1.f;
         }
-        const float limit=heading?25.f:selected?17.2f:16.f;
+        const float limit=pair?10.3f:heading?25.f:selected?17.2f:16.f;
         const float normal=icon?.72f:base;
         const float size=std::min(normal*(selected?(icon?1.08f:1.2f):1.f),limit/std::max(1.f,width));
         put(0x58,heading?0x00240280u:0x00160280u);
         // Center the full span, including the part of a multi-key sprite
         // that extends beyond the native single-character advance.
         const unsigned extras=heading?0:sheet.alternatives[row];
-        put(0x5c,extras?-.024f*size*extras:0.f);
-        put(0x60,(heading?.609375f:.5234375f-row*.05f)+(base-size)*.015625f);
+        put(0x5c,pair?(seat<4?-.142f:.142f):extras?-.024f*size*extras:0.f);
+        const float y=heading?(board?.508f:.609375f):.5234375f-row*.05f-(board?boardOffset:0.f);
+        put(0x60,y+(base-size)*.015625f);
         put(0x64,0.f);
         put(0x68,0.f);
         put(0x9c,size);

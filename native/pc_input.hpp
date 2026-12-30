@@ -36,10 +36,11 @@ inline Mode classify(const unsigned char* text) {
     if (slash==name.npos) return Mode::menus;
     const auto file=name.substr(slash);
     const auto mode=levelMode(name.substr(0,slash));
-    if (file.starts_with("/track_english.p3d")) return mode;
+    if (file.starts_with("/track_english.p3d") || file.starts_with("/track_english_TS.p3d")) return mode;
     // Split-screen archives use lighter track meshes. They share the
     // driving controls, but position both players' HUDs on one canvas.
-    if (mode==Mode::race && file.starts_with("/track_english_low_poly.p3d")) return Mode::splitRace;
+    if (mode==Mode::race && (file.starts_with("/track_english_low_poly.p3d") ||
+                             file.starts_with("/track_english_TS_low_poly.p3d"))) return Mode::splitRace;
     return Mode::menus;
 }
 struct Level {

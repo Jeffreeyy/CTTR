@@ -11,6 +11,18 @@
 namespace cttr::machine {
 // The whole execution target links to this test machine. Unexpected
 // requests for the host, graphics or coprocessor device fail the test.
+// No multiplayer session is bound to the synthetic CPU.
+unsigned gridStep=0;
+unsigned gridTransition(unsigned,unsigned) { assert(false); return 0; }
+unsigned gridWrecked(unsigned) { assert(false); return 0; }
+unsigned gridPaused(unsigned) { assert(false); return 0; }
+unsigned gridGate(unsigned) { assert(false); return 0; }
+unsigned gridTarget(unsigned) { assert(false); return 0; }
+void gridClaim(unsigned,unsigned) { assert(false); }
+void gridTick(unsigned,unsigned) { assert(false); }
+bool gridInput(unsigned,unsigned,unsigned&) { assert(false); return false; }
+unsigned gridController(unsigned,unsigned c,unsigned) { assert(false); return c; }
+bool gridLocal(unsigned) { assert(false); return false; }
 uint64_t frame_count() { return 0; }
 bool halted() { return false; }
 void halt(const std::string &) { assert(false); }

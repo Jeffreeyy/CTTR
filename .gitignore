@@ -1,5 +1,9 @@
 /ISO/
 /local/
+/lobby/node_modules/
+/.wrangler/
+/lobby/.wrangler/
+/lobby/.dev.vars*
 /build/
 /out/
 /.cache/

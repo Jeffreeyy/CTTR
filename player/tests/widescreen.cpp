@@ -1,5 +1,6 @@
 // Synthetic GS draws only. No window, graphics device, game or disc required.
 #include "native/hud.hpp"
+#include "native/race_view.hpp"
 #include "native/presentation.hpp"
 #include "native/camera.hpp"
 #include <array>
@@ -12,6 +13,7 @@ struct Vertex {
     struct { unsigned short X,Y; unsigned Z; } XYZ;
     struct { float Q; } RGBAQ;
     struct { float S=0,T=0; } ST{};
+    unsigned short V=0;
 };
 using Quad=std::array<Vertex,6>;
 Quad quad(int x0,int y0,int x1,int y1,unsigned z=0x2edb03,float q=2.f) {
@@ -19,6 +21,143 @@ Quad quad(int x0,int y0,int x1,int y1,unsigned z=0x2edb03,float q=2.f) {
         return {{std::uint16_t(left+x*16),std::uint16_t(top+y*16),z},{q}};
     };
     return {point(x0,y0),point(x1,y0),point(x1,y1),point(x0,y0),point(x1,y1),point(x0,y1)};
+}
+
+// The same draw list is presented from a different seat on each PC.
+void onlineView() {
+    using online::RaceDraw;
+    struct Clip { int x,y,z,w; };
+    for (int seat:{1,2}) {
+        // Menu labels use the local aspect ratio. Keep the two 3D
+        // previews inside that same sign on wide and narrow monitors.
+        const auto output=view();
+        const int center=seat==1?200:448;
+        Clip window{center-140,121,center+140,317};
+        auto model=quad(center-60,155,center+60,302,0x13870c,.08f);
+        const auto original=model;
+        assert(online::menuView(model.data(),6,left,top,output,window)==(output.ratio()!=online::raceAspect));
+        assert(model[0].XYZ.X>=left+window.x*16 && model[2].XYZ.X<=left+window.z*16);
+        assert(model[0].XYZ.Y>=top+window.y*16 && model[2].XYZ.Y<=top+window.w*16);
+        const float previewScale=std::min(1.f,output.expansion())*online::raceAspect/output.ratio();
+        assert(std::abs(model[0].XYZ.X-left-320*16-(center-60-320)*16*previewScale)<1.f);
+        assert(model[0].XYZ.Z==original[0].XYZ.Z);
+        const int driver=seat==1?170:430;
+        Clip portrait{driver-120,168,driver+120,336};
+        auto character=quad(driver-50,175,driver+50,330,0x13870c,.08f);
+        assert(online::menuView(character.data(),6,left,top,output,portrait)==(output.ratio()!=online::raceAspect));
+        assert(std::abs(character[0].XYZ.X-left-320*16-(driver-50-320)*16*previewScale)<1.f);
+        assert(character[0].XYZ.X>=left+portrait.x*16 && character[2].XYZ.X<=left+portrait.z*16);
+        assert(character[0].XYZ.Y>=top+portrait.y*16 && character[2].XYZ.Y<=top+portrait.w*16);
+        auto label=quad(200,150,240,180);
+        const auto unchanged=label;
+        Clip canvas{0,0,640,448};
+        assert(!online::menuView(label.data(),6,left,top,output,canvas));
+        assert(!std::memcmp(label.data(),unchanged.data(),sizeof(label)));
+
+        int base=(seat-1)*224;
+        // Two nearby opponents can have coincident projections. Their
+        // text stacks above the cars, but markers stay put.
+        online::NameTags tags;
+        for (int i=0;i<2;++i) {
+            auto arrow=quad(315,base+85,325,base+95,100,.04f);
+            auto text=quad(300,base+72,340,base+84,120,.041f);
+            for (int j=0;j<2;++j) tags.place(arrow.data(),4,left,top,base,seat,6,7,4);
+            tags.place(text.data(),6,left,top,base,seat,8,8,3);
+            assert(tags.used==unsigned(i+1));
+        }
+        assert(tags.labels[1].bottom<tags.labels[0].top);
+        Clip clip{0,base,640,base+224};
+        auto world=quad(300,base+92,340,base+132,6600,.01f);
+        const auto initial=world;
+        for (int other:{0,3-seat}) {
+            assert(online::worldView(world.data(),6,left,top,clip,other)==
+                (other?RaceDraw::hidden:RaceDraw::common));
+            assert(clip.y==base && !std::memcmp(world.data(),initial.data(),sizeof(world)));
+        }
+        assert(online::worldView(world.data(),6,left,top,clip,seat)==RaceDraw::local);
+        assert(clip.y==0 && clip.w==448);
+        const float dx=40*16*(16.f/9)/view().ratio();
+        assert(std::abs(world[0].XYZ.X-left-320*16+dx)<=1 && world[0].XYZ.Y==top+184*16);
+        assert(std::abs(world[2].XYZ.X-left-320*16-dx)<=1 && world[2].XYZ.Y==top+264*16);
+        assert(world[0].XYZ.Z==6600 && world[0].RGBAQ.Q==.01f);
+        assert(online::worldView(world.data(),6,left,top,clip,seat)==RaceDraw::common);
+
+        Vertex resolve[2]{};
+        resolve[0].XYZ.Y=resolve[0].V=base*16;
+        resolve[1].XYZ.Y=resolve[1].V=(base+224)*16;
+        clip={0,base,641,base+226};
+        assert(online::worldView(resolve,2,0,0,clip,seat)==RaceDraw::local);
+        assert(!resolve[0].XYZ.Y && !resolve[0].V && resolve[1].XYZ.Y==448*16 && resolve[1].V==448*16);
+
+        auto hud=[&](auto& vertices,int texture,int primitive=3) {
+            return online::raceHud(vertices.data(),unsigned(vertices.size()),left,top,seat,texture,texture,primitive);
+        };
+        auto divider=quad(0,222,640,226);
+        assert(hud(divider,3)==RaceDraw::hidden);
+        auto preview=quad(0,340,640,448);
+        std::array<Vertex,12> mixed{};
+        std::copy(divider.begin(),divider.end(),mixed.begin());
+        std::copy(preview.begin(),preview.end(),mixed.begin()+6);
+        assert(hud(mixed,3)==RaceDraw::common);
+        assert(mixed[0].XYZ.X==mixed[2].XYZ.X && mixed[8].XYZ.X==preview[2].XYZ.X);
+        auto rank=quad(34,50,88,100),guest=quad(34,354,88,404);
+        assert(hud(rank,6)==(seat==1?RaceDraw::local:RaceDraw::hidden));
+        assert(hud(guest,6)==(seat==2?RaceDraw::local:RaceDraw::hidden));
+        // Once the lap text disappears the native suffix survives as
+        // a separate, shorter text draw for each finisher.
+        for (int owner:{1,2}) {
+            const int y=owner==1?68:372;
+            std::array<Vertex,24> glyphs{};
+            for (int j=0;j<4;++j) {
+                auto glyph=quad(89+j,y,104+j,y+12);
+                std::copy(glyph.begin(),glyph.end(),glyphs.begin()+6*j);
+            }
+            assert(hud(glyphs,8)==(seat==owner?RaceDraw::local:RaceDraw::hidden));
+            if (owner==seat) assert(glyphs[0].XYZ.X<left+150*16 && glyphs[0].XYZ.Y<top+90*16);
+        }
+        auto& local=seat==1?rank:guest;
+        const HudScale size(view());
+        assert(local[0].XYZ.Y==top+int(34*16*size.y+.5f));
+        auto map=quad(40,72,296,306),marker=quad(80,210,112,242);
+        assert(hud(map,8)==RaceDraw::local && hud(marker,5)==RaceDraw::local);
+        assert(map[0].XYZ.X<marker[0].XYZ.X && map[2].XYZ.X>marker[2].XYZ.X);
+        assert(map[0].XYZ.Y<marker[0].XYZ.Y && map[2].XYZ.Y>marker[2].XYZ.Y);
+        auto count=quad(250,140,389,267);
+        assert(hud(count,6)==RaceDraw::common);
+        // The finish badge is drawn in tiles for both players. It stays
+        // below the knockout icon even when HUD scale changes.
+        for (int owner:{1,2}) {
+            const int fy=owner==1?43:235;
+            auto badge=quad(224,fy,360,fy+30);
+            for (auto& vertex:badge)
+                vertex.ST={vertex.XYZ.X==left+224*16?2.f/256:2.f-2.f/256,
+                           vertex.XYZ.Y==top+fy*16?2.f-2.f/64:2.f/64};
+            assert(online::raceHud(badge.data(),6,left,top,seat,8,6,3)==
+                   (owner==seat?RaceDraw::local:RaceDraw::hidden));
+            if (owner==seat) assert(badge[0].XYZ.Y>=top+90*16 && badge[2].XYZ.Y<=top+125*16);
+        }
+        auto meter=quad(510,148,590,212),bottom=quad(510,345,590,410);
+        std::copy(meter.begin(),meter.end(),mixed.begin());
+        std::copy(bottom.begin(),bottom.end(),mixed.begin()+6);
+        assert(hud(mixed,3,4)==RaceDraw::local);
+        assert(mixed[seat==1?0:6].XYZ.Y>top+320*16);
+        assert(mixed[seat==1?6:0].XYZ.Y==top);
+        // A clash counter can precede both meters in the same strip.
+        const auto topAmmo=quad(560,42,590,92),lowAmmo=quad(560,235,590,285);
+        std::array<Vertex,24> team{};
+        std::copy(topAmmo.begin(),topAmmo.end(),team.begin());
+        std::copy(meter.begin(),meter.end(),team.begin()+6);
+        std::copy(lowAmmo.begin(),lowAmmo.end(),team.begin()+12);
+        std::copy(bottom.begin(),bottom.end(),team.begin()+18);
+        assert(hud(team,3,4)==RaceDraw::local);
+        const int offset=seat==1?0:12;
+        assert(team[offset].XYZ.Y>top && team[offset].XYZ.Y<top+100*16);
+        assert(team[offset+6].XYZ.Y>top+300*16);
+        assert(team[12-offset].XYZ.Y==top && team[18-offset].XYZ.Y==top);
+        auto ammoText=lowAmmo;
+        assert(hud(ammoText,8)==RaceDraw::local);
+        assert((ammoText[2].XYZ.Y==top)==(seat==1));
+    }
 }
 
 void menuSigns() {
@@ -296,7 +435,9 @@ void video(int lines,bool inverted) {
 int main() {
     using namespace cttr;
     assert(view().width);
+    onlineView();
     live::hud=50;
+    onlineView();
     menuSigns();
     overlays();
     loadingScreen();
@@ -310,11 +451,14 @@ int main() {
     const auto logo=movie::fit(448,2.5f,220);
     assert(logo.y<=1.341f && std::abs(logo.x*2.5f-logo.y)<.001f);
     assert(movie::fit(448,2.5f,255).x>1.f);
+    online::game=std::make_shared<online::Race>();
     for (auto [w,h] : {std::pair{1024,768},{1920,1080},{3440,1440},{2560,720},{720,900}}) {
         setDrawable(w,h);
         setDrawable(0,0); // minimized windows keep the last valid size
         assert(view().ratio()==float(w)/h);
         assert(view().width<=configuredView().width && view().height<=configuredView().height);
+        assert(std::bit_cast<float>(cameraAspect(std::bit_cast<unsigned>(.75f)))==1.f);
+        onlineView();
         video(448,false);
         video(336,false);
     }

@@ -20,7 +20,31 @@ ERET = 0x42000018
 HOOKS = {
     0x12C7C8: (0x8C830020, 'cttr::vendor::resumeClosingScene(g_ram,c.r[4].w[0]);{original}'),
     0x1CA72C: (0x8E23011C, 'set32(c.r[3],cttr::onFootAnimationState(g_ram,c.r[17].w[0],ld32(c.r[17].w[0]+0x11c)));'),
-    0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}{original}'),
+    # Each remote player uses the native Controller map, including the
+    # edge detectors for clash, swap and fire. Only its input source differs.
+    # Replicate the host's clash button gate and successful proximity
+    # search. The native action still owns the merge, swap and separation.
+    # A local respawn may finish earlier in a different camera. Drive
+    # the native clash pause/cancel and wreck checks from the shared step.
+    0x1614B4: (0x8C5100F4, 'set32(c.r[17],gridStep?0:ld32(c.r[2].w[0]+0xf4));'),
+    0x18CE88: (0x8E220010, 'set32(c.r[2],gridPaused(c.r[17].w[0]));'),
+    **{pc: (0x8C62040C, 'set32(c.r[2],gridWrecked(c.r[3].w[0]));')
+       for pc in (0x18D198,0x18D930,0x18ECF8,0x18EF28,0x18F2B0,0x18FE94,
+                  0x192108,0x1921BC,0x192260,0x1922A0)},
+    0x18F4D8: (0x8C50001C, 'if(auto gate=gridGate(c.r[2].w[0])){{set32(c.r[16],ld32(c.r[2].w[0]+28));set32(c.r[4],c.r[18].w[0]);set32(c.r[2],gate-1);c.pc=gate==1?0x18f534:0x18f4e4;{redirect}}}{original}'),
+    0x18D15C: (0x8E6200E0, 'if(auto target=gridTarget(c.r[19].w[0])){{set32(c.r[2],target);c.pc=target==1?0x18d694:0x18d678;{redirect}}}{original}'),
+    # Resolve the approach distance and team actions on the same tick.
+    0x18D9D8: (0x269600F0, 'if(auto event=gridTransition(c.r[20].w[0],0)){{set32(c.r[22],c.r[20].w[0]+0xf0);c.pc=event==9?0x18da00:0x18daec;{redirect}}}{original}'),
+    0x18DADC: (0x24030003, 'gridTransition(c.r[20].w[0],9);{original}'),
+    0x18EF10: (0x8E0200E0, 'if(auto event=gridTransition(c.r[16].w[0],0)){{set32(c.r[2],1);set32(c.r[3],event-5);c.pc=event>=10&&event<=12?0x18ef58:0x18ef60;{redirect}}}{original}'),
+    0x18EF5C: (0xAE030008, 'gridTransition(c.r[16].w[0],5+c.r[3].w[0]);{original}'),
+    0x18D678: (0x0260282D, 'gridClaim(c.r[19].w[0],c.r[2].w[0]);{original}'),
+    0x198B60: (0x27BDFFA0, 'if(gridInput(c.r[5].w[0],c.r[6].w[0],c.f[0])){{c.pc=c.r[31].w[0];{redirect}}}{original}'),
+    0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}gridTick(c.r[4].w[0],c.r[31].w[0]);{original}'),
+    0x1D3D98: (0x00448023, 'set32(c.r[16],gridStep?(gridStep+500)/1000:c.r[2].w[0]-c.r[4].w[0]);'),
+    0x1D3DC0: (0x8E350130, '{original}if(gridStep)set32(c.r[19],gridStep);'),
+    0x23E8DC: (0x8C82008C, 'set32(c.r[2],gridLocal(c.r[31].w[0])?1:ld32(c.r[4].w[0]+0x8c));'),
+    0x23E994: (0x8C8200A4, 'set32(c.r[2],gridController(c.r[4].w[0],ld32(c.r[4].w[0]+0xa4),c.r[31].w[0]));'),
     # Continue as soon as the save scan finishes. Skip only its success
     # dialog, leaving the error and retry paths intact.
     0x1FB110: (0x2C4207D1, 'c.r[2].sd[0]=0;'),
@@ -48,8 +72,11 @@ HOOKS = {
     0x2DABB0: (0x46000306, 'c.f[12]=cttr::input::orbit.lens(c.f[0]);'),
     0x2F1A00: (0x44040000, 'cttr::mirrorVisibility(c.f[1],c.f[0]);{original}'),
     0x2F25E0: (0xC60E0010, 'c.f[14]=ld32(c.r[16].w[0]+16);cttr::frontLens(g_ram,c.f[13],c.f[14],c.f[15]);'),
+    # Keep the Multiplayer board, hiding its monitor sprites only inside the lobby.
+    0x30BB90: (0x27BDFFD0, 'if(cttr::board::hideDiagram(g_ram,c.r[4].w[0])){{c.pc=c.r[31].w[0];{redirect}}}{original}'),
     # Before the native text widget checks its optional transform.
     0x30C4D4: (0x8E22006C, 'cttr::prompts::draw.begin(g_ram,c.r[17].w[0]);{original}'),
+    0x30C6F0: (0x7BB00040, 'if(cttr::prompts::draw.rows.next(c,g_ram,cttr::prompts::draw.edit)){redirect}{original}'),
     0x30C704: (0xC7B50058, 'cttr::prompts::draw.end(g_ram);{original}'),
     0x458CE0: (0x2442FFFF, 'cttr::movie::playback(c.r[2].w[0],c.r[3].w[0]);{original}'),
 }
@@ -129,7 +156,7 @@ def transfer(word, pc):
 def labels(words, end):
     # Include absolute function pointers, split addresses and the starts of
     # functions following return padding, for callbacks and jump tables.
-    entries = set(range(BASE, end, PAGE)) | {BASE+8}
+    entries = set(range(BASE, end, PAGE)) | {BASE+8, 0x30C4B8}  # next Multiplayer text row
     entries.update(w for w in words if BASE <= w < end and not w & 3)
     for i in range((end-BASE)//4):
         pc, w = BASE + 4*i, words[i]

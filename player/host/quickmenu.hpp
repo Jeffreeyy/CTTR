@@ -1,8 +1,9 @@
 #pragma once
 
-// Commands and navigation for the game's pause widgets.
+// Commands and navigation for the pause menu and Multiplayer board.
 #include "native/pause_page.hpp"
 #include "native/input_glyph.hpp"
+#include "lobby.hpp"
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -13,6 +14,8 @@ namespace quickmenu {
 enum class Command {
     none, resume, save, load, look, renderer, scale, sharp_2d, overscan, widescreen, fullscreen, quit,
     settings, graphics, accessibility, input, race_keys, pad_keys, preferences, mix,
+    multiplayer, network, hostRoom, startRace, endRace, enterCode, joinRoom, pasteCode, clearCode, copyCode, ready, leaveRoom,
+    nickname, saveName, clearName, garage, driver, car, roomOptions, returnToLobby,
     change_keys,
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     display, sound, pad, goBack, adjust, player, ldead, rdead, lsens, rsens, trigger, invertL, invertR, vibrate,
@@ -38,16 +41,38 @@ struct Values {
     std::vector<KeyRow> key_rows;
     std::string key_note, layout;
     bool pc_profiles = false, game_audio = false;
+    bool multiplayer = false;
+    bool lan = false;
+    bool configured = false;
+    cttr::online::Status lobby;
+    std::string lobbyNote,nickname;
 };
 
 class Menu {
 public:
     bool is_open() const { return open_; }
     void open(bool shortcuts=false);
+    void open_board() { open(); board_=true; page_=Page::online; }
+    bool on_board() const { return open_ && board_; }
     cttr::pause::Sheet game_page(const Values&,cttr::glyph::Layout* icons=nullptr);
     void turn_page(int step);
     bool pick_row(int slot,int direction);
     bool on_shortcuts() const { return page_==Page::main; }
+    bool entering_code() const { return page_==Page::code; }
+    bool editing_digit() const { return entering_code() && selected_==0; }
+    void focus_code() { if (entering_code()) selected_=0; }
+    bool on_lobby() const { return page_==Page::online; }
+    void show_results(const cttr::online::Race& race);
+    void clear_results() { results_={}; }
+    bool showing_results() const { return on_lobby() && results_.count && !racing_; }
+    void retry_code(const std::string& reason) {
+        enter(Page::code);
+        code.hint=reason;
+    }
+    cttr::online::Entry code;
+    std::string draftName;
+    bool entering_name() const { return page_==Page::name; }
+    bool in_garage() const { return page_==Page::garage; }
     void open_bindings() { enter(Page::keys); }
     void close() { open_ = false; }
     void move(int delta);                      // up (-1) and down (+1), round at the ends
@@ -70,7 +95,7 @@ public:
     void stop_capture() { capturing_ = false; }
     bool back();                                         // return to the parent and restore its highlight
 private:
-    bool open_ = false;
+    bool open_ = false, board_ = false;
     int selected_ = 0;
     bool picture_entries_ = true, renderer_entry_ = false;
     struct Row { Command command; std::string label,value; bool adjust; };
@@ -80,7 +105,14 @@ private:
     void populate(const Values&);
     void adjust(Command,int);
     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
-    enum class Page { main, settings, graphics, display, sound, accessibility, input, pad, keys, buttons } page_=Page::main;
+    enum class Page { main, settings, graphics, display, sound, accessibility, input, pad, keys, buttons, online, code, name, garage, room } page_=Page::main;
+    struct Results {
+        struct Row { unsigned place=0; std::string name; bool local=false; };
+        std::array<Row,cttr::online::capacity> rows{};
+        unsigned count=0;
+    } results_;
+    bool racing_=false;
+    cttr::online::Phase lastPhase_=cttr::online::Phase::offline;
     std::vector<std::pair<Page,int>> parents_;
     std::array<int,7> slots_{};
     int page_size_=0,entry_count_=0;

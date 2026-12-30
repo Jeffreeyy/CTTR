@@ -1,6 +1,7 @@
 #pragma once
 #include "pose.hpp"
 #include "display.hpp"
+#include "player/host/race.hpp"
 #include <chrono>
 #include <thread>
 namespace cttr::gpu {
@@ -20,7 +21,8 @@ inline void pacePresent() {
         return view().width && x && !std::strcmp(x,"1") && (!u || !std::strcmp(u,"0"));
     }();
     display::slept={};
-    if(!active || !(sceneStarted || cttr::scene)) return;
+    // The local race window stays hidden during deterministic setup.
+    if(!active || !(sceneStarted || cttr::scene) || cttr::online::preparing()) return;
     using Clock=std::chrono::steady_clock;
     using namespace std::chrono;
     struct Timing {

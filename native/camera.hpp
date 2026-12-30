@@ -1,5 +1,6 @@
 #pragma once
 #include "pose.hpp"
+#include "../player/host/race.hpp"
 #include "title_prompt.hpp"
 #include "orbit.hpp"
 #include "prompts.hpp"
@@ -17,13 +18,17 @@ namespace cttr {
 // Only pace that list after it has set up a world camera in this field.
 inline std::uint64_t cameraField=UINT64_MAX;
 
+inline float lensExpansion(const View& v) {
+    return online::game ? online::raceAspect*.75f : v.expansion();
+}
+
 // The front end sets its lens directly, bypassing the world camera.
 // Adjust only the device arguments, leaving the animated lens untouched.
 inline void frontLens(const unsigned char* ram, unsigned farPlane, unsigned& fov, unsigned& aspect) {
     const bool loaded=title::loaded(ram);
     frontEnd.store(loaded,std::memory_order_relaxed);
     if (!loaded || std::bit_cast<float>(farPlane)!=1000.f) return;
-    const float factor=view().expansion();
+    const float factor=lensExpansion(view());
     if (factor==1.f) return;
     aspect=std::bit_cast<unsigned>(std::bit_cast<float>(aspect)*factor);
     if (factor>1.f)
@@ -75,17 +80,18 @@ inline unsigned camera(unsigned pc, unsigned object, unsigned viewport) {
     cameraField=cttr::machine::frame_count();
     if (captureCamera()) cameraOwner=object;
     const auto& v = view();
+    const float factor=lensExpansion(v);
     if (v.trace)
         std::fprintf(stderr,"[cam] site=%x camera=%x viewport=%g expansion=%g\n",
-                     pc,object,std::bit_cast<float>(viewport),v.expansion());
-    return std::bit_cast<unsigned>(v.expansion());
+                     pc,object,std::bit_cast<float>(viewport),factor);
+    return std::bit_cast<unsigned>(factor);
 }
 
 // The alternate camera at 0x2d9808 skips the first aspect setter above.
 // Its combined lens/aspect call takes the authored ratio in f13, then
 // reapplies the vertical field of view using that ratio.
 inline unsigned cameraAspect(unsigned original) {
-    const float factor=view().expansion();
+    const float factor=lensExpansion(view());
     if (factor==1.f) return original;
     return std::bit_cast<unsigned>(std::bit_cast<float>(original)*factor);
 }

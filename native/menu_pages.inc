@@ -3,15 +3,23 @@ void Menu::populate(const Values& v) {
     using namespace cttr::ui;
     using C=Command;
     rows_.clear();
+    if ((page_==Page::room || page_==Page::garage) &&
+        (v.lobby.phase!=cttr::online::Phase::room || !v.lobby.match.empty())) back();
     const auto add=[&](C c,std::string name,std::string value="",bool adjust=false) {
         rows_.push_back({c,name,value,adjust});
     };
     const auto toggle=[&](C c,const char* label,bool on){ add(c,label,on?"On":"Off",true); };
     const auto percent=[&](C c,const char* label,int n){ add(c,label,std::to_string(n)+"%",true); };
+    const auto& room=v.lobby;
+    using cttr::online::Phase;
+    const auto onlineRow=[&] {
+        if (v.multiplayer) add(C::multiplayer,room.phase==Phase::room?"Multiplayer - in room":"Multiplayer",">");
+    };
     if (page_==Page::main) {
         title_="PAUSED";
         add(C::resume,"Resume");
         add(C::settings,"Settings",">");
+        onlineRow();
         add(C::save,"Quick save","F5");
         add(C::load,"Quick load","F8");
         add(C::quit,quit_armed_?"Confirm quit to desktop":"Quit to desktop",quit_armed_?"Again":"");
@@ -25,6 +33,59 @@ void Menu::populate(const Values& v) {
         add(C::sound,"Audio",">");
         add(C::accessibility,"Accessibility",">");
         add(C::input,"Input",">");
+        onlineRow();
+    } else if (page_==Page::online) {
+        const bool racing=!room.match.empty();
+        if (room.phase!=lastPhase_ || racing!=racing_) selected_=0;
+        racing_=racing;
+        lastPhase_=room.phase;
+        if (room.phase==Phase::room && showing_results()) {
+            title_="FINAL STANDINGS";
+            add(C::returnToLobby,"Return to lobby");
+            return;
+        }
+        title_=on_board()?(v.lan?"LAN PLAY":"ONLINE PLAY"):"MULTIPLAYER";
+        if (room.phase==Phase::offline) {
+            add(C::hostRoom,"Host lobby");
+            add(C::enterCode,"Join lobby");
+            add(C::network,"Network",v.lan?"LAN":"Online",true);
+            add(C::nickname,"Nickname - "+(v.nickname.empty()?"Auto":v.nickname));
+        } else if (room.phase==Phase::connecting) {
+            title_=room.host?"CREATING LOBBY":"JOINING LOBBY";
+            add(C::leaveRoom,"Cancel");
+        } else if (!room.match.empty()) {
+            title_="RACE SETUP";
+            add(C::endRace,"End race");
+        } else {
+            title_=cttr::online::grouped(room.code)+"    "+std::to_string(room.size())+"/8";
+            if (room.canStart()) add(C::startRace,"Start race");
+            else add(C::ready,room.ready()?"Mark not ready":"Ready up");
+            const auto& m=room.members[room.slot];
+            add(C::garage,std::string(cttr::online::drivers[m.driver])+" - Car "+std::to_string(m.car+1));
+            add(C::roomOptions,"Room options");
+            return;
+        }
+    } else if (page_==Page::room) {
+        title_="ROOM "+cttr::online::grouped(room.code);
+        add(C::copyCode,"Copy room code");
+        add(C::leaveRoom,room.host?"Close lobby":"Leave lobby");
+    } else if (page_==Page::name) {
+        title_="SET NICKNAME";
+        add(C::saveName,draftName.empty()?"Type your name":draftName);
+        add(C::saveName,"Save nickname");
+        add(C::clearName,"Clear");
+    } else if (page_==Page::garage) {
+        const auto& m=room.members[room.slot];
+        title_="DRIVER AND CAR";
+        add(C::driver,"Driver",std::string(cttr::online::drivers[m.driver]),!m.ready);
+        add(C::car,"Car",std::to_string(m.car+1)+" / 3",!m.ready);
+        add(C::ready,m.ready?"Mark not ready":"Ready up");
+    } else if (page_==Page::code) {
+        title_="JOIN LOBBY";
+        add(C::joinRoom,code.display());
+        add(C::joinRoom,"Join lobby");
+        add(C::pasteCode,"Paste room code");
+        add(C::clearCode,"Clear");
     } else if (page_==Page::graphics) {
         title_="GRAPHICS";
         if (!view.width) add(C::scale,"Internal scale",std::to_string(v.scale_now)+"x",true);

@@ -17,6 +17,15 @@ int main(int argc,char** argv) {
     place(0x79d2f0,"");
     place(0x79b770,"art/levels/adventure1/track_english.p3d");
     assert(state.read(ram.data())==Mode::race);
+    for (auto theme:{"adventure","dino","egypt","fairy","solar"}) {
+        for (auto id:{"1","2","3"}) for (auto variant:{"","_TS"}) {
+            auto path=std::string("art/levels/")+theme+id+"/track_english"+variant;
+            place(0x79b770,(path+".p3d").c_str());
+            assert(state.read(ram.data())==Mode::race);
+            place(0x79b770,(path+"_low_poly.p3d").c_str());
+            assert(state.read(ram.data())==Mode::splitRace);
+        }
+    }
     place(0x79b770,"art/levels/solar_arena/track_english.p3d");
     assert(state.read(ram.data())==Mode::race);
     place(0x79b770,"art/levels/adventure_arena/track_english_low_poly.p3d");

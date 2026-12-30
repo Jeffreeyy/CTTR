@@ -11,6 +11,24 @@ can run more slowly than a locally built accelerated copy. Build guide
 https://github.com/Jeffreeyy/CTTR/blob/main/docs/BUILDING.md
 
 During play, choose Settings on the pause screen or via F1 / Guide.
+On Windows, choose Multiplayer > Online / LAN from the main menu.
+Scroll to Online / LAN and left-click, or press F1 on the Multiplayer
+board. Split Screen is still available for local controllers.
+Choose Online on every PC or LAN on a trusted local network.
+Set Nickname before joining. Type 1-8 letters or digits, then press Enter.
+Leave the field blank for an automatic name.
+One host shares the eight digits with up to seven guests. Use Join lobby
+to type or paste the code. Keep the included lobby.txt beside CTTR.exe.
+The online server is preconfigured. Use the same version and your own ISO.
+Select your driver and car row. Use Left / Right to choose each one.
+Everyone chooses Ready up. The host selects Start race and chooses a
+track, laps, difficulty and speed. Wait for the grid to load.
+F11 toggles fullscreen. W accelerates, A / D steer and S brakes.
+Space clashes or separates. E swaps roles. Left click fires.
+Wait for everyone to finish. Final standings shows the player names.
+Choose Return to lobby to keep the same room and ready up again.
+F10 or Back then Start on a controller cancels the race for everyone.
+The lobby stays open. Race progress does not affect regular saves.
 Settings > Input edits on-foot, racing and controller bindings.
 Choose Filled or Outline under Settings > Input > Icon style.
 Settings > Accessibility > Pad icons overrides automatic pad detection.

@@ -9,6 +9,225 @@
 #include "native/prompt_textures.hpp"
 #include "native/kenney/atlas.hpp"
 
+// Exercise the two front-end widgets through the same callbacks as the
+// interpreter and accelerated player. No running game or disc required.
+static void multiplayerBoard(std::vector<std::uint8_t>& ram) {
+    namespace b=cttr::board;
+    using C=quickmenu::Command;
+    constexpr unsigned split=0xebdad0,network=0xebdc20,diagram=0xebde10;
+    constexpr unsigned yellow=0xffffcc00u,purple=0xffaa70aau;
+    auto put=[&](unsigned at,unsigned n){ std::memcpy(&ram[at],&n,4); };
+    auto get=[&](unsigned at){ unsigned n; std::memcpy(&n,&ram[at],4); return n; };
+    auto label=[&](unsigned at,const std::string& expected) {
+        const std::u16string text(expected.begin(),expected.end());
+        assert(!std::memcmp(&ram[get(at+0x8c)],text.c_str(),(text.size()+1)*2));
+    };
+    for (auto at:{split,network}) {
+        put(at,0x574de0); put(at+0x6c,0x30204);
+        put(at+0x10,0x3f800000); put(at+0x8c,at-0x10000);
+    }
+    put(split+8,0x10600db0); put(split+12,0xa4112543); put(split+0x50,yellow);
+    put(network+8,0xd6e43433); put(network+0x50,purple);
+    std::memcpy(&ram[split-0x10000],u"Split Screen",sizeof(u"Split Screen"));
+    std::memcpy(&ram[network-0x10000],u"System Link",sizeof(u"System Link"));
+    put(diagram,0x574ca0); put(diagram+8,0x00f6ef0a);
+    put(diagram+12,0x6cda2908); put(diagram+0x58,0x004000e0);
+    put(0x30c4b8,0x8c435f08);
+    auto& draw=cttr::prompts::draw;
+    auto root=[&](unsigned at,const char* expected) {
+        draw.begin(ram.data(),at);
+        label(at,expected);
+        draw.end(ram.data());
+    };
+    b::enabled=true;
+    root(split,"Split Screen");
+    root(network,"System Link"); // same name, wrong resource group
+    cttr::prompts::tick();
+    assert(!b::handles(b::Input::shortcut) && !b::handles(b::Input::confirm));
+    put(network+12,0xe0167654);
+    root(split,"Split Screen");
+    root(network,"ONLINE / LAN");
+    cttr::prompts::tick();
+    assert(b::handles(b::Input::shortcut) && !b::handles(b::Input::confirm));
+    assert(!b::hideDiagram(ram.data(),diagram));
+    put(split+0x50,purple); put(network+0x50,yellow);
+    std::memcpy(&ram[network-0x10000],u"LAN Play",sizeof(u"LAN Play"));
+    const auto original=ram;
+    root(split,"Split Screen");
+    root(network,"ONLINE / LAN");
+    quickmenu::Menu menu;
+    quickmenu::Values v;
+    v.multiplayer=v.configured=true;
+    menu.open_board();
+    const auto page=menu.game_page(v);
+    assert(menu.on_board() && page.text[7]=="ONLINE PLAY" && page.text[0]=="HOST LOBBY");
+    b::publish(page);
+    cttr::prompts::tick();
+    assert(b::handles(b::Input::confirm) && b::handles(b::Input::shortcut));
+    assert(b::hideDiagram(ram.data(),diagram) && !b::hideDiagram(ram.data(),split));
+    root(split,"ONLINE PLAY");
+    cttr::machine::Cpu cpu{};
+    cpu.r[17].w[0]=network;
+    cpu.r[18].w[0]=0x5d0000;
+    for (int i:{0,1,2,3,4,5,6}) {
+        draw.begin(ram.data(),network);
+        assert(draw.rows.index==i);
+        label(network,page.text[i]);
+        assert(get(network+0x54)==(i==page.selected?yellow:purple));
+        assert(cttr::pause::hit(960,410+72*i,1920,1080,16.f/9,true)==i);
+        assert(draw.rows.next(cpu,ram.data(),draw.edit)==(i!=6));
+        if (i!=6) assert(cpu.pc==0x30c4b8 && cpu.r[2].w[0]==0x5d0000 && !cpu.r[5].w[0]);
+    }
+    draw.end(ram.data());
+    assert(ram==original);
+    assert(menu.pick_row(0,1) && menu.choose()==C::hostRoom);
+    assert(menu.pick_row(1,1) && menu.choose()==C::none);
+    assert(menu.game_page(v).text[7]=="JOIN LOBBY" && menu.on_board());
+    assert(menu.code.paste("0021 3004") && menu.choose()==C::joinRoom);
+    assert(menu.game_page(v).text[7]=="ONLINE PLAY" && !menu.back());
+    v.lobby.host=true;
+    assert(cttr::online::update(v.lobby,"GRID 00213004 0 100ALEX 010SAM - - - - - -"));
+    assert(menu.game_page(v).text[4]=="MARK NOT READY");
+    assert(menu.pick_row(6,1) && menu.choose()==C::none);
+    const auto picks=menu.game_page(v);
+    assert(picks.text[7]=="DRIVERS AND CARS" && picks.roster[0]=="ALEX - CRASH 1");
+    assert(picks.roster[1]=="SAM - CORTEX 1" && picks.roster[7]=="8 OPEN");
+    assert(picks.text[4]=="COPY ROOM CODE - 0021 3004" && picks.text[5]=="CLOSE LOBBY");
+    assert(menu.pick_row(6,1) && menu.choose()==C::none);
+    assert(menu.game_page(v).text[4]=="MARK NOT READY" && menu.pick_row(4,1));
+    assert(cttr::online::update(v.lobby,"GRID 00213004 0 100ALEX 110SAM - - - - - -"));
+    assert(menu.game_page(v).text[4]=="START RACE" && menu.choose()==C::startRace);
+    v.lobby.match="2ee06d40";
+    assert(menu.game_page(v).text[7]=="RACE SETUP");
+    assert(menu.game_page(v).text[1]=="YOU - ALEX" && menu.choose()==C::endRace);
+    v.lobby.host=false;
+    v.lobby.slot=1;
+    assert(menu.game_page(v).text[1]=="YOU - SAM");
+    assert(menu.pick_row(6,1));
+    v.lobby.reset();
+    assert(menu.game_page(v).selected==4 && menu.choose()==C::ready);
+    assert(menu.pick_row(5,1) && menu.choose()==C::none);
+    assert(menu.game_page(v).text[7]=="DRIVER AND CAR");
+    assert(menu.back());
+    {
+        using namespace cttr::online;
+        Race race;
+        race.count=8;
+        race.seat=7;
+        race.standings=0x18765431;
+        for (unsigned i=0;i<race.count;++i) std::snprintf(race.racers[i].name,9,"PLAYER%02u",i);
+        menu.show_results(race);
+        const auto standings=menu.game_page(v);
+        assert(standings.text[7]=="FINAL STANDINGS" && standings.selected==6 && standings.seat==1);
+        assert(standings.roster[0]=="1ST  PLAYER00" && standings.roster[1]=="1ST  PLAYER07");
+        assert(standings.roster[7]=="8TH  PLAYER06" && standings.text[4]=="PLAYER07 - YOU PLACED 1ST");
+        assert(standings.text[6]=="RETURN TO LOBBY" && menu.choose()==C::none);
+        assert(menu.game_page(v).text[4]=="READY UP" && !menu.showing_results());
+        // Two pairs crossed together. The last finisher was in the
+        // third seat, so the highlight must move to the bottom right.
+        race.seat=2; race.standings=0x67335811;
+        menu.show_results(race);
+        const auto teams=menu.game_page(v);
+        assert(teams.seat==7 && teams.text[4]=="PLAYER02 - YOU PLACED 8TH");
+        assert(teams.roster[2]=="3RD  PLAYER04" && teams.roster[3]=="3RD  PLAYER05");
+        assert(teams.roster[4]=="5TH  PLAYER03" && teams.roster[7]=="8TH  PLAYER02");
+        assert(menu.back() && menu.on_lobby() && !menu.showing_results());
+        race.count=2; race.seat=0; race.standings=0x18;
+        menu.show_results(race);
+        auto pair=menu.game_page(v);
+        assert(pair.text[0]=="1ST  PLAYER01" && pair.text[1]=="8TH  PLAYER00" && pair.seat==-1);
+        assert(menu.back() && menu.on_lobby() && !menu.showing_results());
+        race.standings=0;
+        menu.show_results(race);
+        assert(menu.game_page(v).text[4]=="READY UP");
+    }
+    menu.close();
+    b::publish({});
+    cttr::prompts::tick();
+    assert(!b::hideDiagram(ram.data(),diagram) && !menu.on_board());
+    for (int i=0;i<3;i++) cttr::prompts::tick();
+    assert(!b::handles(b::Input::shortcut) && !b::handles(b::Input::confirm));
+    b::enabled=false;
+}
+
+// The race child has its own US multiplayer catalog, widget edits and
+// virtual controllers. Ordinary local multiplayer must remain unchanged.
+static void raceSetup(std::vector<std::uint8_t>& ram) {
+    using namespace cttr::online;
+    auto word=[&](unsigned at,unsigned n){ std::memcpy(&ram[at],&n,4); };
+    auto entry=[](unsigned n){ return 0x511ce8+20*n; };
+    for (unsigned i=0;i<66;i++) ram[entry(i)+4]=1;
+    auto record=[&](unsigned n,unsigned addr,const char* name) {
+        word(entry(n),addr);
+        std::memcpy(&ram[addr],name,std::strlen(name)+1);
+    };
+    record(0,0x555558,"adventure1");
+    record(24,0x555658,"speed_fast");
+    record(27,0x555688,"crashtripod");
+    assert(!openRaceCatalog(ram.data()) && ram[entry(0)+4]);
+    record(50,0x5557b8,"vcsteamer");
+    auto expected=ram;
+    for (unsigned n:{0,1,2,5,6,7,10,11,12,15,16,17,19,20,21}) expected[entry(n)+4]=0;
+    for (unsigned n=24;n<51;++n) expected[entry(n)+4]=0;
+    assert(openRaceCatalog(ram.data()) && ram==expected);
+
+    // Check both the short label and the longer guest label, which uses
+    // scratch space in the widget. Drawing must restore the whole widget.
+    auto label=[&](unsigned at,unsigned id,const char16_t* src,const char16_t* dst) {
+        constexpr unsigned location=0x789000;
+        word(at,0x574de0); word(at+8,id); word(at+0x6c,0x10204); word(at+0x8c,location);
+        std::memcpy(&ram[location],src,(std::char_traits<char16_t>::length(src)+1)*2);
+        const auto before=ram;
+        auto& draw=cttr::prompts::draw;
+        draw.begin(ram.data(),at);
+        unsigned p;
+        std::memcpy(&p,&ram[at+0x8c],4);
+        assert(!std::memcmp(&ram[p],dst,(std::char_traits<char16_t>::length(dst)+1)*2));
+        draw.end(ram.data());
+        assert(before==ram);
+    };
+    label(0xebc0d0,0xdebb0f26,u"Level Selection",u"Level Selection");
+    game=std::make_shared<Race>();
+    label(0xebc0d0,0xdebb0f26,u"Level Selection",u"Host - Track");
+    label(0xed0e10,0xe8ed8787,u"PLAYER",u"HOST");
+    label(0xed1760,0xe8ed8786,u"2P",u"GUEST");
+    struct Pad { unsigned buttons=0; int axis=128; bool connected=true; } pads[2];
+    constexpr unsigned cross=0x4000, cancel=0x1000;
+    pads[1]={cross|0x80,0};
+    assert(setup.apply(pads,false) && pads[1].buttons==0 && pads[1].axis==128 && pads[1].connected);
+    pads[0].buttons=cancel;
+    assert(!setup.apply(pads,false));
+    label(0xed5e80,0xdebb0f26,u"Level Options",u"Host - Laps");
+    pads[0].buttons=0;
+    pads[1].buttons=cross;
+    assert(setup.apply(pads,false) && !pads[1].buttons);
+    pads[0].buttons=cancel;
+    assert(setup.apply(pads,false) && pads[0].buttons==cancel);
+
+    setup.observe(0xeb1b20,0xbabfdd3d,u"PRESS \xb9 TO JOIN");
+    assert(setup.apply(pads,false) && pads[0].buttons==cross && !pads[1].buttons);
+    for (int i=0;i<9;++i) setup.apply(pads,false);
+    setup.observe(0xeb2540,0xbabfdd3c,u"\xb9 READY");
+    assert(setup.apply(pads,false) && !pads[0].buttons && pads[1].buttons==cross);
+    label(0xebd610,0xdebb0f26,u"Character Select",u"Preparing grid");
+    pads[0].buttons=0x20; pads[1].buttons=0x80;
+    assert(setup.apply(pads,false) && !pads[0].buttons && !pads[1].buttons);
+    label(0xeb8970,0x2999f329,u"Proceed to game?",u"Using lobby picks");
+    for (unsigned f=1;f<=82;++f) {
+        assert(setup.apply(pads,false) && !pads[1].buttons);
+        if (f==28) assert(pads[0].buttons==0x20);
+        if (f==60) assert(pads[0].buttons==cross);
+    }
+    assert(setup.committed);
+    game->count=8;
+    setup.finished=6;
+    assert(std::u16string_view(setup.observe(0,0,u"\xb9 CONTINUE"))==u"FINISHED  6 / 8");
+    setup.finished=8;
+    assert(std::u16string_view(setup.observe(0,0,u"\xb9 CONTINUE"))==u"FINAL STANDINGS...");
+    setup={};
+    game.reset();
+}
+
 int main() {
     using namespace cttr::ui;
     using C=quickmenu::Command;
@@ -213,6 +432,70 @@ int main() {
     assert(m.game_page(v).selected==0 && m.key_row()==6);
     m.close();
     assert(!m.is_open() && !m.game_page(v).active());
+
+    // Both pause entry points use the same seven widgets. The connection
+    // changes asynchronously while a row is highlighted.
+    {
+        quickmenu::Menu lobby;
+        quickmenu::Values values;
+        values.multiplayer=true;
+        auto show=[&] {
+            auto view=lobby.game_page(values);
+            assert(view.active());
+            for (const auto& text:view.text) assert(text.size()<=31);
+            return view;
+        };
+        auto click=[&](int row,C expected=C::none) {
+            assert(lobby.pick_row(row,1) && lobby.choose()==expected);
+            return show();
+        };
+        lobby.open(true);
+        assert(show().text[2]=="MULTIPLAYER" && show().text[5]=="QUIT TO DESKTOP");
+        assert(click(2).text[0]=="HOST LOBBY");
+        values.lan=true;
+        assert(click(2,C::network).text[2]=="NETWORK - LAN");
+        values.lan=false;
+        assert(click(2,C::network).text[2]=="NETWORK - ONLINE");
+        assert(click(3,C::nickname).text[7]=="SET NICKNAME");
+        lobby.draftName="RACER123";
+        assert(show().text[0]=="RACER123");
+        assert(click(2).text[0]=="TYPE YOUR NAME");
+        lobby.draftName="MAX";
+        click(0,C::saveName);
+        assert(lobby.draftName=="MAX");
+        click(0,C::hostRoom);
+        values.lobby.phase=cttr::online::Phase::connecting;
+        values.lobby.host=true;
+        assert(show().text[7]=="CREATING LOBBY");
+        click(0,C::leaveRoom);
+        values.lobby={};
+        assert(show().text[1]=="JOIN LOBBY");
+        assert(click(1).text[0]=="(-)--- ----" && lobby.editing_digit());
+        assert(click(0).text[5]=="ENTER ALL 8 DIGITS");
+        click(2,C::pasteCode);
+        assert(lobby.code.paste("0021 3004"));
+        assert(click(3).text[0]=="(-)--- ----");
+        for (int digit:{0,0,2,1,3,0,0,4}) lobby.code.type(digit);
+        assert(click(0,C::joinRoom).text[7]=="MULTIPLAYER");
+        assert(lobby.code.digits=="00213004" && lobby.on_lobby());
+        values.lobby.phase=cttr::online::Phase::connecting;
+        assert(show().text[7]=="JOINING LOBBY");
+        lobby.retry_code("Room not found");
+        assert(show().text[5]=="ROOM NOT FOUND" && lobby.code.digits=="00213004");
+        click(0,C::joinRoom);
+        assert(cttr::online::update(values.lobby,"GRID 00213004 1 100HOST 010SAM - - - - - -"));
+        assert(show().text[7]=="ROOM 0021 3004   2/8" && show().roster[1]=="YOU SAM");
+        click(4,C::ready);
+        values.lobby.members[1].ready=true;
+        assert(show().text[4]=="MARK NOT READY" && show().ready[1]);
+        assert(!lobby.pick_row(2,1));
+        assert(click(6).text[1]=="LEAVE LOBBY");
+        click(0,C::copyCode);
+        click(1,C::leaveRoom);
+        values.lobby={};
+        values.lobby.error="Host closed the room";
+        assert(show().text[5]=="HOST CLOSED THE ROOM" && show().selected==0);
+    }
 
     // The pause update should request the original cursor sound once per
     // visible move. Device changes, repeated hover and redraws stay silent.
@@ -499,6 +782,8 @@ int main() {
         assert(ram==before);
     };
     cttr::prompts::interactive=true;
+    multiplayerBoard(ram);
+    raceSetup(ram);
     {
         namespace prompts=cttr::prompts;
         const unsigned p=0xeb2540, label=0xea9c12;
