@@ -1109,16 +1109,14 @@ void publish_menu() {
     v.multiplayer=true;
 #endif
     v.lobby=g_room;
-    if (g_menu.in_garage() && g_room.slot<cttr::online::capacity && g_room.members[g_room.slot]) {
-        const auto& m=g_room.members[g_room.slot];
-        static unsigned last=~0u;
-        static cttr::garage::Selection preview;
-        const unsigned choice=m.driver*3+m.car;
-        if (choice!=last) {
-            preview=cttr::garage::load(cttr::machine::os::path(cttr::machine::g_options.disc_path),m.driver,m.car);
-            last=choice;
-        }
-        v.preview=preview;
+    static cttr::garage::Catalog catalog;
+    if (g_menu.choosing_mode() && g_room.canChooseMode()) {
+        v.modePanel=catalog.modePanel(cttr::machine::os::path(cttr::machine::g_options.disc_path),
+                                     unsigned(g_menu.draftMode));
+    } else if (g_menu.in_garage() && g_room.slot<cttr::online::capacity && g_room.members[g_room.slot]) {
+        const auto& pick=g_menu.choice;
+        v.preview=catalog.load(cttr::machine::os::path(cttr::machine::g_options.disc_path),
+                               pick.driver,pick.car,pick.cars);
     }
     v.nickname=g_nickname;
     v.lan=g_lan;
@@ -1172,7 +1170,7 @@ void refresh_room() {
     if (g_online.changed()) {
         const auto room=g_online.status();
         if (room!=g_room) {
-            if (room.phase!=g_room.phase) g_room_note.clear();
+            if (room.phase!=g_room.phase || room.modeRevision!=g_room.modeRevision) g_room_note.clear();
             if (room.phase!=cttr::online::Phase::room || room.code!=g_room.code ||
                 (!room.match.empty() && room.match!=g_room.match)) g_menu.clear_results();
             if (g_menu.is_open() && g_menu.on_lobby() && !room.error.empty() &&
@@ -1196,7 +1194,7 @@ void refresh_room() {
                             g_room.phase==cttr::online::Phase::room;
         if (complete) {
             if (!g_menu.is_open() && cttr::board::selection.load()!=cttr::board::Selection::away)
-                open_menu("Race results",false,true);
+                open_menu("Match results",false,true);
             g_menu.show_results(*race.link);
             std::fprintf(stderr,"[race] final standings %08x, %u racers\n",
                          race.link->standings.load(),race.link->count);
@@ -1208,8 +1206,8 @@ void refresh_room() {
             SDL_ShowWindow(g_window);
             SDL_RaiseWindow(g_window);
         }
-        g_room_note=complete?"":why==Race::mismatch?"Race out of sync":why==Race::timeout?"Other player timed out":
-                    why==Race::failed?"Race could not start":"Race ended";
+        g_room_note=complete?"":why==Race::mismatch?"Match out of sync":why==Race::timeout?"Other player timed out":
+                    why==Race::failed?"Match could not start":"Match ended";
         g_room_note_until=SDL_GetTicks()+5000;
         for (auto& block:g_block_input) block=true;
         redraw=true;
@@ -1224,7 +1222,7 @@ void refresh_room() {
                              cttr::machine::os::path(config.game_dir),L"",
                              (SDL_GetWindowFlags(g_window)&SDL_WINDOW_FULLSCREEN)!=0)) {
                 link->end(Race::failed);
-                g_room_note="Race could not start";
+                g_room_note="Match could not start";
                 g_room_note_until=SDL_GetTicks()+5000;
             } else {
                 std::fprintf(stderr,"[race] preparing player %u of %u\n",link->seat+1,link->count);
@@ -1235,7 +1233,7 @@ void refresh_room() {
     if (race.link && !race.link->reason) {
         const auto frame=race.link->frame.load();
         const auto note=frame<cttr::online::barrier?
-            "Loading tracks - "+std::to_string(frame*100/cttr::online::barrier)+"%":"Waiting for players";
+            "Loading - "+std::to_string(frame*100/cttr::online::barrier)+"%":"Waiting for players";
         if (note!=g_room_note) {
             g_room_note=note;
             g_room_note_until=SDL_GetTicks()+5000;
@@ -1426,6 +1424,7 @@ void menu_command(quickmenu::Command c, int step) {
         refresh_room();
         break;
     case Command::startRace: g_online.start(); break;
+    case Command::confirmMode: g_online.chooseMode(g_menu.draftMode); break;
     case Command::endRace: g_online.stopRace(); break;
     case Command::nickname:
         g_menu.draftName=g_nickname;
@@ -1440,10 +1439,8 @@ void menu_command(quickmenu::Command c, int step) {
         } else set_notice("Could not save nickname");
         break;
     }
-    case Command::driver: g_online.pick(step,0);break;
-    case Command::car: g_online.pick(0,step);break;
+    case Command::confirmPick: g_online.pick(g_menu.choice.driver,g_menu.choice.car);break;
     case Command::ready:
-        if (g_menu.in_garage() && !g_room.ready()) g_menu.back();
         g_online.toggle();
         break;
     case Command::copyCode:
@@ -1607,10 +1604,6 @@ bool menu_pointer_select() {
     if (g_menu.entering_name()) return g_menu.pick_name(x,y,ww,wh,cttr::view().ratio());
     const float aspect=cttr::view().ratio();
     const int row=cttr::pause::hit(x,y,ww,wh,aspect,g_menu.on_board());
-    if (row>=0 && row<5 && g_menu.in_garage()) {
-        const float height=std::min(float(wh),float(ww)/std::max(aspect,4.f/3));
-        if (g_menu.pick_preview((x-ww*.5f)*.75f/height)) return true;
-    }
     return g_menu.pick_row(row,x<ww/2?-1:1);
 }
 
@@ -1703,6 +1696,16 @@ bool menu_event(const SDL_Event &e) {
         return false;
     }
     const auto side = [](int step) {
+        if (g_menu.choosing_mode()) {
+            g_menu.move_mode(step,0);
+            publish_menu();
+            return;
+        }
+        if (g_menu.in_garage()) {
+            g_menu.move(step);
+            publish_menu();
+            return;
+        }
         if (g_menu.entering_name()) {
             g_menu.nameGrid.move(step,0);
             publish_menu();
@@ -1814,7 +1817,7 @@ bool menu_event(const SDL_Event &e) {
     case SDL_CONTROLLERBUTTONUP: return true;
     case SDL_CONTROLLERAXISMOTION:
         if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY ||
-            (g_menu.entering_name() && e.caxis.axis==SDL_CONTROLLER_AXIS_LEFTX)) {
+            ((g_menu.entering_name() || g_menu.in_garage() || g_menu.choosing_mode()) && e.caxis.axis==SDL_CONTROLLER_AXIS_LEFTX)) {
             // the left stick moves the highlight once per push
             int port = 0;
             for (int p = 0; p < 4; ++p)
@@ -1834,7 +1837,13 @@ bool menu_event(const SDL_Event &e) {
         }
         return true;
     case SDL_MOUSEBUTTONDOWN:
-        if (e.button.button == SDL_BUTTON_LEFT && (g_board_wheel || menu_pointer_select()))
+        if (e.button.button==SDL_BUTTON_LEFT && (g_menu.in_garage() || g_menu.choosing_mode()) && !g_board_wheel) {
+            int x,y,w,h;
+            SDL_GetMouseState(&x,&y);
+            SDL_GetWindowSize(g_window,&w,&h);
+            const auto aspect=cttr::view().ratio();
+            menu_command(g_menu.choosing_mode()?g_menu.click_mode(x,y,w,h,aspect):g_menu.click_preview(x,y,w,h,aspect),1);
+        } else if (e.button.button == SDL_BUTTON_LEFT && (g_board_wheel || menu_pointer_select()))
             menu_command(g_menu.choose(), g_menu.click_step());
         else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
         return true;
@@ -1843,8 +1852,11 @@ bool menu_event(const SDL_Event &e) {
         if (e.wheel.y) {
             // The board advertises wheel navigation and left-click to select.
             // Keep the highlighted row until the pointer actually moves.
-            g_board_wheel=g_menu.on_board();
-            move(e.wheel.y > 0 ? -1 : 1);
+            g_board_wheel=g_menu.on_board() || g_menu.in_garage() || g_menu.choosing_mode();
+            if (g_menu.choosing_mode()) {
+                g_menu.draftMode=cttr::online::Mode((unsigned(g_menu.draftMode)+(e.wheel.y>0?3:1))%4);
+                publish_menu();
+            } else move(e.wheel.y > 0 ? -1 : 1);
         }
         return true;
     default: return false;

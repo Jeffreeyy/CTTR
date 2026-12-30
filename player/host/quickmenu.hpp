@@ -15,7 +15,7 @@ enum class Command {
     none, resume, save, load, look, renderer, scale, sharp_2d, overscan, widescreen, fullscreen, quit,
     settings, graphics, accessibility, input, race_keys, pad_keys, preferences, mix,
     multiplayer, network, hostRoom, startRace, endRace, enterCode, joinRoom, pasteCode, clearCode, copyCode, ready, leaveRoom,
-    nickname, saveName, garage, driver, car, roomOptions, returnToLobby,
+    nickname, saveName, garage, confirmPick, roomOptions, returnToLobby, modes, confirmMode,
     change_keys,
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     display, sound, pad, goBack, adjust, player, ldead, rdead, lsens, rsens, trigger, invertL, invertR, vibrate,
@@ -46,6 +46,7 @@ struct Values {
     bool configured = false;
     cttr::online::Status lobby;
     cttr::garage::Selection preview;
+    cttr::garage::Panel modePanel;
     std::string lobbyNote,nickname;
 };
 
@@ -85,10 +86,18 @@ public:
         std::string key(int i) const;
     } nameGrid;
     bool pick_name(int x,int y,int w,int h,float aspect);
-    bool pick_preview(float x);
+    struct Choice {
+        unsigned driver=0,car=0;
+        bool cars=false,locked=false,illustrated=false;
+    } choice;
+    Command click_preview(int x,int y,int w,int h,float aspect);
     void type_name(char ch);
     bool entering_name() const { return page_==Page::name; }
     bool in_garage() const { return page_==Page::garage; }
+    bool choosing_mode() const { return page_==Page::modes; }
+    cttr::online::Mode draftMode=cttr::online::Mode::race;
+    void move_mode(int dx,int dy);
+    Command click_mode(int x,int y,int w,int h,float aspect);
     void open_bindings() { enter(Page::keys); }
     void close() { open_ = false; }
     void move(int delta);                      // up (-1) and down (+1), round at the ends
@@ -121,7 +130,7 @@ private:
     void populate(const Values&);
     void adjust(Command,int);
     bool quit_armed_ = false;  // Quit was chosen once; the next Enter ends the game, anything else takes it back
-    enum class Page { main, settings, graphics, display, sound, accessibility, input, pad, keys, buttons, online, code, name, garage, room } page_=Page::main;
+    enum class Page { main, settings, graphics, display, sound, accessibility, input, pad, keys, buttons, online, code, name, garage, room, modes } page_=Page::main;
     struct Results {
         struct Row { unsigned place=0; std::string name; bool local=false; };
         std::array<Row,cttr::online::capacity> rows{};

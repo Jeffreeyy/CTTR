@@ -19,8 +19,15 @@ On Windows, open Multiplayer > Online / LAN or Pause > Multiplayer. Use
 the same release on each PC. Type a nickname or use the name grid and
 select Done. The host shares an eight-digit room code. Updated servers
 can show the connection's country flag beside each online nickname.
-Choose your driver and car with the 3D previews, then ready up. F10 ends
-the race for everyone. Online play uses keyboard or controller aim.
+Only the host can open Game mode. Choose Race, Grand Prix, Battle Arena
+or Stunt Arena with the arrows, D-pad, stick or wheel, then confirm.
+You can also click an icon. Changing modes clears everyone's ready mark.
+Open your driver and car row. Use arrows, D-pad or the wheel to browse.
+Confirm the driver, then the car. Back goes one step back. Choose Ready up
+in the lobby. The host starts the match and picks the track, cup or arena.
+Grand Prix adds placement payouts and knockout bonuses over three races.
+The host shares the totals with everyone after each race.
+F10 ends the match for everyone. Online play uses keyboard or controller aim.
 CTTR.exe includes a default server. For a custom server, set
 CTTR_LOBBY_URL on every PC before launching.
 

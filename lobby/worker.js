@@ -3,7 +3,7 @@
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    if (request.method !== "GET" || !["/v1/host", "/v1/join", "/v2/host", "/v2/join"].includes(pathname))
+    if (request.method !== "GET" || !/^\/v[123]\/(host|join)$/.test(pathname))
       return new Response(null, { status: 404 });
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
@@ -11,13 +11,14 @@ export default {
     if (source && !(await env.ATTEMPTS.limit({ key: source })).success)
       return new Response(null, { status: 429 });
     const hosting = pathname.endsWith("/host");
-    const grid = pathname.startsWith("/v2/");
+    const modes = pathname.startsWith("/v3/");
+    const grid = modes || pathname.startsWith("/v2/");
     for (let attempt = 0; attempt < 4; ++attempt) {
       const code = hosting
         ? String(crypto.getRandomValues(new Uint32Array(1))[0] % 100000000).padStart(8, "0")
         : request.headers.get("X-CTTR-Code");
       if (!/^[0-9]{8}$/.test(code)) return new Response(null, { status: 400 });
-      const room = env.ROOMS.getByName(grid ? "grid/"+code : code);
+      const room = env.ROOMS.getByName(modes ? "modes/"+code : grid ? "grid/"+code : code);
       const headers = new Headers(request.headers);
       headers.set("X-CTTR-Code", code);
       // Only trust the edge's coarse location. Never accept a country
@@ -67,7 +68,8 @@ export class Room {
   }
 
   openGrid(request) {
-    const host = new URL(request.url).pathname === "/v2/host";
+    const path = new URL(request.url).pathname;
+    const host = path.endsWith("/host");
     const seats = this.gridMembers();
     if (!host && !seats[0]) return new Response(null, {status:404});
     const slot = host ? 0 : seats.indexOf(null);
@@ -87,6 +89,9 @@ export class Room {
     const info = { grid:true, slot, name, code:request.headers.get("X-CTTR-Code"),
       flags:request.headers.get("X-CTTR-Flags")==="1", country:request.headers.get("X-CTTR-Country"),
       ready:0, driver:slot, car:0, seen:Date.now(), count:0 };
+    // V3 rooms are isolated from race-only clients. Keep the single
+    // authoritative mode and revision on the host's hibernating socket.
+    if (host && path.startsWith("/v3/")) Object.assign(info,{mode:0,revision:0});
     this.ctx.acceptWebSocket(ws, ["grid"]);
     ws.serializeAttachment(info);
     seats[slot] = {ws,info};
@@ -95,11 +100,14 @@ export class Room {
   }
 
   publishGrid(seats) {
+    if (!seats[0]) return;
+    const host = seats[0].info;
+    const mode = host.mode===undefined ? "" : ` ${host.mode}:${host.revision}`;
     const roster = seats.map(p => p ? ""+p.info.ready+p.info.driver+p.info.car+p.info.name : "-");
     const flagged = roster.map((name,i) => seats[i]?.info.country ? name+":"+seats[i].info.country : name).join(" ");
     const plain = roster.join(" ");
     for (const {ws,info} of seats.filter(Boolean))
-      ws.send(`GRID ${info.code} ${info.slot} ${info.flags ? flagged : plain}`);
+      ws.send(`GRID ${info.code} ${info.slot}${mode} ${info.flags ? flagged : plain}`);
   }
 
   stopGrid(seats) {
@@ -140,7 +148,19 @@ export class Room {
       return;
     }
     ws.serializeAttachment(info);
-    if (message==="START") {
+    const host = seats[0].info;
+    const modes = host.mode!==undefined;
+    const ready = modes ? /^READY [01] [0-9]{1,10}$/.test(message) : /^READY [01]$/.test(message);
+    if (modes && /^MODE [0-3]$/.test(message)) {
+      if (peer!==seats[0] || host.match || host.mode===Number(message[5])) return;
+      host.mode=Number(message[5]);
+      ++host.revision;
+      for (const {ws,info} of active) {
+        info.ready=0;
+        ws.serializeAttachment(info);
+      }
+      this.publishGrid(seats);
+    } else if (message==="START") {
       if (info.slot!==0 || info.match || active.length<2 || !active.every(p=>p.info.ready)) return;
       const match = crypto.randomUUID().slice(0,8);
       active.forEach(({ws,info},seat)=>{
@@ -150,8 +170,9 @@ export class Room {
       });
     } else if (/^STOP [0-9a-f]{8}$/.test(message)) {
       if (message.slice(5)===info.match) this.stopGrid(seats);
-    } else if (message==="PING" || /^PICK [0-7][0-2]$/.test(message) || /^READY [01]$/.test(message)) {
-      if (message.startsWith("READY ") && !info.match) info.ready=Number(message[6]);
+    } else if (message==="PING" || /^PICK [0-7][0-2]$/.test(message) || ready) {
+      if (ready && !info.match && (!modes || Number(message.slice(8))===host.revision))
+        info.ready=Number(message[6]);
       if (message.startsWith("PICK ") && !info.match && !info.ready) {
         info.driver=Number(message[5]);
         info.car=Number(message[6]);
@@ -182,7 +203,7 @@ export class Room {
   }
 
   fetch(request) {
-    if (new URL(request.url).pathname.startsWith("/v2/")) return this.openGrid(request);
+    if (!new URL(request.url).pathname.startsWith("/v1/")) return this.openGrid(request);
     const host = new URL(request.url).pathname === "/v1/host";
     const members = this.members();
     if (!host && !members.H) return new Response(null, { status: 404 });

@@ -138,6 +138,56 @@ RaceDraw worldView(Vertex* vertices,unsigned count,int left,int top,Rect& clip,i
     return RaceDraw::local;
 }
 
+// The arenas can batch both players' text with a shared clock in one
+// draw. Move whole glyphs, including their shadows, by the baseline of
+// each quad. Splitting at a vertex boundary can stretch a digit across
+// the screen. Positions here are in the original 640 x 448 canvas.
+template<class Vertex>
+bool arenaText(Vertex* vertices,unsigned count,int left,int top,int seat,Mode mode) {
+    if (mode!=Mode::battle && mode!=Mode::stunt) return false;
+    const HudScale size(view());
+    bool changed=false;
+    for (unsigned i=0;i+6<=count;i+=6) {
+        const auto& first=vertices[i].XYZ;
+        const int x=(int(first.X)-left)/16, y=(int(first.Y)-top)/16;
+        const bool lower=y>300;
+        int dx=0,dy=0,anchor=0;
+        bool shared=false;
+        if (x>=78 && x<=125 && std::abs(y-(lower?371:67))<=3) {
+            dy=lower?-320:-16; // ordinal suffix
+        } else if (mode==Mode::battle && x>=30 && x<200) {
+            // The lower player has the leader and points rows reversed.
+            if (std::abs(y-(lower?351:119))<=3) dy=lower?-248:-16;
+            else if (std::abs(y-(lower?332:139))<=3) dy=lower?-209:-16;
+            else continue;
+        } else if (mode==Mode::stunt && std::abs(y-(lower?393:90))<=4) {
+            if (x<320) {
+                dx=-70;
+                dy=lower?-272:31; // score below place
+            } else {
+                anchor=640;       // current trick value
+                dy=lower?-286:17;
+            }
+        } else if (mode==Mode::stunt && x>=210 && x<=430 && std::abs(y-252)<=4) {
+            anchor=320;
+            shared=true;
+            dy=-178;
+        } else continue;
+        changed=true;
+        for (unsigned j=i;j<i+6;++j) {
+            auto& p=vertices[j].XYZ;
+            if (!shared && lower!=(seat==2)) {
+                p.X=left;
+                p.Y=top;
+                continue;
+            }
+            p.X=left+anchor*16+int(std::round((int(p.X)-left+(dx-anchor)*16)*size.x));
+            p.Y=top+int(std::round((int(p.Y)-top+dy*16)*size.y));
+        }
+    }
+    return changed;
+}
+
 // The race overlay is one 640x448 canvas. The game batches the two
 // meters together and can append points to the lap text in the same draw.
 // Keep groups anchored independently of the world projection.
@@ -149,6 +199,8 @@ RaceDraw raceHud(Vertex* vertices,unsigned count,int left,int top,int seat,int t
     const bool item=q==1.f && z>=0xe00000 && z<0xf40000;
     if (!item && (z!=0x2edb03 || q!=2.f)) return RaceDraw::common;
     const bool list=prim==3 && count%6==0;
+    if (list && !item && tw==8 && th==8 && game &&
+        arenaText(vertices,count,left,top,seat,game->mode)) return RaceDraw::local;
     // The black rule is also the first quad of the combined preview
     // and pause backgrounds. Leave the other panels on the menu canvas.
     if (list && tw==3 && th==3) {

@@ -8,6 +8,14 @@ namespace quickmenu {
 
 namespace {
 constexpr float gridY=.376f,gridPitch=.051f;
+// Selector positions are measured in the 512 x 512 artwork canvas. The
+// pause frame is smaller and sits a little higher than the front end.
+struct SelectorLayout {
+    float width,center;
+    explicit SelectorLayout(bool board):width(board?.71f:.49f),center(board?.375f:.397f) {}
+    float x(float pixel) const { return (pixel-256)*width/512; }
+    float y(float pixel) const { return center-x(pixel); }
+};
 float keyX(int i) {
     const int col=i%13;
     return i<26?(col-6)*.036f:col==0?-.21f:col==12?.21f:(col-6)*.031f;
@@ -15,20 +23,20 @@ float keyX(int i) {
 
 // A single column texture holds four icons. This leaves the native
 // Select, Navigate and Back glyphs alone, even for eight different flags.
-void detailedRoster(cttr::pause::Sheet& sheet,cttr::glyph::Layout& icons,
+void detailedRoster(cttr::pause::Sheet& sheet,cttr::glyph::Layout* icons,
                     const cttr::online::Status& room,bool picks,bool board) {
     namespace g=cttr::glyph;
     std::array<std::string,8> flags;
     bool any=false;
     for (int i=0;i<8;i++) {
         const auto& m=room.members[i];
-        if (!m || m.country.empty()) continue;
+        if (!icons || !m || m.country.empty()) continue;
         const auto asset="flag_"+m.country;
         if (g::findImage(asset)) { flags[i]=asset;any=true; }
     }
     // The front-end board can draw the two roster columns itself when
     // there are no flags. Pause has only one original widget per row.
-    if (!any && board) return;
+    if (picks && (!icons || (!any && board))) return;
     for (int col=0;col<2;col++) {
         bool hasFlags=false;
         g::Icon strip;
@@ -50,11 +58,13 @@ void detailedRoster(cttr::pause::Sheet& sheet,cttr::glyph::Layout& icons,
             for (char ch:text) width+=ch=='W'||ch=='M'?1.5f:ch==' '||ch=='I'||ch=='1'?.6f:1.f;
             const float scale=std::min(.68f,(flags[i].empty()?8.6f:7.3f)/std::max(width,1.f));
             const auto color=i==sheet.seat?0xffffffffu:m.ready?0xff96eb83u:0xffc48abdu;
-            sheet.details.push_back({text,left+(flags[i].empty()?0:.038f),.5234375f-.05f*row+(.68f-scale)*.015625f,scale,color,true});
+            const float pitch=picks?.05f:.038f;
+            const float top=picks?.5234375f:.532f;
+            sheet.details.push_back({text,left+(flags[i].empty()?0:.038f),top-pitch*row+(.68f-scale)*.015625f,scale,color,true});
         }
         if (!hasFlags) continue;
-        icons[col?g::rightStick:g::square]=std::move(strip);
-        sheet.details.push_back({col?"\xb7":"\xbc",left+.015f,.413f,2.72f,0xffffffffu});
+        (*icons)[col?g::rightStick:g::square]=std::move(strip);
+        sheet.details.push_back({col?"\xb7":"\xbc",left+.015f,picks?.413f:.451f,picks?2.72f:2.07f,0xffffffffu});
     }
     sheet.seat=-1;
     for (int i=0;i<4;i++) sheet.text[i].clear();
@@ -83,11 +93,42 @@ bool Menu::pick_name(int x,int y,int w,int h,float aspect) {
         .375f+(h*.5f-y)*.75f/height+(on_board()?cttr::pause::boardOffset:0.f));
 }
 
-bool Menu::pick_preview(float x) {
-    if (!is_open() || !in_garage() || slots_[5]!=2 || std::abs(x)>.265f) return false;
-    selected_=x<0?0:1;
-    click_step_=x<(selected_?.133f:-.133f)?-1:1;
-    return true;
+void Menu::move_mode(int dx,int dy) {
+    if (choosing_mode()) draftMode=cttr::online::Mode(unsigned(draftMode)^(dx?1u:0u)^(dy?2u:0u));
+}
+
+Command Menu::click_mode(int x,int y,int w,int h,float aspect) {
+    if (!is_open() || !choosing_mode()) return Command::none;
+    const SelectorLayout layout(on_board());
+    const float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));
+    if (height<=0) return Command::none;
+    const float u=256+(x-w*.5f)*.75f/height*512/layout.width;
+    const float v=256+((y-h*.5f)*.75f/height+layout.center-.375f)*512/layout.width;
+    if (std::abs(u-(u<256?136:376))>111 || std::abs(v-(v<272?198:346))>66) return Command::none;
+    draftMode=cttr::online::Mode((u>=256)+2*(v>=272));
+    return choose();
+}
+
+Command Menu::click_preview(int x,int y,int w,int h,float aspect) {
+    if (!is_open() || !in_garage()) return Command::none;
+    const SelectorLayout layout(on_board());
+    const float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));
+    if (height<=0) return Command::none;
+    const float u=256+(x-w*.5f)*.75f/height*512/layout.width;
+    const float v=256+((y-h*.5f)*.75f/height+layout.center-.375f)*512/layout.width;
+    if (!choice.illustrated) {
+        if (std::abs(u-256)<90) return choose();
+        move(u<256?-1:1);
+    } else if (u>=0 && u<512 && v>=120 && v<187 && !choice.locked) {
+        const unsigned driver=unsigned(u/64);
+        if (!choice.cars && choice.driver==driver) return choose();
+        choice.driver=driver;
+        choice.cars=false;
+    } else if (u>=0 && u<256 && v>=187 && v<427) {
+        if (choice.cars && v>248 && v<340 && (u<44 || u>212)) move(u<128?-1:1);
+        else return choose();
+    }
+    return Command::none;
 }
 
 void Menu::type_name(char ch) {
@@ -127,6 +168,7 @@ void Menu::show_results(const cttr::online::Race& race) {
 }
 
 bool Menu::back() {
+    if (in_garage() && choice.cars) { choice.cars=false; return true; }
     if (showing_results()) { clear_results(); selected_=top_=0; return true; }
     if (parents_.empty()) return false;
     page_=parents_.back().first;
@@ -147,6 +189,13 @@ void Menu::open(bool shortcuts) {
 }
 
 void Menu::move(int delta) {
+    if (choosing_mode()) { move_mode(0,delta); return; }
+    if (in_garage()) {
+        if (choice.locked) return;
+        if (choice.cars) choice.car=(int(choice.car)+delta+3)%3;
+        else choice.driver=(int(choice.driver)+delta+8)%8;
+        return;
+    }
     if (entering_name()) { nameGrid.move(0,delta); return; }
     quit_armed_ = false;
     defaults_armed_ = false;
@@ -188,7 +237,15 @@ Command Menu::choose() {
     case Command::multiplayer: enter(Page::online); break;
     case Command::nickname: enter(Page::name);nameGrid={};return c;
     case Command::roomOptions: enter(Page::room);break;
+    case Command::modes: enter(Page::modes); break;
+    case Command::confirmMode: back(); selected_=0; return c;
     case Command::garage: enter(Page::garage);break;
+    case Command::confirmPick:
+        if (!choice.cars) { choice.cars=true; break; }
+        choice.cars=false;
+        back();
+        selected_=0; // Highlight Ready up, leaving confirmation to the player.
+        return c;
     case Command::leaveRoom: if (page_==Page::room) back();return c;
     case Command::enterCode: enter(Page::code); code={}; break;
     case Command::clearCode: code={}; selected_=0; break;

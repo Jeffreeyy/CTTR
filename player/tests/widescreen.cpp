@@ -118,6 +118,22 @@ void onlineView() {
         auto& local=seat==1?rank:guest;
         const HudScale size(view());
         assert(local[0].XYZ.Y==top+int(34*16*size.y+.5f));
+        // The native stunt overlay mixes the clock, both scores and
+        // ordinal suffixes. A single number can straddle x=150.
+        std::array<Vertex,18> scores{};
+        auto upper=quad(140,90,160,63),lower=quad(140,394,160,367),clock=quad(285,253,305,220);
+        std::copy(upper.begin(),upper.end(),scores.begin());
+        std::copy(lower.begin(),lower.end(),scores.begin()+6);
+        std::copy(clock.begin(),clock.end(),scores.begin()+12);
+        assert(online::arenaText(scores.data(),18,left,top,seat,online::Mode::stunt));
+        assert(scores[12].XYZ.Y==top+int(75*16*size.y+.5f));
+        const int own=seat==1?0:6;
+        assert(scores[own].XYZ.Y==top+int((seat==1?121:122)*16*size.y+.5f));
+        assert(scores[own+2].XYZ.X>scores[own].XYZ.X);
+        for (int j=0;j<6;++j) assert(scores[6-own+j].XYZ.Y==top);
+        auto leader=quad(48,seat==1?139:332,64,seat==1?122:315);
+        assert(online::arenaText(leader.data(),6,left,top,seat,online::Mode::battle));
+        assert(leader[0].XYZ.Y==top+int(123*16*size.y+.5f));
         auto map=quad(40,72,296,306),marker=quad(80,210,112,242);
         assert(hud(map,8)==RaceDraw::local && hud(marker,5)==RaceDraw::local);
         assert(map[0].XYZ.X<marker[0].XYZ.X && map[2].XYZ.X>marker[2].XYZ.X);

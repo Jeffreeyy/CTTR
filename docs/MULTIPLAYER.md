@@ -1,4 +1,4 @@
-# Racing online or on a LAN (Windows)
+# Multiplayer online or on a LAN (Windows)
 
 ## Get everyone into the same room
 
@@ -10,25 +10,40 @@ Use the same updated Windows player on each PC with your own supported US disc. 
 4. One player selects **Host lobby**. Use **Room options → Copy room code** or **Ctrl+C**. Share all eight digits privately. Up to seven other players can join.
 5. Guests choose **Join lobby**, type the digits or press **Ctrl+V**, then press Enter. A space or dash between groups of digits is fine. A controller can select digits with Left and Right, change them with Up and Down and confirm with the bottom face button.
 
-## Choose a driver and race
+## Choose a game mode
+
+New rooms start in **Race**. Only the host can open the **Game mode** row above **Ready up**. Move between the four icons with the arrows, WASD, D-pad or left stick, or cycle with the mouse wheel. Confirm with Enter, Space or the bottom face button, or click an icon. Back cancels. Everyone sees the selected mode in the room. A change keeps driver and car picks and clears all ready marks. The mode stays locked from launch until the group returns.
+
+| Mode | Host settings | Result |
+|---|---|---|
+| Race | Track, laps, difficulty and speed | Finish order in one race |
+| Grand Prix | Cup, difficulty and speed | Total placement payouts and knockout bonuses over the cup's three tracks |
+| Battle Arena | Arena, points target, default weapon, difficulty and speed | Team points when a team reaches the target. Teammates share their place. |
+| Stunt Arena | Arena, time limit and speed | Stunt points when time runs out. Only lobby players compete. |
+
+## Choose a driver and start
 
 - The room board lists everyone. **HOST** identifies the host, white highlights your seat and **OK** marks a ready player. Open **Room options** to see everyone's current driver and car number.
-- Select your driver and car row. The previews use the 3D models from your own disc. Use Up and Down to focus the driver or car, then Left and Right to choose from eight drivers and three cars per driver. You can also click either half of a preview. Back returns to the roster. If the front-end archive cannot be read, the choices remain available as text.
-- All players including the host choose **Ready up**. Choose **Mark not ready** to edit a selection. The host can select **Start race** when two to eight people are ready and nobody is still choosing.
-- Everyone loads the track browser. The host picks the track, laps, difficulty and speed. Use Left and Right and confirm with Enter or the bottom face button. Back on the track screen returns the group to the lobby. The game advances through the local controller prompts automatically. Wait for the countdown.
+- Open your driver and car row for **Character Select**. Browse the eight portraits with the arrow keys, D-pad, left stick or mouse wheel. Each driver plays their selection animations beside their turret. Press Enter, Space or the bottom face button to move to the car preview. With a mouse, click a portrait to highlight it, then click it again or click the model.
+- Browse the driver's three rotating cars with the same controls or click the orange arrows. Confirm the car to send both choices to the room and return to the roster. **Back** from a car returns to the portraits. **Back** from the portraits discards unconfirmed changes. The right side shows other players' confirmed choices in white or green for ready players.
+- The artwork, models and animations come from your own disc. All eight drivers and all 24 cars are available regardless of single-player progress. If a preview cannot load, use the same keys, controller or wheel to choose by name and number.
+- All players including the host choose **Ready up**. Choose **Mark not ready** to edit a selection. When all two to eight people are ready, the host selects **Start** followed by the mode name.
+- Everyone sees the same setup screens. Only the host controls the track, cup or arena browser and settings. Use the directions and confirm with Enter or the bottom face button. Back on the first shared screen returns everyone to the room. The game advances through local controller prompts automatically. Wait for the countdown.
 - Each player drives their own car in a full-window view. **F11** toggles fullscreen. Use **W** to accelerate, **A / D** to steer, **S** to brake, **Space** to clash or separate, **E** to swap roles and **left click** to fire. Use stick or keyboard aim when gunning. Direct mouse aim is disabled during network races. See [controls](CONTROLS.md).
 
-## Finish and race again
+## Finish and play again
 
-1. After you cross the line, keep the race window open. The finish counter shows how many players have finished. The game waits for every player in the starting roster, including racers who are a lap behind. There is no countdown to eliminate late finishers.
+1. Keep the match window open. Race and Grand Prix wait for every human driver to finish each track, including racers a lap behind. In Grand Prix the host shares all eight placement payouts and knockout bonuses after each race. Everyone confirms the same amounts before the game advances through results and loads the next track automatically. In arenas keep playing until the points target or time limit ends the match.
 2. **Final standings** opens automatically. The host supplies the places from the game. Each nickname appears separately, including teammates who earned the same place. In a smaller room, computer racers can take places between the human drivers. Your personal result appears in green.
-3. Choose **Return to lobby** with Enter, left click or the bottom face button. Back also takes you to the room. Keep your room code, nickname, driver and car. Everyone starts unready. Change your picks if you like, then ready up again. The same host can start the next race.
+3. Choose **Return to lobby** with Enter, left click or the bottom face button. Back also takes you to the room. Keep your room code, mode, nickname, driver and car. Everyone starts unready. The host can change modes before the group readies up again.
 
 **Canceling early affects the entire room.** F10, closing the race window, holding Back and pressing Start, or a disconnect stops the race. An unfinished race has no final table. Remaining players can ready up again. The room closes if its host leaves.
 
 ## How synchronization works
 
-The temporary match process on each Windows PC enables the 15 race tracks, eight drivers, 24 cars and three speed settings without changing a player's normal saves. Quick saves and loads are disabled in this process. Each PC renders its own camera and HUD.
+The temporary match process on each Windows PC enables the 15 race tracks, five cups, arenas, eight drivers, 24 cars and three speed settings without changing a player's normal saves. Quick saves and loads are disabled in this process. Each PC renders its own camera and HUD.
+
+Mode-aware clients use version 3 of the relay protocol and CTTR3 for LAN. Each actual mode change increments a revision so delayed ready messages from the previous selection cannot ready a player in the new mode. Use the updated relay for custom servers. Earlier online players can still use their own separate rooms on this relay.
 
 The players exchange numbered controller samples at about 30 steps per second, including sticks, buttons and trigger pressures. A two-sample input buffer absorbs short delays. After loading, clients wait for the full native grid and use the same simulation timestep. The host also supplies vehicle orientation, position, velocity and spin at each step to keep camera-dependent impact effects from accumulating into different trajectories. The game checks race state periodically. A missing input stalls the race and a timeout or mismatch ends it. Network delay and slower PCs can affect the entire room. The host resolves clash eligibility, partners, merge timing, and driver and gunner changes. When all human drivers finish, the host sends the final places in one last numbered message. Guests acknowledge the same result before the host ends the match. The lobby connection stays open. Nicknames, selections, controls, results and car positions travel through the relay when playing online. Disc images, saves, video and audio stay on your PC.
 
@@ -88,11 +103,13 @@ try {
 }
 ```
 
-After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. To develop locally, run `npm.cmd run dev` in `lobby/` and set `CTTR_LOBBY_URL` to `ws://127.0.0.1:8787`. This is the only supported plaintext WebSocket endpoint.
+After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. The eight-seat test sends three track boundaries and a final table twice in the same Grand Prix room. It replays different knockout credits recorded on two cameras, verifies the same eight running totals on every client and checks acknowledgements, retained picks, cleared ready marks and fresh match state. This tests the network protocol only. Gameplay and lap checks require the disc-backed run below.
+
+To develop locally, run `npm.cmd run dev` in `lobby/` and set `CTTR_LOBBY_URL` to `ws://127.0.0.1:8787`. This is the only supported plaintext WebSocket endpoint.
 
 ## Verify the model previews
 
-To check all eight drivers and 24 car previews directly from the US disc, run the following after a private build. The test checks that each model draws textured geometry and changes with the viewing angle.
+To check the four mode icons, eight drivers and 24 car previews directly from the US disc, run the following after a private build. The test checks the selector artwork, animated driver poses, rotating car models, mode selection, portrait clicks and car arrows on both the main board and the pause screen.
 
 ```powershell
 $env:CTTR_RENDER = '1'
@@ -113,4 +130,18 @@ $env:PS2_SCALE = '2'
 ./build/private/cttr_lobby.exe loopback ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/grid --players=8
 ```
 
-Replace `loopback` with the server's public `wss://` address to test the live relay. To check a different Windows build on the guest side, insert its `CTTR.exe` path before the flags. Use `--wide-guest` to test an ultrawide guest at 1280×540 with 80% HUD size against the 960×540 host. Add `--full` for a longer timed drive or `--finish` to test finishing, agreeing on results, returning to the same room and starting another match. The test stops after 60,000 fields or one hour if a scripted driver gets stuck. A run with eight accelerated players on one PC can take about half an hour. Live races have no finish deadline. Close the test shell afterwards to discard the hidden-window and muted-audio settings.
+Append `--mode=race` (default), `--mode=grand-prix`, `--mode=battle` or `--mode=stunt`. Use a fresh output directory for each run. Replace `loopback` with the server's public `wss://` address to test the live relay. Leave the normal speed limit enabled for online tests. To check a different Windows build on the guest side, insert its `CTTR.exe` path before the flags. Use `--wide-guest` to test an ultrawide guest at 1280×540 with 80% HUD size against the 960×540 host.
+
+Add `--full` for a longer timed drive or `--finish` to test finishing, agreeing on results, returning to the same room and starting another match. The fixed driving script can get stuck. Finish tests stop after 60,000 fields (180,000 for Grand Prix) or one hour. A run with eight accelerated players on one PC can take about half an hour. Live races have no finish deadline. Close the test shell afterwards to discard the hidden-window and muted-audio settings.
+
+### Verify a Grand Prix and rematch
+
+Use the hidden-window settings above and the same player build on both sides. Run each command with an empty capture folder. With `--finish` alone, the test drives one full Mystery Island cup, then checks that the lobby can start a fresh match without launching new players. Adding `--rematch` explicitly launches both players again and drives the second cup with controller inputs at normal speed. Its screenshots go in the `rematch` subfolder. Allow up to an hour per cup.
+
+```powershell
+$env:PS2_NO_LIMIT = '0'
+./build/private/cttr_lobby.exe loopback ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/cup-lan --players=2 --mode=grand-prix --finish --rematch
+./build/private/cttr_lobby.exe wss://cttr-lobby.cttr-lobby.workers.dev ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/cup-online --players=2 --mode=grand-prix --finish --rematch
+```
+
+The test logs placement payouts, knockout bonuses and cumulative totals in grid order, including computer drivers. It verifies all three lap crossings for every player on each track, adds the two parts of the payout independently, compares the resulting ranks with the places received by every client and checks the room code, mode, picks and ready marks after each cup.

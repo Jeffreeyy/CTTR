@@ -87,7 +87,7 @@ static void multiplayerBoard(std::vector<std::uint8_t>& ram) {
     assert(menu.code.paste("0021 3004") && menu.choose()==C::joinRoom);
     assert(menu.game_page(v).text[7]=="ONLINE PLAY" && !menu.back());
     v.lobby.host=true;
-    assert(cttr::online::update(v.lobby,"GRID 00213004 0 100ALEX 010SAM - - - - - -"));
+    assert(cttr::online::update(v.lobby,"GRID 00213004 0 0:0 100ALEX 010SAM - - - - - -"));
     assert(menu.game_page(v).text[4]=="MARK NOT READY");
     assert(menu.pick_row(6,1) && menu.choose()==C::none);
     const auto picks=menu.game_page(v);
@@ -96,7 +96,7 @@ static void multiplayerBoard(std::vector<std::uint8_t>& ram) {
     assert(picks.text[4]=="COPY ROOM CODE - 0021 3004" && picks.text[5]=="CLOSE LOBBY");
     assert(menu.pick_row(6,1) && menu.choose()==C::none);
     assert(menu.game_page(v).text[4]=="MARK NOT READY" && menu.pick_row(4,1));
-    assert(cttr::online::update(v.lobby,"GRID 00213004 0 100ALEX 110SAM - - - - - -"));
+    assert(cttr::online::update(v.lobby,"GRID 00213004 0 0:0 100ALEX 110SAM - - - - - -"));
     assert(menu.game_page(v).text[4]=="START RACE" && menu.choose()==C::startRace);
     v.lobby.match="2ee06d40";
     assert(menu.game_page(v).text[7]=="RACE SETUP");
@@ -108,8 +108,46 @@ static void multiplayerBoard(std::vector<std::uint8_t>& ram) {
     v.lobby.reset();
     assert(menu.game_page(v).selected==4 && menu.choose()==C::ready);
     assert(menu.pick_row(5,1) && menu.choose()==C::none);
-    assert(menu.game_page(v).text[7]=="DRIVER AND CAR");
-    assert(menu.back());
+    // Text-only selection still has both steps. No pick is sent while
+    // browsing, and Back from the first stage cancels the draft.
+    const auto selector=menu.game_page(v);
+    assert(selector.text[7]=="CHARACTER SELECT" && selector.text[2]=="< CORTEX >");
+    menu.move(-1);
+    menu.move(-1);
+    assert(menu.game_page(v).text[2]=="< VON CLUTCH >");
+    assert(menu.choose()==C::none && menu.game_page(v).text[2]=="< CAR 1 / 3 >");
+    menu.move(-1);
+    assert(menu.game_page(v).text[2]=="< CAR 3 / 3 >");
+    assert(menu.back() && menu.game_page(v).text[2]=="< VON CLUTCH >");
+    assert(menu.back() && menu.game_page(v).text[5]=="CORTEX - CAR 1");
+    assert(menu.pick_row(5,1) && menu.choose()==C::none);
+    assert(menu.game_page(v).text[2]=="< CORTEX >");
+    menu.move(1);
+    assert(menu.choose()==C::none && menu.game_page(v).text[4]=="PASADENA");
+    menu.move(1);
+    assert(menu.choose()==C::confirmPick && menu.on_lobby());
+    assert(menu.choice.driver==2 && menu.choice.car==1 && !v.lobby.ready());
+    assert(menu.game_page(v).selected==4);
+    // The tilted title borrows only the validated single-player string.
+    constexpr unsigned heading=0xebdcd0,donor=0xebd610;
+    for (auto at:{heading,donor}) {
+        put(at,0x574de0); put(at+0x6c,0x30201); put(at+0x8c,at-0x10000);
+    }
+    put(heading+8,0x32ecc114); put(heading+12,0x86272f7f); put(donor+8,0xdebb0f26);
+    std::memcpy(&ram[heading-0x10000],u"Multiplayer",sizeof(u"Multiplayer"));
+    std::memcpy(&ram[donor-0x10000],u"Character Select",sizeof(u"Character Select"));
+    const auto saved=ram;
+    auto illustrated=selector;
+    illustrated.characterSelect=true;
+    b::publish(illustrated);
+    root(split,"ONLINE PLAY");
+    root(network,"HOST LOBBY");
+    cttr::prompts::tick();
+    root(heading,"Character Select");
+    assert(ram==saved);
+    put(donor+8,0);
+    root(heading,"Multiplayer");
+    b::publish({});
     {
         using namespace cttr::online;
         Race race;
@@ -168,8 +206,7 @@ static void raceSetup(std::vector<std::uint8_t>& ram) {
     assert(!openRaceCatalog(ram.data()) && ram[entry(0)+4]);
     record(50,0x5557b8,"vcsteamer");
     auto expected=ram;
-    for (unsigned n:{0,1,2,5,6,7,10,11,12,15,16,17,19,20,21}) expected[entry(n)+4]=0;
-    for (unsigned n=24;n<51;++n) expected[entry(n)+4]=0;
+    for (unsigned n=0;n<51;++n) expected[entry(n)+4]=0;
     assert(openRaceCatalog(ram.data()) && ram==expected);
 
     // Check both the short label and the longer guest label, which uses
@@ -189,6 +226,14 @@ static void raceSetup(std::vector<std::uint8_t>& ram) {
     };
     label(0xebc0d0,0xdebb0f26,u"Level Selection",u"Level Selection");
     game=std::make_shared<Race>();
+    game->mode=Mode::grandPrix;
+    label(0xeb9630,0,u"Grand Prix",u"Host - Cup");
+    game->mode=Mode::battle;
+    label(0xebc0d0,0xdebb0f26,u"Level Selection",u"Host - Arena");
+    label(0xed5e80,0xdebb0f26,u"Level Options",u"Host - Battle");
+    game->mode=Mode::stunt;
+    label(0xed5e80,0xdebb0f26,u"Level Options",u"Host - Time");
+    game->mode=Mode::race;
     label(0xebc0d0,0xdebb0f26,u"Level Selection",u"Host - Track");
     label(0xed0e10,0xe8ed8787,u"PLAYER",u"HOST");
     label(0xed1760,0xe8ed8786,u"2P",u"GUEST");
@@ -224,34 +269,134 @@ static void raceSetup(std::vector<std::uint8_t>& ram) {
     setup.finished=6;
     assert(std::u16string_view(setup.observe(0,0,u"\xb9 CONTINUE"))==u"FINISHED  6 / 8");
     setup.finished=8;
+    game->mode=Mode::grandPrix;
+    assert(std::u16string_view(setup.observe(0,0,u"CONTINUE"))==u"NEXT TRACK...");
+    setup.leg=3;
     assert(std::u16string_view(setup.observe(0,0,u"\xb9 CONTINUE"))==u"FINAL STANDINGS...");
     setup={};
     game.reset();
 }
 
-// Optional local disc check. All three cars for each driver must produce
-// distinct, textured, turning geometry, with no dependency on a save.
+// Optional local disc check. Sample both stages without loading a save.
 static void checkGarage(const std::filesystem::path& path) {
     using namespace cttr;
     assert(machine::disc::image.open(path));
     std::set<std::vector<std::uint32_t>> drivers,cars;
-    auto sample=[](const garage::Preview& p) {
+    garage::Catalog catalog;
+    std::set<std::vector<std::uint32_t>> panels;
+    for (unsigned i=0;i<4;i++) {
+        auto panel=catalog.modePanel(path,i);
+        assert(panel && panel==catalog.modePanel(path,i));
+        assert(std::count_if(panel->begin(),panel->end(),[](auto p){return (p>>24) && (p&0xffffff)==0xccff;})>200);
+        panels.insert(*panel);
+    }
+    assert(panels.size()==4 && !catalog.modePanel(path,4));
+    auto sample=[](const garage::Selection& selection) {
+        assert(selection && selection.panel->size()==garage::panelSize*garage::panelSize);
+        const auto& p=selection.model;
         auto image=garage::render(*p,128,0);
         assert(std::count_if(image.begin(),image.end(),[](auto v){return (v>>24)==128;})>500);
         assert(image!=garage::render(*p,128,1));
         return image;
     };
-    for (unsigned i=0;i<8;i++) for (unsigned j=0;j<3;j++) {
-        auto pair=garage::load(path,i,j);
-        assert(pair);
-        drivers.insert(sample(pair.driver));
-        cars.insert(sample(pair.car));
+    for (unsigned i=0;i<8;i++) {
+        auto driver=catalog.load(path,i,0,false);
+        drivers.insert(sample(driver));
+        // Check a second pose during the flourish and a complete
+        // return to idle, with no accumulated turntable rotation.
+        constexpr unsigned start[]={141,29,97,96,210,91,156,165};
+        constexpr unsigned loop[]={71,55,93,67,110,79,56,65};
+        const auto idle=garage::render(*driver.model,96,0);
+        auto frame=[&](unsigned f) {return garage::render(*driver.model,96,(f+.5f)/30);};
+        assert(idle!=frame(start[i]+loop[i]/2));
+        assert(idle==frame(start[i]+loop[i]+15));
+        assert(driver.panel==catalog.load(path,i,1,false).panel);
+        for (unsigned j=0;j<3;j++) cars.insert(sample(catalog.load(path,i,j,true)));
+        assert(driver.model==catalog.load(path,i,0,false).model);
     }
     assert(drivers.size()==8 && cars.size()==24);
-    assert(!garage::load(path,8,0) && !garage::load(path,0,3));
+    assert(!catalog.load(path,8,0,false) && !catalog.load(path,0,3,true));
+    // Check the selector's actual glyphs, portrait hit boxes and arrows
+    // with an eight-player room on both menu surfaces.
+    for (bool board:{false,true}) {
+        using C=quickmenu::Command;
+        quickmenu::Menu menu;
+        quickmenu::Values values;
+        auto& room=values.lobby;
+        assert(online::update(room,"GRID 00213004 7 0:0 100HOST 011A 021B 031C 041D 051E 061F 072SAM"));
+        menu.open_lobby(board);
+        menu.game_page(values);
+        assert(menu.pick_row(5,1) && menu.choose()==C::none);
+        auto show=[&] {
+            glyph::Layout icons{};
+            const auto& pick=menu.choice;
+            values.preview=catalog.load(path,pick.driver,pick.car,pick.cars);
+            auto sheet=menu.game_page(values,&icons);
+            assert(sheet.active() && sheet.characterSelect==board && sheet.details.size()>=12);
+            assert(icons[glyph::square].preview==values.preview.model);
+            assert(icons[glyph::rightStick].panel==values.preview.panel);
+            assert(sheet.details[2].text=="8");
+        };
+        show();
+        const auto click=[&](int x,int y) {return menu.click_preview(x,y,1920,1080,16.f/9);};
+        assert(click(board?513:651,board?336:368)==C::none);
+        assert(menu.choice.driver==0 && !menu.choice.cars);
+        show();
+        assert(click(board?710:783,600)==C::none && menu.choice.cars);
+        show();
+        assert(click(board?924:935,board?608:555)==C::none && menu.choice.car==0);
+        assert(click(board?484:632,board?608:555)==C::none && menu.choice.car==2);
+        assert(click(board?710:783,600)==C::confirmPick && menu.on_lobby());
+    }
+}
+
+static void checkModes(bool board) {
+    using namespace cttr::online;
+    using C=quickmenu::Command;
+    quickmenu::Menu menu;
+    quickmenu::Values v;
+    auto& room=v.lobby;
+    room.host=true;
+    assert(update(room,"GRID 00213004 0 0:0 100HOST 110SAM - - - - - -"));
+    menu.open_lobby(board);
+    auto show=[&]{ return menu.game_page(v); };
+    auto enter=[&] {
+        assert(show().text[3].starts_with("GAME MODE - "));
+        assert(menu.pick_row(3,1) && menu.choose()==C::none);
+        auto page=show();
+        assert(menu.choosing_mode() && page.modeSelect==board && page.details.size()==4);
+        assert(page.details[0].text=="RACE" && page.details[1].text=="GRAND PRIX");
+        assert(page.details[2].text=="BATTLE ARENA" && page.details[3].text=="STUNT ARENA");
+        assert(menu.draftMode==room.mode);
+    };
+    enter();
+    menu.move_mode(1,0);
+    assert(menu.draftMode==Mode::grandPrix);
+    menu.move(1);
+    assert(menu.draftMode==Mode::stunt && show().details[3].color==0xffffcc00);
+    assert(menu.back() && menu.on_lobby() && show().text[4]=="START RACE" && room.canStart());
+    for (unsigned i:{3,2,1,0}) {
+        enter();
+        assert(menu.click_mode(0,0,1920,1080,16.f/9)==C::none);
+        const int x=960+(i%2?1:-1)*(board?240:165);
+        const int y=board?(i>=2?720:424):(i>=2?632:428);
+        assert(menu.click_mode(x,y,1920,1080,16.f/9)==C::confirmMode);
+        assert(menu.on_lobby() && menu.draftMode==Mode(i) && room.changeMode(menu.draftMode));
+        assert(show().selected==4 && show().text[4]=="READY UP");
+    }
+    enter();
+    room.match="11223344";
+    assert(show().text[7]=="RACE SETUP" && !menu.choosing_mode() && !menu.pick_row(3,1));
+    room.match.clear();
+    room.host=false;
+    room.slot=1;
+    room.mode=Mode::battle;
+    assert(show().text[3]=="GAME MODE - BATTLE ARENA" && !menu.pick_row(3,1));
+    for (unsigned i=0;i<8;i++) { menu.move(1); assert(show().selected>=4); }
 }
 
 int main(int argc,char** argv) {
+    for (bool board:{false,true}) checkModes(board);
     if (argc==2) checkGarage(argv[1]);
     using namespace cttr::ui;
     using C=quickmenu::Command;
@@ -519,7 +664,7 @@ int main(int argc,char** argv) {
         lobby.retry_code("Room not found");
         assert(show().text[5]=="ROOM NOT FOUND" && lobby.code.digits=="00213004");
         click(0,C::joinRoom);
-        assert(cttr::online::update(values.lobby,"GRID 00213004 1 100HOST 010SAM - - - - - -"));
+        assert(cttr::online::update(values.lobby,"GRID 00213004 1 0:0 100HOST 010SAM - - - - - -"));
         assert(show().text[7]=="ROOM 0021 3004   2/8" && show().roster[1]=="YOU SAM");
         {
             cttr::glyph::Layout layout{};
@@ -541,6 +686,16 @@ int main(int argc,char** argv) {
         click(4,C::ready);
         values.lobby.members[1].ready=true;
         assert(show().text[4]=="MARK NOT READY" && show().ready[1]);
+        assert(click(5).text[2]=="MARK NOT READY");
+        lobby.move(1);
+        assert(lobby.choice.driver==1 && lobby.choose()==C::ready);
+        values.lobby.members[1].ready=false;
+        assert(show().text[2]=="< CORTEX >" && lobby.choose()==C::none);
+        assert(show().text[2]=="< CAR 1 / 3 >");
+        values.lobby.match="2ee06d40";
+        assert(show().text[7]=="RACE SETUP" && lobby.on_lobby());
+        values.lobby.reset();
+        show();
         assert(!lobby.pick_row(2,1));
         assert(click(6).text[5]=="LEAVE LOBBY");
         click(4,C::copyCode);
@@ -757,7 +912,7 @@ int main(int argc,char** argv) {
         decltype(g::Sprite::pixels) pixels{};
         int GetRect() const { return 0; }
         bool Update(int,const void* bytes,int pitch) {
-            assert(pitch==128*4 || pitch==256*4);
+            assert(pitch==128*4 || pitch==256*4 || pitch==cttr::garage::panelSize*4);
             pixels.resize((pitch/4)*(pitch/4));
             std::memcpy(pixels.data(),bytes,pixels.size()*4);
             ++uploads;

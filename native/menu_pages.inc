@@ -3,8 +3,12 @@ void Menu::populate(const Values& v) {
     using namespace cttr::ui;
     using C=Command;
     rows_.clear();
+    if (choosing_mode() && !v.lobby.canChooseMode()) back();
     if ((page_==Page::room || page_==Page::garage) &&
-        (v.lobby.phase!=cttr::online::Phase::room || !v.lobby.match.empty())) back();
+        (v.lobby.phase!=cttr::online::Phase::room || !v.lobby.match.empty())) {
+        choice={};
+        back();
+    }
     const auto add=[&](C c,std::string name,std::string value="",bool adjust=false) {
         rows_.push_back({c,name,value,adjust});
     };
@@ -53,27 +57,31 @@ void Menu::populate(const Values& v) {
             title_=room.host?"CREATING LOBBY":"JOINING LOBBY";
             add(C::leaveRoom,"Cancel");
         } else if (!room.match.empty()) {
-            title_="RACE SETUP";
-            add(C::endRace,"End race");
+            title_=std::string(cttr::online::modeName(room.mode))+" setup";
+            add(C::endRace,"End match");
         } else {
             title_=cttr::online::grouped(room.code)+"    "+std::to_string(room.size())+"/8";
-            if (room.canStart()) add(C::startRace,"Start race");
+            if (room.canStart()) add(C::startRace,std::string("Start ")+cttr::online::modeName(room.mode));
             else add(C::ready,room.ready()?"Mark not ready":"Ready up");
             const auto& m=room.members[room.slot];
+            choice={m.driver,m.car,false,m.ready};
             add(C::garage,std::string(cttr::online::drivers[m.driver])+" - Car "+std::to_string(m.car+1));
             add(C::roomOptions,"Room options");
+            draftMode=room.mode;
+            if (room.canChooseMode()) add(C::modes,"Game mode - "+std::string(cttr::online::modeName(room.mode)));
             return;
         }
+    } else if (choosing_mode()) {
+        add(C::confirmMode,"");
+        return;
     } else if (page_==Page::room) {
         title_="ROOM "+cttr::online::grouped(room.code);
         add(C::copyCode,"Copy room code");
         add(C::leaveRoom,room.host?"Close lobby":"Leave lobby");
     } else if (page_==Page::garage) {
-        const auto& m=room.members[room.slot];
-        title_="DRIVER AND CAR";
-        add(C::driver,"Driver - "+std::string(cttr::online::drivers[m.driver]),"",!m.ready);
-        add(C::car,"Car - "+std::to_string(m.car+1)+" / 3","",!m.ready);
-        add(C::ready,m.ready?"Mark not ready":"Ready up");
+        choice.locked=room.ready();
+        add(choice.locked?C::ready:C::confirmPick,"");
+        return;
     } else if (page_==Page::code) {
         title_="JOIN LOBBY";
         add(C::joinRoom,code.display());

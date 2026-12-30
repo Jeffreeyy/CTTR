@@ -59,8 +59,8 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
     }
 
     const auto prefix=room.code.substr(0,4);
-    const auto find="CTTR2 FIND "+prefix, here="CTTR2 HERE "+prefix;
-    const auto key="CTTR2 "+room.code+" ";
+    const auto find="CTTR3 FIND "+prefix, here="CTTR3 HERE "+prefix;
+    const auto key="CTTR3 "+room.code+" ";
     struct Peer {
         sockaddr_in address{};
         Clock::time_point seen{};
@@ -127,13 +127,20 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
                 if (!room.host) send(0,"END "+room.match);
                 finish();
             }
+            if (mode_>=0) {
+                if (!link && room.changeMode(Mode(mode_))) {
+                    toggle_=false;
+                    nextSend={};
+                }
+                mode_=-1;
+            }
             if (room.slot<capacity && !link && (pick_>=0 || toggle_)) {
                 auto& m=room.host?room.members[0]:wanted;
                 if (pick_>=0 && !m.ready) {
                     m.driver=unsigned(pick_/3);
                     m.car=unsigned(pick_%3);
                 }
-                if (toggle_) m.ready=!m.ready;
+                if (toggle_ && toggleRevision_==room.modeRevision) m.ready=!m.ready;
                 pick_=-1;
                 toggle_=false;
                 ++revision;
@@ -192,7 +199,7 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
             } else {
                 if (!ended.empty() && !link) send(0,"END "+ended);
                 send(0,std::string("SET ")+char('0'+wanted.ready)+char('0'+wanted.driver)+
-                       char('0'+wanted.car)+" "+std::to_string(revision));
+                       char('0'+wanted.car)+" "+std::to_string(revision)+" "+std::to_string(room.modeRevision));
             }
             nextSend=now+(link?150ms:240ms);
         }
@@ -243,7 +250,7 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
         } else if (room.slot==capacity) {
             if (from.sin_port!=htons(port)) continue;
             if (msg=="FULL") return "Room is full";
-            if (msg=="BUSY") return "Race already started";
+            if (msg=="BUSY") return "Match already started";
             if (msg=="NAME") return "Nickname already in room";
             if (!msg.starts_with("GRID ")) continue;
         } else if (!same(peers[0].address,from)) continue;
@@ -264,8 +271,10 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
             finish();
         } else if (room.host && msg.starts_with("SET ") && msg.size()>=9 && msg[7]==' ' &&
                    (msg[4]=='0'||msg[4]=='1') && msg[5]>='0' && msg[5]<='7' && msg[6]>='0' && msg[6]<='2') {
-            unsigned rev;
-            if (!number(msg.substr(8),rev)) continue;
+            unsigned rev,modeRevision;
+            const auto split=msg.find(' ',8);
+            if (split==msg.npos || !number(msg.substr(8,split-8),rev) ||
+                !number(msg.substr(split+1),modeRevision) || modeRevision!=room.modeRevision) continue;
             peers[slot].seen=now;
             if (!link && rev>peers[slot].revision) {
                 auto& m=room.members[slot];
@@ -291,7 +300,8 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
                 if (id!="-" || fresh.allReady()) continue;
                 finish();
             }
-            if (link && fresh.members!=room.members) continue;
+            if (link && (fresh.members!=room.members || fresh.modeRevision!=room.modeRevision)) continue;
+            if (fresh.modeRevision!=room.modeRevision) wanted.ready=false;
             if (rev==revision) wanted=fresh.members[fresh.slot];
             fresh.match=room.match;
             room=std::move(fresh);

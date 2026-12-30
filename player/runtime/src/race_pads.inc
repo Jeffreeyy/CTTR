@@ -1,8 +1,9 @@
-// Cold boot into the Race track browser in the session-only profile.
-// The host controls track and race options from there.
+// Select the agreed mode on the native Multiplayer Setup board before
+// releasing the host's controller at the synchronized browser.
 void setupRace(std::uint64_t frame, PadSample* pads) {
     constexpr unsigned cross=1u<<14, start=1u<<3, down=1u<<6, catalogFrame=3700;
-    if (frame==catalogFrame && !online::openRaceCatalog(g_ram)) {
+    const auto mode=online::game->mode;
+    if (frame==catalogFrame && (!online::validMode(mode) || !online::openRaceCatalog(g_ram))) {
         online::game->end(online::Race::failed);
         halt("Unexpected multiplayer catalog");
         return;
@@ -13,6 +14,11 @@ void setupRace(std::uint64_t frame, PadSample* pads) {
         {3720,down},{3790},{4050},{4260}
     };
     for (auto s:steps) if (frame>=s.at && frame<s.at+s.fields) pads[0].buttons=s.button;
+    constexpr unsigned right=1u<<5;
+    if ((mode==online::Mode::grandPrix || mode==online::Mode::stunt) &&
+        ((frame>=4140 && frame<4146) || (frame>=4176 && frame<4182))) pads[0].buttons=right;
+    if ((mode==online::Mode::battle || mode==online::Mode::stunt) &&
+        frame>=4212 && frame<4218) pads[0].buttons=down;
 }
 
 std::uint64_t encodePad(const PadSample& pad) {
@@ -48,15 +54,19 @@ bool finishRace(online::Race& game) {
     return true;
 }
 
-bool exchange(online::Race& game,online::Pads& pads,unsigned check=0,bool syncPose=false) {
+bool exchange(online::Race& game,online::Pads& pads,unsigned check=0,bool syncPose=false,
+              bool cupBreak=false,bool loading=false) {
     using namespace std::chrono_literals;
     using Clock=std::chrono::steady_clock;
     const auto n=game.local.count.load();
     if (finishRace(game)) return false;
-    game.local.push({physicalPad,check});
+    game.local.push(cupBreak?online::Race::cupBreak:online::Input{physicalPad,check});
     const auto target=n>online::Race::delay?n-online::Race::delay:0;
-    const auto deadline=Clock::now()+(n==0?600s:15s);
-    while (!game.reason && !halted() && !game.standings.load() && ((syncPose && !game.host && game.stream(0).count.load()<=n+1) || !game.gather(target,pads))) {
+    const auto deadline=Clock::now()+(n==0?600s:loading?120s:15s);
+    auto waitingForPose=[&] {
+        return syncPose && !game.host && game.stream(0).count.load()<=n+1 && !game.betweenTracks(n);
+    };
+    while (!game.reason && !halted() && !game.standings.load() && (waitingForPose() || !game.gather(target,pads))) {
         if (Clock::now()>deadline) game.end(online::Race::timeout);
         else std::this_thread::sleep_for(1ms);
     }
@@ -65,6 +75,7 @@ bool exchange(online::Race& game,online::Pads& pads,unsigned check=0,bool syncPo
     return !game.reason && !halted();
 }
 
+void cupPads(online::Race& game,PadSample* pads);
 void racePads(online::Race& game, PadSample* pads) {
     const auto frame=unsigned(g_frames);
     game.frame=frame;
@@ -73,7 +84,10 @@ void racePads(online::Race& game, PadSample* pads) {
     pads[0].connected=pads[1].connected=true;
     if (game.reason) { halt("Race ended"); return; }
     if (frame<online::barrier) { setupRace(frame,pads); return; }
-    if (gridLive) { finishRace(game); return; }
+    if (gridLive) {
+        if (!finishRace(game) && game.mode==online::Mode::grandPrix) cupPads(game,pads);
+        return;
+    }
     static online::Pads menu{};
     if (!(frame&1) && !exchange(game,menu)) return;
     decodePad(pads[0],menu[0]);

@@ -43,6 +43,7 @@ struct Icon {
     std::vector<Icon> extra;
     Group group=Group::plain;
     garage::Preview preview;
+    garage::Panel panel;
     bool operator==(const Icon&) const = default;
 };
 using Layout=std::array<Icon,count>;

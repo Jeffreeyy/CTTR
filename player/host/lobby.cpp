@@ -52,7 +52,7 @@ void Client::leave() {
 }
 
 void Client::resetRace() {
-    pick_=-1;
+    mode_=pick_=-1;
     start_=toggle_=false;
     if (race_) race_->end();
     race_.reset();
@@ -61,8 +61,15 @@ void Client::resetRace() {
 
 void Client::start() {
     std::lock_guard lock(mutex_);
-    if (!state_.canStart()) return;
+    if (!state_.canStart() || mode_>=0) return;
     start_=true;
+    changed_.notify_all();
+}
+
+void Client::chooseMode(Mode mode) {
+    std::lock_guard lock(mutex_);
+    if (!state_.canChooseMode() || !validMode(mode) || race_ || start_) return;
+    mode_=int(mode);
     changed_.notify_all();
 }
 
@@ -77,12 +84,9 @@ std::shared_ptr<Race> Client::race() {
     return race_;
 }
 
-void Client::pick(int driverStep,int carStep) {
+void Client::pick(unsigned driver,unsigned car) {
     std::lock_guard lock(mutex_);
-    if (state_.phase!=Phase::room || state_.ready() || race_) return;
-    const auto& m=state_.members[state_.slot];
-    const int driver=((pick_<0?int(m.driver):pick_/3)+8+driverStep)%8;
-    const int car=((pick_<0?int(m.car):pick_%3)+3+carStep)%3;
+    if (state_.phase!=Phase::room || state_.ready() || race_ || driver>=8 || car>=3) return;
     pick_=driver*3+car;
     changed_.notify_all();
 }
@@ -90,6 +94,7 @@ void Client::pick(int driverStep,int carStep) {
 void Client::toggle() {
     std::lock_guard lock(mutex_);
     if (state_.phase!=Phase::room || race_) return;
+    toggleRevision_=state_.modeRevision;
     toggle_=true;
     changed_.notify_all();
 }
@@ -149,10 +154,11 @@ std::shared_ptr<Race> createRace(bool host) {
 }
 
 std::shared_ptr<Race> prepareRace(const Status& room) {
-    if (!room.allReady() || room.slot>=capacity || !room.members[room.slot]) return {};
+    if (!room.allReady() || room.slot>=capacity || !room.members[room.slot] || !validMode(room.mode)) return {};
     auto race=createRace(room.host);
     if (!race) return {};
     race->seat=room.seat();
+    race->mode=room.mode;
     race->count=0;
     for (auto& m:room.members) if (m) {
         auto& pick=race->racers[race->count++];
@@ -185,18 +191,18 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         host.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")!=host.npos)
         return "Invalid lobby server";
     const std::wstring name(host.begin(),host.end());
-    const auto http=owned(WinHttpOpen(L"CTTR-Lobby/2",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
+    const auto http=owned(WinHttpOpen(L"CTTR-Lobby/3",WINHTTP_ACCESS_TYPE_NO_PROXY,nullptr,nullptr,0));
     if (!http || !WinHttpSetTimeouts(http.get(),4000,5000,5000,8000)) return "Networking unavailable";
     const auto server=owned(WinHttpConnect(http.get(),name.c_str(),local?8787:443,0));
     if (!server) return "Cannot open lobby server";
-    const auto request=owned(WinHttpOpenRequest(server.get(),L"GET",joining.host?L"/v2/host":L"/v2/join",
+    const auto request=owned(WinHttpOpenRequest(server.get(),L"GET",joining.host?L"/v3/host":L"/v3/join",
         nullptr,nullptr,nullptr,local?0:WINHTTP_FLAG_SECURE));
     DWORD redirects=WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
     if (!request ||
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects)) ||
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0))
         return "Cannot open lobby server";
-    std::wstring headers=L"X-CTTR-Netplay: 2\r\nX-CTTR-Flags: 1\r\n";
+    std::wstring headers=L"X-CTTR-Netplay: 3\r\nX-CTTR-Flags: 1\r\n";
     if (validName(joining.nickname)) headers+=L"X-CTTR-Name: "+std::wstring(joining.nickname.begin(),joining.nickname.end())+L"\r\n";
     if (!joining.host) headers+=L"X-CTTR-Code: "+std::wstring(joining.code.begin(),joining.code.end())+L"\r\n";
     DWORD status=0,size=sizeof(status);
@@ -206,7 +212,7 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
                              nullptr,&status,&size,nullptr)) return "Cannot reach lobby server";
     if (status==404 && !joining.host) return "Room not found";
     if (status==409 && !joining.host) return "Room is full";
-    if (status==423) return "Race already started";
+    if (status==423) return "Match already started";
     if (status==422) return "Nickname already in room";
     if (status==429 || status==503) return "Server busy - try later";
     if (status!=101) return "Lobby server unavailable";
@@ -268,7 +274,7 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
     while (!finished && generation==generation_) {
         const auto wake=std::min(ping,deadline);
         if (race_) changed_.wait_until(lock,std::min(wake,Clock::now()+2ms));
-        else changed_.wait_until(lock,wake,[&]{ return finished || generation!=generation_ || pick_>=0 || toggle_ || start_ || race_; });
+        else changed_.wait_until(lock,wake,[&]{ return finished || generation!=generation_ || pick_>=0 || mode_>=0 || toggle_ || start_ || race_; });
         if (finished || generation!=generation_) break;
         const auto now=Clock::now();
         if (now>=deadline) { error="Lobby timed out"; break; }
@@ -279,6 +285,13 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         } else if (race_ && !stopping && sent<race_->local.count.load()) {
             if (race_->local.count.load()-sent>Stream::size/2) { error="Race connection slow"; break; }
             command=race_->message(state_.match,sent++);
+        } else if (mode_>=0) {
+            const auto mode=Mode(mode_);
+            mode_=-1;
+            // A previous choice may still be in flight. Let the server
+            // compare against its current mode, in command order.
+            if (!state_.canChooseMode()) continue;
+            command="MODE "+std::to_string(unsigned(mode));
         } else if (pick_>=0) {
             command=std::string("PICK ")+char('0'+pick_/3)+char('0'+pick_%3);
             pick_=-1;
@@ -288,7 +301,8 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
             command="START";
         } else if (toggle_) {
             toggle_=false;
-            command=state_.ready()?"READY 0":"READY 1";
+            if (toggleRevision_!=state_.modeRevision) continue;
+            command=std::string(state_.ready()?"READY 0 ":"READY 1 ")+std::to_string(toggleRevision_);
         } else if (now>=ping) {
             command="PING";
             ping=now+15s;

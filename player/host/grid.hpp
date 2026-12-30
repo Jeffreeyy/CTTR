@@ -6,6 +6,10 @@
 
 namespace cttr::online {
 inline constexpr unsigned capacity=8;
+enum class Mode : unsigned { race, grandPrix, battle, stunt };
+inline constexpr const char* modeNames[]={"Race","Grand Prix","Battle Arena","Stunt Arena"};
+inline constexpr bool validMode(Mode mode) { return unsigned(mode)<std::size(modeNames); }
+inline constexpr const char* modeName(Mode mode) { return modeNames[unsigned(mode)]; }
 inline constexpr std::string_view drivers[]={"Crash","Cortex","Pasadena","Crunch","Coco","Nina","N. Gin","Von Clutch"};
 inline constexpr const char* characters[]={"crash","neocortex","pasadena","crunch","coco","nina","ngin","vonclutch"};
 inline constexpr unsigned maxName=8;

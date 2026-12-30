@@ -22,6 +22,8 @@ struct Sheet {
     std::array<std::string,8> roster{};
     std::array<bool,8> ready{};
     bool standings=false;
+    bool characterSelect=false;
+    bool modeSelect=false;
     std::vector<Label> details;
     std::array<unsigned,8> places{};
     int seat=-1;
@@ -81,15 +83,18 @@ struct WidgetEdit {
         replaceText(ram,at,text.c_str(),text.size()+1);
     }
 
-    void replaceText(unsigned char* ram,unsigned at,const char16_t* text,size_t units) {
+    void redirect(unsigned char* ram,unsigned at,unsigned address) {
         auto* w=ram+at;
         widget=at;
         std::memcpy(original.data(),w+0x10,original.size());
         std::memcpy(&pointer,w+0x8c,4);
         std::memcpy(&scale,w+0x9c,4);
-        const unsigned scratch=at+0x10;
-        std::memcpy(w+0x10,text,units*sizeof(char16_t));
-        std::memcpy(w+0x8c,&scratch,4);
+        std::memcpy(w+0x8c,&address,4);
+    }
+
+    void replaceText(unsigned char* ram,unsigned at,const char16_t* text,size_t units) {
+        redirect(ram,at,at+0x10);
+        std::memcpy(ram+at+0x10,text,units*sizeof(char16_t));
     }
 
     bool label(unsigned char* ram,unsigned at,const Label& line,bool board=false) {

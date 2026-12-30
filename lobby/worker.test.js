@@ -28,8 +28,8 @@ if (process.env.CTTR_LOBBY_TEST) {
   });
 }
 
-async function connect(route, code, racing=true, name, flags=false) {
-  const url = new URL((name === undefined ? "/v1/" : "/v2/") + route, await runtime.ready);
+async function connect(route, code, racing=true, name, flags=false, modes=false) {
+  const url = new URL((modes ? "/v3/" : name === undefined ? "/v1/" : "/v2/") + route, await runtime.ready);
   url.protocol = "ws:";
   const headers = code === undefined ? {} : { "X-CTTR-Code": code };
   if (name !== undefined) headers["X-CTTR-Name"]=name;
@@ -59,6 +59,55 @@ async function connect(route, code, racing=true, name, flags=false) {
     read: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => { receive = resolve; })
   };
 }
+
+test("v3 modes are host-only, revision-bound, locked during play and retained after stop", {timeout:10000}, async () => {
+  const open=(code,name)=>connect(code?"join":"host",code,true,name,true,true);
+  const host=await open(undefined,"HOST");
+  const initial=await host.read();
+  const code=initial.split(" ")[1];
+  assert.equal(initial,`GRID ${code} 0 0:0 000HOST:NL - - - - - - -`);
+  assert.equal(await connect("join",code,true,"OLD"),404);
+  host.socket.send("MODE 1");
+  assert.equal(await host.read(),`GRID ${code} 0 1:1 000HOST:NL - - - - - - -`);
+  const guest=await open(code,"SAM");
+  const both=[host,guest];
+  async function check(mode,rev,h=0,g=0) {
+    for (const [i,p] of both.entries())
+      assert.equal(await p.read(),`GRID ${code} ${i} ${mode}:${rev} ${h}00HOST:NL ${g}10SAM:NL - - - - - -`);
+  }
+  await check(1,1);
+  guest.socket.send("MODE 3");
+  guest.socket.send("READY 1 1");
+  await check(1,1,0,1);
+  host.socket.send("READY 1 1");
+  await check(1,1,1,1);
+  host.socket.send("MODE 2");
+  await check(2,2);
+  guest.socket.send("READY 1 1");
+  await check(2,2);
+  host.socket.send("MODE 3");
+  await check(3,3);
+  host.socket.send("READY 1 3");
+  await check(3,3,1);
+  guest.socket.send("READY 1 3");
+  await check(3,3,1,1);
+  host.socket.send("START");
+  const play=await host.read();
+  assert.match(play,/^PLAY [a-f0-9]{8}$/);
+  assert.equal(await guest.read(),play);
+  host.socket.send("MODE 0");
+  host.socket.send("PING");
+  await check(3,3,1,1);
+  host.socket.send("STOP "+play.slice(5));
+  for (const p of both) assert.equal(await p.read(),"STOP "+play.slice(5));
+  await check(3,3);
+  host.socket.send("MODE 0");
+  await check(0,4);
+  const closed=once(guest.socket,"close");
+  guest.socket.send("MODE 4");
+  assert.equal((await closed)[0],1008);
+  host.socket.close();
+});
 
 test("host sees its own country immediately and both players see both flags after joining", {timeout: 10000}, async () => {
   const host=await connect("host",undefined,true,"RACER",true);

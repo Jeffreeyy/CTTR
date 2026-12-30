@@ -180,6 +180,19 @@ struct Draw {
         // The scene still owns the prompt's visibility, shadow and animation.
         if (interactive && n<saved.size()) {
             const std::u16string_view text(saved.data(),n);
+            if ((board::visible.characterSelect || board::visible.modeSelect) && text==u"Multiplayer" &&
+                word(widget+8)==0x32ecc114 && word(widget+12)==0x86272f7f) {
+                // Borrow the native title for this draw. The tilted
+                // heading still needs its active transform, including on exit.
+                const unsigned donor=board::visible.modeSelect?0xecc380:0xebd610;
+                const unsigned label=word(donor+0x8c);
+                const std::u16string_view title=board::visible.modeSelect?u"Multiplayer Setup":u"Character Select";
+                const auto size=(title.size()+1)*sizeof(char16_t);
+                if (word(donor)==0x574de0 && word(donor+8)==0xdebb0f26 &&
+                    label>=0x700000 && label<=0x2000000-size &&
+                    !std::memcmp(ram+label,title.data(),size)) edit.redirect(ram,widget,label);
+                return;
+            }
             if (board::enabled && (word(widget+0x6c)&255)==4) {
                 const auto row=board::observe(word(widget+8),word(widget+12),text,word(widget+0x50));
                 if (rows.begin(ram,widget,row,edit)) return;

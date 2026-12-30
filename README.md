@@ -22,7 +22,11 @@ Windows requires an x64 CPU with SSE4.1. The default renderer uses Direct3D 12. 
 
 **F3** releases the pointer. **F5** makes a quick save and **F8** loads the newest one. Direct Windows launches use `%APPDATA%\CTTR\Player`. The source launcher uses `local/player-profile/`. Back up your profile before updating.
 
-For online or LAN racing, use the same Windows release on all PCs. Open **Multiplayer → Online / LAN** from the main menu or **Pause → Multiplayer** during play. Set your nickname, host or join with an eight-digit room code, then preview your driver and car before choosing **Ready up**. Two to eight players can race together. See [multiplayer](docs/MULTIPLAYER.md) for country flags, controls and custom servers.
+## The Multiplayer Update
+
+Play online or over LAN with two to eight people using the same Windows release on every PC. Open **Multiplayer → Online / LAN** from the main menu or **Pause → Multiplayer** during play. Set your nickname and host or join with an eight-digit room code.
+
+Only the host can choose **Race**, **Grand Prix**, **Battle Arena** or **Stunt Arena** under **Game mode**. Open your driver and car row for **Character Select**, confirm your picks and select **Ready up**. Changing the mode clears everyone's ready marks and keeps their picks. After the match, ready up again for a rematch in the same room. See [multiplayer](docs/MULTIPLAYER.md) for rules, controls and custom servers.
 
 ## Build a release
 

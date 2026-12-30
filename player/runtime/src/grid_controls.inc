@@ -4,13 +4,15 @@
 struct GridControls {
     bool active=false;
     unsigned tick=0,count=0;
+    // Stunt has no AI entrants. Other modes fill the eight racer records.
+    unsigned fieldSize=online::capacity;
     online::Pads pads{};
     online::GridPose::Clashes events{};
     bool replay=false;
     bool wrecked[online::capacity]{};
     void syncWrecks(const online::GridPose& pose) {
         const auto ro=read(0x50d8f0);
-        for (unsigned i=0;i<online::capacity;++i) {
+        for (unsigned i=0;i<fieldSize;++i) {
             const bool was=wrecked[i];
             wrecked[i]=pose.present && (pose.clashes[i]&32);
             if (!was || wrecked[i]) continue;
@@ -29,7 +31,7 @@ struct GridControls {
     unsigned index(unsigned racer) const {
         auto ro=read(0x50d8f0);
         if (ro && ro<=0x1fffe00 && racer && read(racer)==0x53ad10) {
-            for (unsigned i=0;i<online::capacity;++i)
+            for (unsigned i=0;i<fieldSize;++i)
                 if (read(ro+0x10+i*4)==racer) return i;
         }
         return online::capacity;
@@ -78,17 +80,18 @@ struct GridControls {
             put(0x8c,i==0 || i==second); put(0x90,i); put(0x94,i==second);
         }
         count=race.count;
+        fieldSize=race.mode==online::Mode::stunt?count:online::capacity;
         active=gridLive=true;
         return true;
     }
     bool transform(online::GridPose& pose,bool host) const {
         const auto ro=read(0x50d8f0);
-        if (!ro || ro>0x1fffe00 || read(ro+0x190)!=online::capacity) return false;
+        if (!ro || ro>0x1fffe00 || read(ro+0x190)!=fieldSize) return false;
         if (!host && !pose.present) return false;
         struct Vehicle { unsigned model,body; };
         Vehicle vehicles[online::capacity]{};
         auto valid=[](unsigned p){return p>=0x600000 && p<=0x1fffe00 && !(p&3);};
-        for (unsigned i=0;i<online::capacity;++i) {
+        for (unsigned i=0;i<fieldSize;++i) {
             const unsigned r=read(ro+0x10+4*i);
             const auto car=read(r+0x1c);
             if (!valid(r) || read(r)!=0x53ad10 || !valid(car) || read(car)!=0x53e030) return false;
@@ -102,7 +105,7 @@ struct GridControls {
         }
         // Correct both the transform used by the renderer and the rigid
         // body used by the next collision step. The fourth column is padding.
-        for (unsigned i=0;i<online::capacity;++i) {
+        for (unsigned i=0;i<fieldSize;++i) {
             const auto [model,body]=vehicles[i];
             auto* data=pose.values.data()+online::GridPose::stride*i;
             if (host) {
@@ -135,14 +138,33 @@ struct GridControls {
                 std::memcpy(g_ram+body+0x44,data+24,24);
             }
         }
-        if (host) pose.present=pose.valid();
+        if (host) {
+            // Keep the fixed datagram size and the same matrix validation
+            // for every mode. Unused Stunt slots carry identity transforms.
+            for (unsigned i=fieldSize;i<online::capacity;++i)
+                for (auto k:{0,4,8,12,16,20})
+                    pose.values[i*online::GridPose::stride+k]=std::bit_cast<unsigned>(1.f);
+            pose.present=pose.valid();
+        }
         return pose.present;
     }
     // US RaceData holds the same rank and lap count that drive the HUD.
     // The local cameras may be at different points in an impact animation.
     // Only the host commits places, including ties for a shared finish.
     unsigned ranks=0, completeTicks=0;
+    std::array<unsigned,online::capacity> lapMask{};
+    unsigned cupClock=0;
+    bool unloaded=false;
     bool checkFinish(online::Race& game) {
+        if (game.mode==online::Mode::stunt || game.mode==online::Mode::battle) {
+            if (!ranks) ranks=online::arenaPlaces(game.mode,count,[this](unsigned p){return read(p);});
+            if (ranks) online::setup.finished=count;
+            if (game.host && ranks && ++completeTicks==60) {
+                game.publishFinish(ranks);
+                return finishRace(game);
+            }
+            return false;
+        }
         const auto ro=read(0x50d8f0);
         unsigned done=0;
         for (unsigned i=0;i<count;++i) {
@@ -154,13 +176,19 @@ struct GridControls {
                 const auto laps=read(stats+0x3c);
                 const auto progress=read(stats+0x40);
                 const auto place=progress&255u;
-                if (!laps || ((progress>>8)&255)<laps || !place || place>online::capacity) continue;
+                const auto completed=(progress>>8)&255;
+                if (game.mode==online::Mode::grandPrix && completed<32) lapMask[i]|=1u<<completed;
+                if (!laps || completed<laps || !place || place>online::capacity) continue;
                 ranks|=place<<(4*i);
                 std::fprintf(stderr,"[finish] seat %u place %u at tick %u\n",i+1,place,tick);
             }
             ++done;
         }
         online::setup.finished=done;
+        if (game.mode==online::Mode::grandPrix) {
+            if (done==count) ++completeTicks;
+            return false;
+        }
         // Leave the final driver time to see their finish animation.
         if (game.host && done==count && ++completeTicks==60) {
             game.publishFinish(ranks);
@@ -171,9 +199,9 @@ struct GridControls {
     unsigned previous=0;
     unsigned check() const {
         const auto ro=read(0x50d8f0);
-        if (!ro || ro>0x1fffe00 || read(ro+0x190)!=8) return 0;
-        unsigned hash=8, cars[online::capacity]{};
-        for (unsigned i=0;i<8;i++) {
+        if (!ro || ro>0x1fffe00 || read(ro+0x190)!=fieldSize) return 0;
+        unsigned hash=fieldSize, cars[online::capacity]{};
+        for (unsigned i=0;i<fieldSize;i++) {
             const unsigned r=read(ro+0x10+4*i);
             if (read(r)!=0x53ad10) return 0;
             const auto car=read(r+0x1c);
@@ -209,6 +237,51 @@ struct GridControls {
     }
 };
 GridControls grid;
+
+// Each machine runs the original per-player results and overall payouts.
+// The two local ports can take different numbers of fields to get through
+// these screens. Stop at the next complete grid before exchanging input.
+void cupPads(online::Race& game,PadSample* pads) {
+    if (!grid.cupClock) return;
+    if (++grid.cupClock>7200) { game.end(online::Race::timeout); return; }
+    const auto ro=grid.read(0x50d8f0);
+    if (grid.read(ro+0x190)==0) grid.unloaded=true;
+    if (grid.unloaded) return;
+    const unsigned leg=online::setup.leg;
+    if (game.roundsPosted.load()<leg) {
+        auto& event=game.cup[leg-1];
+        if (online::cupPlaces(game.count,[](unsigned p){return grid.read(p);},&event)) {
+            event.places=grid.ranks;
+            event.lapMask=grid.lapMask;
+            using namespace std::chrono_literals;
+            const auto deadline=std::chrono::steady_clock::now()+120s;
+            auto wait=[&](auto ready) {
+                while (!ready()) {
+                    if (game.reason || halted()) return false;
+                    if (std::chrono::steady_clock::now()>=deadline) {
+                        game.end(online::Race::timeout);
+                        return false;
+                    }
+                    std::this_thread::sleep_for(1ms);
+                }
+                return true;
+            };
+            if (!online::synchronizeCup(game,leg,event,wait,[](unsigned address,unsigned amount) {
+                    std::memcpy(g_ram+address,&amount,sizeof amount);
+                })) {
+                game.end(online::Race::mismatch);
+                return;
+            }
+            game.roundsPosted.store(leg);
+            if (leg==game.cup.size() && game.host) {
+                game.publishFinish(event.ranks(game.count));
+                finishRace(game);
+            }
+        }
+    }
+    if (leg==game.cup.size() && game.roundsPosted.load()==leg) return;
+    if (grid.cupClock%90<6) pads[0].buttons=pads[1].buttons=1u<<14;
+}
 } // anonymous namespace
 
 // The same hit can disable a car at slightly different times in different
@@ -330,6 +403,16 @@ void gridTick(unsigned list,unsigned caller) {
     }
     if (!grid.read(list)) { gridStep=0; return; }
     gridStep=33333;
+    if (grid.cupClock) {
+        if (!grid.unloaded || online::setup.leg==3 || !grid.check()) return;
+        ++online::setup.leg;
+        grid.lapMask={};
+        grid.tick=grid.previous=grid.ranks=grid.completeTicks=grid.cupClock=online::setup.finished=0;
+        grid.unloaded=grid.replay=false;
+        grid.events={};
+        std::fill_n(grid.wrecked,online::capacity,false);
+        std::fprintf(stderr,"[grid] Grand Prix leg %u\n",online::setup.leg);
+    }
     // Different views can take different numbers of updates to load.
     // Wait for a complete native grid before advancing the race clock.
     if (!grid.tick && !grid.check()) return;
@@ -341,7 +424,16 @@ void gridTick(unsigned list,unsigned caller) {
         pose.clashes=grid.events;
         grid.transform(pose,true);
     }
-    if (!exchange(game,grid.pads,grid.previous,true)) return;
+    const bool cupBreak=game.host && game.mode==online::Mode::grandPrix && !grid.previous && grid.completeTicks>=60;
+    const bool loading=online::setup.leg>1 && grid.tick<=online::Race::delay+1;
+    if (!exchange(game,grid.pads,grid.previous,true,cupBreak,loading)) return;
+    if (game.betweenTracks(n)) {
+        grid.cupClock=1;
+        grid.pads={};
+        grid.replay=false;
+        online::setup.finished=game.count;
+        return;
+    }
     if (!game.host && pose.present && !grid.transform(pose,false)) {
         game.end(online::Race::mismatch);
         halt("Race grid changed");

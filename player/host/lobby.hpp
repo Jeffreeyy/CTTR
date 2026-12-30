@@ -68,6 +68,8 @@ struct Status {
     std::string code,error,match,nickname;
     unsigned slot=capacity;
     bool host=false;
+    Mode mode=Mode::race;
+    unsigned modeRevision=0;
     std::array<Member,capacity> members{};
     unsigned size() const {
         return unsigned(std::count_if(members.begin(),members.end(),[](auto& p){return bool(p);}));
@@ -82,10 +84,19 @@ struct Status {
         return size()>1 && std::all_of(members.begin(),members.end(),[](auto& p){ return !p || p.ready; });
     }
     bool canStart() const { return host && phase==Phase::room && allReady() && match.empty(); }
+    bool canChooseMode() const { return host && slot==0 && phase==Phase::room && match.empty(); }
+    bool changeMode(Mode next) {
+        if (!canChooseMode() || !validMode(next) || mode==next) return false;
+        mode=next;
+        ++modeRevision;
+        reset();
+        return true;
+    }
     void reset() { match.clear();for (auto& m:members) m.ready=false; }
     bool operator==(const Status&) const = default;
     std::string snapshot(unsigned to) const {
         std::string result="GRID "+code+" "+char('0'+to);
+        result+=" "+std::to_string(unsigned(mode))+":"+std::to_string(modeRevision);
         for (auto& m:members) {
             result+=' ';
             if (!m) { result+='-'; continue; }
@@ -109,6 +120,14 @@ inline bool update(Status& state,std::string_view message) {
     next.slot=slot;
     next.code=message.substr(5,8);
     message.remove_prefix(16);
+    const auto space=message.find(' ');
+    if (space==message.npos || space<3 || message[0]<'0' || message[0]>'3' || message[1]!=':') return false;
+    next.mode=Mode(message[0]-'0');
+    const auto rev=std::from_chars(message.data()+2,message.data()+space,next.modeRevision);
+    if (rev.ec!=std::errc{} || rev.ptr!=message.data()+space || next.modeRevision<state.modeRevision ||
+        (state.slot<capacity && next.modeRevision==state.modeRevision && next.mode!=state.mode) ||
+        (!state.match.empty() && next.modeRevision!=state.modeRevision)) return false;
+    message.remove_prefix(space+1);
     for (unsigned i=0;i<capacity;++i) {
         const auto end=message.find(' ');
         if ((end==message.npos)!=(i==capacity-1)) return false;
@@ -139,7 +158,8 @@ class Client {
 public:
     ~Client();
     void connect(std::string endpoint,std::string code={},std::string nickname={});
-    void pick(int driverStep,int carStep);
+    void pick(unsigned driver,unsigned car);
+    void chooseMode(Mode mode);
     void leave();
     void toggle();
     void start();
@@ -153,9 +173,10 @@ private:
     std::condition_variable changed_;
     Status state_;
     std::string endpoint_;
-    unsigned generation_=0;
+    unsigned generation_=0,toggleRevision_=0;
     bool stop_=false, toggle_=false, start_=false;
     int pick_=-1;
+    int mode_=-1;
     std::shared_ptr<Race> race_;
     void resetRace();
     std::thread worker_;

@@ -16,10 +16,8 @@ inline bool openRaceCatalog(unsigned char* ram) {
     };
     if (!named(0,0x555558,"adventure1") || !named(24,0x555658,"speed_fast") ||
         !named(27,0x555688,"crashtripod") || !named(50,0x5557b8,"vcsteamer")) return false;
-    for (unsigned i=0;i<51;++i) {
-        const bool circuit=(i<18 && i%5<3) || (i>=19 && i<=21);
-        if (circuit || i>=24) entry(i)[4]=0;
-    }
+    // Entries 0..23 include the five cups and the arenas as well as circuits.
+    for (unsigned i=0;i<51;++i) entry(i)[4]=0;
     return true;
 }
 
@@ -35,6 +33,7 @@ struct RaceSetup {
     bool committed=false;
     std::u16string preparingGrid,finishHint;
     unsigned finished=0;
+    unsigned leg=1;
 
     void enter(Page next) {
         if (page==next) return;
@@ -50,18 +49,26 @@ struct RaceSetup {
         if (committed && (text==u"CONTINUE" || text==u"Continue" ||
                           text.ends_with(u" CONTINUE") || text.ends_with(u" Continue"))) {
             if (!game) return nullptr;
-            if (finished==game->count) return u"FINAL STANDINGS...";
+            if (game->mode==Mode::stunt || game->mode==Mode::battle) return u"FINAL STANDINGS...";
+            if (finished==game->count)
+                return game->mode==Mode::grandPrix && leg<3?u"NEXT TRACK...":u"FINAL STANDINGS...";
             finishHint=u"FINISHED  0 / 0";
             finishHint[10]=char16_t('0'+finished);
             finishHint[14]=char16_t('0'+game->count);
             return finishHint.c_str();
         }
+        if (widget==0xeb9630 && text==u"Grand Prix") {
+            enter(track);
+            return u"Host - Cup";
+        }
         if (widget==0xebc0d0 && text==u"Level Selection") {
             enter(track);
-            return u"Host - Track";
+            return game && game->mode!=Mode::race?u"Host - Arena":u"Host - Track";
         }
         if (widget==0xed5e80 && text==u"Level Options") {
             enter(options);
+            if (game && game->mode==Mode::battle) return u"Host - Battle";
+            if (game && game->mode==Mode::stunt) return u"Host - Time";
             return u"Host - Laps";
         }
         if (id==0x8dca9fbf && text==u"Difficulty Selection") {

@@ -54,6 +54,89 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
     selected_=std::clamp(selected_,0,count()-1);
     sheet.section=static_cast<int>(page_);
     sheet.item=selected_;
+    if (choosing_mode()) {
+        entry_count_=page_size_=1;
+        sheet.selected=0;
+        sheet.item=int(draftMode);
+        sheet.modeSelect=on_board();
+        if (!on_board()) sheet.text[Sheet::title]="GAME MODE";
+        const SelectorLayout layout(on_board());
+        const float scale=layout.width/.75f;
+        auto label=[&](std::string value,int x,int y,float size,unsigned color) {
+            sheet.details.push_back({std::move(value),layout.x(x),
+                layout.y(y)+(on_board()?cttr::pause::boardOffset:0.f)-size*scale*.015625f,size*scale,color});
+        };
+        const bool art=icons && v.modePanel;
+        if (art) {
+            (*icons)[g::rightStick].panel=v.modePanel;
+            label("\xb7",256,256,10.f,0xffffffffu);
+        }
+        for (int i=0;i<4;++i) {
+            std::string text=cttr::online::modeNames[i];
+            for (auto& ch:text) if (ch>='a' && ch<='z') ch-=32;
+            const bool focus=i==sheet.item;
+            label(text,136+240*(i%2),(art?238:204)+148*(i/2),focus?1.06f:.9f,
+                  focus?0xffffcc00u:sheet.contrast?0xffffffffu:0xffaa70aau);
+        }
+        return sheet;
+    }
+    if (in_garage()) {
+        entry_count_=page_size_=1;
+        choice.illustrated=v.preview && icons;
+        sheet.characterSelect=on_board() && choice.illustrated;
+        sheet.selected=0;
+        sheet.item=choice.cars?8+choice.car:choice.driver;
+        const auto& room=v.lobby;
+        const auto& me=room.members[room.slot];
+        auto driverName=[](unsigned index) {
+            std::string name(cttr::online::drivers[index]);
+            for (auto& ch:name) if (ch>='a' && ch<='z') ch-=32;
+            return name;
+        };
+        const auto driver=driverName(choice.driver);
+        const auto car=std::to_string(choice.car+1);
+        if (!choice.illustrated) {
+            sheet.text[Sheet::title]=choice.cars?"CAR SELECT":"CHARACTER SELECT";
+            sheet.selected=2;
+            sheet.text[2]=choice.locked?"MARK NOT READY":"< "+(choice.cars?"CAR "+car+" / 3":driver)+" >";
+            sheet.text[4]=choice.cars?driver:me.name;
+            if (!choice.locked) sheet.text[5]="LEFT / RIGHT TO CHOOSE";
+            return sheet;
+        }
+
+        if (!on_board()) sheet.text[Sheet::title]="CHARACTER SELECT";
+        namespace online=cttr::online;
+        constexpr unsigned orange=0xffff7200u,gold=0xffffcc00u,white=0xffffffffu;
+        const SelectorLayout layout(on_board());
+        auto label=[&](std::string value,float x,float y,float size,unsigned color) {
+            size*=layout.width/.75f;
+            sheet.details.push_back({std::move(value),layout.x(x),
+                layout.y(y)+(on_board()?cttr::pause::boardOffset:0.f)-size*.015625f,size,color});
+        };
+        (*icons)[g::rightStick].panel=v.preview.panel;
+        (*icons)[g::square].preview=v.preview.model;
+        label("\xb7",256,256,10.f,white);
+        if (choice.cars) label("\xbc",128,292,3.85f,white);
+        else label("\xbc",71,304,3.1f,white);
+        const auto seat=std::to_string(room.slot+1);
+        label(seat,14+64*choice.driver,136,.58f,gold);
+        label(driver,128,209,std::min(1.13f,7.6f/driver.size()),orange);
+        if (choice.cars) {
+            label(seat,128,374,.73f,gold);
+            label("CAR "+car+" / 3",196,372,.59f,white);
+        }
+        label(choice.locked?"MARK NOT READY":me.name,128,403,choice.locked?.66f:.78f,gold);
+        // Online rooms can have seven opponents. Keep their confirmed
+        // choices in the other half without taking space from the model.
+        int row=0;
+        for (unsigned i=0;i<online::capacity;i++) {
+            const auto& m=room.members[i];
+            if (i==room.slot || !m) continue;
+            const auto text=m.name+" - "+driverName(m.driver)+" "+std::to_string(m.car+1);
+            label(text,384,211+30*row++,std::min(.67f,12.f/text.size()),m.ready?0xff96eb83u:white);
+        }
+        return sheet;
+    }
     if (showing_results() && v.lobby.phase==cttr::online::Phase::room) {
         // Use the same tilting board and the two native roster columns.
         // On the in-game pause menu each pair shares one text widget.
@@ -178,11 +261,13 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
                     if (i<4) sheet.text[i]=label;
                     else sheet.text[i-4]+="     "+label;
                 }
-                if (icons) detailedRoster(sheet,*icons,room,showPicks,on_board());
+                detailedRoster(sheet,icons,room,showPicks,on_board());
                 heading=showPicks?"DRIVERS AND CARS":("ROOM "+cttr::online::grouped(room.code)+"   "+std::to_string(room.size())+"/8");
                 if (!v.lobbyNote.empty()) heading=v.lobbyNote;
                 for (int i=0;i<(showPicks?2:3);i++) line(i+4,i,rows_[i].label);
                 if (showPicks) sheet.text[4]+=" - "+cttr::online::grouped(room.code);
+                else if (room.canChooseMode()) line(3,3,rows_[3].label);
+                else sheet.text[3]=std::string("Game mode - ")+cttr::online::modeName(room.mode);
             } else {
                 sheet.text[1]="You - "+room.members[room.slot].name;
                 sheet.text[2]="F10 cancels for everyone";
@@ -190,37 +275,10 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
             }
         } else if (room.phase==cttr::online::Phase::offline) {
             sheet.text[4]=v.lan?"Same local network":v.configured?"Private room - 8 players":"Online unavailable";
-            sheet.text[5]=room.error.empty()?"Host chooses track":room.error;
+            sheet.text[5]=room.error.empty()?"Host chooses game mode":room.error;
         }
     }
     if (page_==Page::display && entries<6 && cttr::view().width) sheet.text[5]=subtitle_;
-    if (in_garage()) {
-        if (v.preview && icons) {
-            const auto& m=v.lobby.members[v.lobby.slot];
-            heading=on_board()?"":"DRIVER AND CAR";
-            slots_.fill(-1);
-            for (int i=0;i<3;i++) sheet.text[i].clear();
-            line(5,2,rows_[2].label);
-            if (selected_<2) sheet.selected=selected_;
-            const float y=on_board()?.433f:.403f;
-            sheet.details.push_back({"\xbc",-.13f,y,on_board()?3.7f:2.92f,0xffffffffu});
-            sheet.details.push_back({"\xb7",.132f,y,on_board()?3.95f:3.35f,0xffffffffu});
-            for (int i=0;i<2;++i) {
-                auto value=i?"CAR "+std::to_string(m.car+1)+" / 3":std::string(cttr::online::drivers[m.driver]);
-                for (auto& ch:value) if (ch>='a' && ch<='z') ch-=32;
-                const bool focus=i==selected_;
-                if (focus && !m.ready) value="< "+value+" >";
-                const float size=std::min(focus?.91f:.8f,8.5f/value.size());
-                sheet.details.push_back({value,i?.133f:-.133f,.323f,size,
-                    focus?0xffffcc00u:sheet.contrast?0xffffffffu:0xffc48abdu});
-            }
-            (*icons)[g::square].preview=v.preview.driver;
-            (*icons)[g::rightStick].preview=v.preview.car;
-        } else {
-            sheet.text[4]=v.lobby.ready()?"Mark not ready to edit":"Left / Right to choose";
-            sheet.text[5]="You - "+v.lobby.members[v.lobby.slot].name;
-        }
-    }
     if (!on_shortcuts() && !(on_lobby() && v.lobby.phase==cttr::online::Phase::room && v.lobby.match.empty())) {
         std::string action=capturing_?"Cancel":"Back";
         if (icons) {

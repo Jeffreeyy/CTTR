@@ -18,13 +18,13 @@ inline Cards cards;
 inline bool outlined=false;
 inline std::atomic<unsigned> revision{};
 inline std::atomic<bool> wide{};
-inline std::chrono::steady_clock::time_point turntableStart;
+inline std::chrono::steady_clock::time_point previewStart;
 inline void publish(Layout next,bool outline=false,const Cards* sheets=nullptr) {
     std::lock_guard lock(guard);
     if (next==current && outlined==outline && (!sheets || *sheets==cards)) return;
     if (sheets) cards=*sheets;
-    if (next[rightStick].preview!=current[rightStick].preview)
-        turntableStart=std::chrono::steady_clock::now();
+    if (next[square].preview!=current[square].preview)
+        previewStart=std::chrono::steady_clock::now();
     current=std::move(next);
     outlined=outline;
     wide=std::any_of(current.begin(),current.end(),[](const Icon& i){return i.group==Group::alternatives;});
@@ -131,7 +131,8 @@ struct Sprite {
 inline constexpr int textureWidth(int id) {
     if (id>=firstGuide) return 512;
     if (id>=firstCard) return tileWidth(id-firstCard);
-    return id==cross || id==circle || id==square || id==leftStick || id==rightStick ? 256 : Sprite::size;
+    if (id==rightStick) return garage::panelSize;
+    return id==cross || id==circle || id==square || id==leftStick ? 256 : Sprite::size;
 }
 inline constexpr int textureHeight(int id) {
     if (id>=firstGuide) return guideHeight(id-firstGuide)*2;
@@ -160,18 +161,22 @@ inline void update(Texture* texture,int button,unsigned& version) {
             icon.extra={cards.foot[circle]};
             icon.group=Group::sequence;
         } else icon=current[button];
-        start=turntableStart;
+        start=previewStart;
         outline=outlined;
         stamp=revision.load();
     }
+    if (icon.panel && button==rightStick) {
+        if (texture->Update(texture->GetRect(),icon.panel->data(),garage::panelSize*4)) version=stamp;
+        return;
+    }
     if (icon.preview) {
         using namespace std::chrono;
-        const auto ms=duration_cast<milliseconds>(steady_clock::now()-start).count();
-        const unsigned frame=unsigned(ms/40);
+        const auto seconds=duration<float>(steady_clock::now()-start).count();
+        const unsigned frame=unsigned(seconds*30);
         const unsigned key=0x80000000u|(stamp<<16)|(frame&65535u);
         if (key==version) return;
         const int size=textureWidth(button);
-        auto pixels=garage::render(*icon.preview,size,float(ms)*.001f);
+        auto pixels=garage::render(*icon.preview,size,seconds);
         if (texture->Update(texture->GetRect(),pixels.data(),size*4)) version=key;
         return;
     }

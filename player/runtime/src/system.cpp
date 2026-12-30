@@ -13,6 +13,7 @@
 #include "native/orbit.hpp"
 #include "player/host/race.hpp"
 #include "native/prompts.hpp"
+#include "native/arena_results.hpp"
 #include "iop/sio2.hpp"
 #include "iop/spu2.hpp"
 #include "ipu/ipu.hpp"

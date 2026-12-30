@@ -103,6 +103,22 @@ struct Input {
     unsigned check=0;
 };
 
+// The game child records native lap crossings and the results panel.
+// The parent reads a completed record only after roundsPosted advances.
+struct CupRound {
+    std::array<unsigned,capacity> awards{},bonuses{},totals{},lapMask{};
+    unsigned places=0;
+    unsigned ranks(unsigned players) const {
+        unsigned result=0;
+        for (unsigned i=0;i<players;++i) {
+            unsigned place=1;
+            for (auto score:totals) place+=score>totals[i];
+            result|=place<<(4*i);
+        }
+        return result;
+    }
+};
+
 // One producer and one consumer per direction. The lobby process relays
 // pad samples and validated host poses. The child owns the machine.
 struct Stream {
@@ -125,12 +141,38 @@ struct Race {
     GridPose poses[Stream::size]{};
     static constexpr unsigned packetSize=45, frameSize=packetSize+GridPose::digits;
     unsigned seat=0, count=2;
+    Mode mode=Mode::race;
     Pick racers[capacity]{};
     // The final sample is ordered with the inputs and keyed by match ID.
     // It has no pose, a reserved check and a tagged payload. The host
     // publishes one place per occupied seat. Guests echo that exact result
     // before the host releases the room. LAN repeats these like any sample.
     static constexpr unsigned finishTag=0x46534c54;
+    // An ordered host marker pauses the input clock during native cup
+    // results and loading. It replaces a sample with no scheduled check.
+    static constexpr Input cupBreak{0x4354545243555021ull,0x47504350};
+    bool betweenTracks(unsigned n) {
+        if (mode!=Mode::grandPrix || stream(0).count.load()<=n) return false;
+        const auto hostInput=stream(0).at(n);
+        return hostInput.pad==cupBreak.pad && hostInput.check==cupBreak.check;
+    }
+    // Each ordered result sample carries two pairs of 16-bit payouts.
+    // Four samples fit the existing receive window, including UDP retries.
+    static constexpr unsigned cupParts=capacity/2, payoutTag=0x47505000;
+    static_assert(cupParts<=delay+2);
+    static Input payoutPart(const CupRound& round,unsigned leg,unsigned part) {
+        const auto pair=[&](unsigned i) {
+            return std::uint64_t(round.awards[i])|(std::uint64_t(round.bonuses[i])<<16);
+        };
+        return {pair(2*part)|(pair(2*part+1)<<32),payoutTag+leg*cupParts+part};
+    }
+    bool payoutSample(unsigned n) {
+        if (mode!=Mode::grandPrix) return false;
+        const auto code=stream(0).at(n).check-payoutTag;
+        const auto offset=code%cupParts+1;
+        return code>=cupParts && code<(1+cup.size())*cupParts &&
+               n>=offset && betweenTracks(n-offset);
+    }
     static constexpr std::uint64_t finishPrefix=0x4354545200000000ull;
     std::atomic<unsigned> standings{}, acknowledgements{};
     static unsigned place(unsigned ranks,unsigned i) { return (ranks>>(4*i))&15u; }
@@ -163,15 +205,20 @@ struct Race {
     }
     bool gather(unsigned n,Pads& pads) {
         if (n>=available()) return false;
-        const auto check=local.at(n).check;
+        const bool intermission=betweenTracks(n);
+        const bool payout=payoutSample(n);
+        const auto check=intermission?0:local.at(n).check;
         for (unsigned i=0;i<count;++i) {
             const auto v=stream(i).at(n);
-            if (v.check!=check) { end(mismatch);return false; }
-            pads[i]=v.pad;
+            if (!i && intermission) { pads[i]=0; continue; }
+            if (v.check!=check || (payout && v.pad!=local.at(n).pad)) { end(mismatch);return false; }
+            pads[i]=payout?0:v.pad;
         }
         return true;
     }
     std::atomic<unsigned> frame{};
+    std::array<CupRound,3> cup{};
+    std::atomic<unsigned> roundsPosted{};
     unsigned parent=0;
     bool host=false;
     char name[64]{};
@@ -239,7 +286,7 @@ struct Race {
 inline std::shared_ptr<Race> game;
 // Keep a fixed lens while the native board runs on the shared menu clock.
 inline constexpr float raceAspect=16.f/9;
-// The first synchronized screen is Level Selection.
+// The first synchronized screen is the selected mode's level or cup browser.
 inline constexpr unsigned barrier=4380;
 inline bool preparing() { return game && game->frame.load()<barrier; }
 

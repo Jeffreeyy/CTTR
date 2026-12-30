@@ -10,6 +10,6 @@ The hardware renderer uses [PCSX2](https://github.com/PCSX2/pcsx2/tree/fd9d310cc
 
 On 2026-12-27 the macOS target added the compute rasterizer and WGSL shaders from the same upstream project. This path omits the experimental hardware benchmark. It uses [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1) with the MIT notice in runtime/src/gs/gpu/LICENSE-wgpu-MIT. SDL provides the Metal surface. The original software rasterizer remains available.
 
-Multiplayer uses Kenney Flag Pack 1.1 (CC0) for country icons. The player reads the driver meshes, poses and car models for lobby previews from the local disc at runtime. These assets stay in memory and are excluded from the package.
+Multiplayer uses Kenney Flag Pack 1.1 (CC0) for country icons. Game mode reads the four event icons from the player's disc. Character Select reads the portraits, equipment artwork, driver meshes, animation clips and car models from the same disc at runtime. These disc assets stay in memory and are excluded from the package.
 
 The generated executable for an accelerated build contains translated game code. Treat those builds, any recorded programs and the contents of the build directory as private. The installer does not include the disc image, extracted PS2 executable, track meshes, save files or quick states. No rights to the game or its assets are included.
