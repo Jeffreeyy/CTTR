@@ -2,7 +2,7 @@
 
 ## Get everyone into the same room
 
-Use the same updated Windows player on each PC with your own supported US disc. For best speed, [build the accelerated player locally](BUILDING.md). The interpreter is slower and a race waits for its slowest participant.
+Use the same updated Windows player on each PC with your own supported US disc. Use the [portable player](BUILDING.md#portable-windows-package) and finish offline setup before joining. The interpreter is slower and a race waits for its slowest participant.
 
 1. Open **Multiplayer → Online / LAN**. Use the wheel or D-pad, then click or press Enter. The original Split Screen mode is still available. You can also use **Pause → Settings → Multiplayer**.
 2. Select **Nickname** before hosting or joining. Type up to eight letters or digits and press Enter to save. Backspace removes a character and Delete clears the field. Names appear in uppercase. A blank name gets an automatic name. Each name must be unique in the room.
@@ -38,7 +38,16 @@ No server or account is needed. The host listens on UDP port 21191. Discovery us
 
 ### Online
 
-The Windows ZIP includes a preconfigured `lobby.txt`. Keep it beside `CTTR.exe`. Windows source builds use [the same relay](../lobby/lobby.txt) unless `local/lobby.txt` overrides it. To use your own relay, replace the single line with its public address, for example `wss://cttr-lobby.example.workers.dev`. All PCs must have the same address. Start the player again after changing the file. The environment variable `CTTR_LOBBY_URL` takes precedence. There are no player accounts or API keys. Only the server owner needs a Cloudflare account.
+The Windows player connects to `wss://cttr-lobby.cttr-lobby.workers.dev` by default. The address is [built into the executable](../player/host/start.cpp). No setup, player account or API key is required. Only the server owner needs a Cloudflare account. LAN play works independently of the relay.
+
+To use a custom relay, open PowerShell in the folder containing `CTTR.exe`. Replace the example address with your public server address and run both commands on each PC.
+
+```powershell
+$env:CTTR_LOBBY_URL = 'wss://cttr-lobby.example.workers.dev'
+./CTTR.exe
+```
+
+The override applies to players started from that PowerShell session. Close the player, run `Remove-Item Env:CTTR_LOBBY_URL` and launch it again to restore the default. Older `lobby.txt` files are ignored. If you previously used a custom address, copy it into the command above before rebuilding.
 
 ## Deploy an internet server once
 
@@ -54,7 +63,7 @@ Install Node.js 22.19 or later. Run these PowerShell commands from the repositor
 ./lobby/deploy.ps1
 ```
 
-Sign in to the intended account and check the account and Worker name before publishing. The final command creates or updates `cttr-lobby` at the account's [workers.dev address](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). It saves the public URL in `local/lobby.txt`, updates existing local Windows build folders and includes the file in future Windows installs and ZIPs. Give players the current interpreter build with `lobby.txt` or let them build their own copy. Keep your Wrangler credentials and accelerated builds private.
+Sign in to the intended account and check the account and Worker name before publishing. The final command creates or updates `cttr-lobby` at the account's [workers.dev address](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). It prints the PowerShell command to set `CTTR_LOBBY_URL`. Share that command with your players. Deployment leaves installed copies and future builds unchanged. Keep your Wrangler credentials and accelerated builds private.
 
 The Worker limits connection attempts to 30 per minute per source IP per Cloudflare location and caps each connection at 120 commands per ten seconds in the lobby and 450 messages per ten seconds during a race. At full speed an eight-player race uses about 43,200 Durable Object request units per hour for inputs alone, before heartbeats and room setup. These [edge limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) are approximate. Clients send a heartbeat every 15 seconds. The server checks for stale sockets whenever a room is accessed. After a network loss, allow about a minute for the seat to clear.
 
@@ -63,11 +72,11 @@ The Worker limits connection attempts to 30 per minute per source IP per Cloudfl
 Use `./build-player.ps1 -Generic -NoLaunch -Jobs 4` to build the interpreter and standalone checks. The following commands run the LAN protocol over loopback and the native Windows clients against a temporary local Worker. The tests need UDP 21191 and TCP 8787 free on loopback. No Cloudflare login is needed.
 
 ```powershell
-./local/desktop-generic/cttr_lobby.exe loopback
+./build/interpreter/cttr_lobby.exe loopback
 Push-Location lobby
 try {
     npm.cmd ci
-    $env:CTTR_LOBBY_TEST = (Resolve-Path ../local/desktop-generic/cttr_lobby.exe).Path
+    $env:CTTR_LOBBY_TEST = (Resolve-Path ../build/interpreter/cttr_lobby.exe).Path
     npm.cmd test
 } finally {
     Remove-Item Env:CTTR_LOBBY_TEST -ErrorAction SilentlyContinue
@@ -79,7 +88,7 @@ After deployment, the same standalone check accepts `wss://` followed by the dep
 
 ## Verify an eight-player race on one machine
 
-After an accelerated Windows build, run this from a fresh PowerShell window in the repository root. It opens eight hidden copies with temporary saves and individual cameras. The host chooses Deep Sea Driving. All eight players send separate inputs including steering, clash, weapon and swap commands. The test saves screenshots for each driver and checks for matching simulation state. It requires your own US disc. Change the player count to any number from 2 to 8.
+After running `./build-player.ps1 -Private`, run this from a fresh PowerShell window in the repository root. It opens eight hidden copies with temporary saves and individual cameras. The host chooses Deep Sea Driving. All eight players send separate inputs including steering, clash, weapon and swap commands. The test saves screenshots for each driver and checks for matching simulation state. It requires your own US disc. Change the player count to any number from 2 to 8.
 
 ```powershell
 $env:PS2_WINDOW_HIDDEN = '1'
@@ -87,7 +96,7 @@ $env:PS2_PAD_NO_HARDWARE = '1'
 $env:SDL_AUDIODRIVER = 'dummy'
 $env:CTTR_VIEW = '960x540'
 $env:PS2_SCALE = '2'
-./local/desktop-win/cttr_lobby.exe loopback ./local/desktop-win/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./local/online-test/grid --players=8
+./build/private/cttr_lobby.exe loopback ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/grid --players=8
 ```
 
 Replace `loopback` with the server's public `wss://` address to test the live relay. To check a different Windows build on the guest side, insert its `CTTR.exe` path before the flags. Use `--wide-guest` to test an ultrawide guest at 1280×540 with 80% HUD size against the 960×540 host. Add `--full` for a longer timed drive or `--finish` to test finishing, agreeing on results, returning to the same room and starting another match. The test stops after 60,000 fields or one hour if a scripted driver gets stuck. A run with eight accelerated players on one PC can take about half an hour. Live races have no finish deadline. Close the test shell afterwards to discard the hidden-window and muted-audio settings.

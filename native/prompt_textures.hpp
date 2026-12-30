@@ -120,7 +120,7 @@ void widen(int button,unsigned vertices,X x) {
 struct Sprite {
     static constexpr int size=128;
     std::vector<std::uint32_t> pixels;
-    explicit Sprite(const Icon& icon,bool outline=false,int resolution=size);
+    explicit Sprite(const Icon& icon,bool outline=false,int resolution=size,int slot=-1);
 };
 // Native settings can use these five slots for multiple keys at once.
 // Give the label between them enough texels when the quad is widened.
@@ -158,7 +158,7 @@ inline void update(Texture* texture,int button,unsigned& version) {
         outline=outlined;
         stamp=revision.load();
     }
-    const Sprite glyph(icon,outline,textureWidth(button));
+    const Sprite glyph(icon,outline,textureWidth(button),button);
     if (texture->Update(texture->GetRect(),glyph.pixels.data(),textureWidth(button)*4)) version=stamp;
 }
 }

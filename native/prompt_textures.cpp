@@ -92,7 +92,7 @@ struct Tile {
 };
 }
 
-Sprite::Sprite(const Icon& icon,bool outline,int resolution):pixels(resolution*resolution) {
+Sprite::Sprite(const Icon& icon,bool outline,int resolution,int slot):pixels(resolution*resolution) {
     const float width=span(icon);
     auto place=[&](const Tile& tile,float cx,float cy,float zoom) {
         for (int y=0;y<resolution;y++) for (int x=0;x<resolution;x++) {
@@ -103,7 +103,11 @@ Sprite::Sprite(const Icon& icon,bool outline,int resolution):pixels(resolution*r
             if (pixel) pixels[(resolution-1-y)*resolution+x]=pixel;
         }
     };
-    if (icon.group==Group::directions && icon.extra.size()==3) {
+    if (slot==select && icon.extra.empty()) {
+        // Disable uses a 64-pixel Select graphic beside 32-pixel buttons.
+        // Keep its replacement at text size, aligned to the adjacent label.
+        place(Tile(icon,outline),.64f,.39f,.5f);
+    } else if (icon.group==Group::directions && icon.extra.size()==3) {
         place(Tile(icon,outline),.5f,.30f,.39f);
         for (int i=0;i<3;i++) place(Tile(icon.extra[i],outline),.18f+.32f*i,.65f,.39f);
     } else if (icon.group==Group::steering && icon.extra.size()==1) {

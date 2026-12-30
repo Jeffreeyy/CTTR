@@ -983,6 +983,8 @@ void poll_port(int port) {
     }
     if (!port && pad && g_pc.direct(g_keys) && (rx!=128 || ry!=128 || (pressed&kR3)))
         cttr::input::orbit.release();
+    if (!port && cttr::input::gunnerActive.load())
+        cttr::input::turretMouse.stick(lx,ly);
     static std::uint64_t last[4] = {~0ull, ~0ull, ~0ull, ~0ull};
     const std::uint64_t state = pressed | (static_cast<std::uint64_t>(rx) << 16) | (static_cast<std::uint64_t>(ry) << 24) | (static_cast<std::uint64_t>(lx) << 32) |
                                 (static_cast<std::uint64_t>(ly) << 40) | (static_cast<std::uint64_t>(l2) << 48) | (static_cast<std::uint64_t>(r2) << 56);
@@ -2040,7 +2042,7 @@ void poll() {
             }
         }
         if (e.type == SDL_JOYDEVICEADDED && !SDL_IsGameController(e.jdevice.which))
-            std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/sound-pad.md: gamecontrollerdb.txt)\n",
+            std::fprintf(stderr, "[pad] %s is not used: SDL knows no button layout for it (docs/CONTROLS.md: gamecontrollerdb.txt)\n",
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
     window_stage("reading the controllers");

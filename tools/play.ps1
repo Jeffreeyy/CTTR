@@ -1,4 +1,6 @@
 param(
+    [switch]$Enhanced,
+    [switch]$Private,
     [switch]$Fps60,
     [switch]$VSync,
     [switch]$NoVSync,
@@ -34,6 +36,7 @@ param(
     [string]$GraphicsFile
 )
 $ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
 # A CMD launcher started from PowerShell 7 can inherit a module path that
 # omits the built-in Windows PowerShell modules. Use this host's own copies.
 if ($PSVersionTable.PSVersion.Major -eq 5) {
@@ -63,6 +66,10 @@ $effectFlags = @{
     Sharpen = 'CTTR_DETAIL'
     ColorGrade = 'CTTR_GRADE'
 }
+if ($Enhanced) {
+    if ($GraphicsFile) { throw 'Choose either -Enhanced or -GraphicsFile.' }
+    $GraphicsFile = "$root/native/gpu.psd1"
+}
 if ($GraphicsFile) {
     if ($Renderer -ne 'native') { throw '-GraphicsFile requires -Renderer native.' }
     $profileOptions = Import-PowerShellDataFile -LiteralPath $GraphicsFile
@@ -72,7 +79,7 @@ if ($GraphicsFile) {
     }
     # Bind through the same parameter validators. Explicit arguments win.
     foreach ($key in $PSBoundParameters.Keys) {
-        if ($key -ne 'GraphicsFile') { $profileOptions[$key] = $PSBoundParameters[$key] }
+        if ($key -notin 'GraphicsFile','Enhanced') { $profileOptions[$key] = $PSBoundParameters[$key] }
     }
     & $PSCommandPath @profileOptions
     return
@@ -94,6 +101,7 @@ if ($TexturePack) {
     }
 }
 if ($GpuLighting) { $WorldLighting = $true }
+if (!$Resolution -and $Renderer -eq 'native') { $Resolution = '3840x2160' }
 if ($Resolution) {
     $width,$height = [int[]]($Resolution -split 'x')
     if ($width -lt 240 -or $width -gt 8192 -or $height -lt 240 -or $height -gt 8192) { throw 'Each render dimension must be between 240 and 8192 pixels.' }
@@ -102,11 +110,11 @@ if ($Resolution) {
 }
 if ($ControllerFile) {
     $ControllerFile = (Resolve-Path -LiteralPath $ControllerFile -ErrorAction Stop).ProviderPath
-} elseif (Test-Path -LiteralPath "$PSScriptRoot/local/controllers.ini") {
-    $ControllerFile = "$PSScriptRoot/local/controllers.ini"
+} elseif (Test-Path -LiteralPath "$root/local/controllers.ini") {
+    $ControllerFile = "$root/local/controllers.ini"
 }
 if ($Iso) { $Iso = (Resolve-Path -LiteralPath $Iso -ErrorAction Stop).ProviderPath }
-Push-Location $PSScriptRoot
+Push-Location $root
 $settings = @('CTTR_VSYNC','CTTR_UNCAPPED','CTTR_CASTERS','CTTR_GEOMETRY','PS2_GS')
 $settings += 'CTTR_RENDER','CTTR_AF','CTTR_FXAA','CTTR_TRACE','CTTR_ADAPTER','PS2_GS_API','PS2_SCALE'
 $settings += 'CTTR_PACK','CTTR_DUMP','CTTR_VIEW','CTTR_HUD','CTTR_PROBE'
@@ -115,9 +123,9 @@ $settings += @('CTTR_PC_CONTROLS','CTTR_CONTROLLERS','PS2_MULTITAP','PS2_KEYS','
 $previous = @{}
 foreach ($name in $settings) { $previous[$name] = [Environment]::GetEnvironmentVariable($name) }
 try {
-    $runner = '.\local\CTTR-Windows\CTTR.exe'
+    $runner = if ($Private) { '.\out\private\CTTR.exe' } else { '.\out\CTTR\CTTR.exe' }
     if (!(Test-Path -LiteralPath $runner -PathType Leaf)) {
-        throw 'Build the standalone player with ./build-player.ps1 first. See docs/BUILDING.md.'
+        throw "Missing $runner. Run ./build-player.ps1 first and add -Private for a private build. See docs/BUILDING.md."
     }
     $disc = 'ISO/Crash Tag Team Racing (USA).iso'
     if ($Iso) { $disc = $Iso }
@@ -134,16 +142,16 @@ try {
     # Give the PC layouts their own writable location. Never rewrite a legacy binding file.
     $env:CTTR_PC_CONTROLS = $null
     if ($Controls -eq 'PC' -and (!$env:PS2_KEYS -or $PSBoundParameters.ContainsKey('Controls'))) {
-        $env:CTTR_PC_CONTROLS = "$PSScriptRoot/local/controls"
+        $env:CTTR_PC_CONTROLS = "$root/local/controls"
         New-Item -ItemType Directory -Force -Path $env:CTTR_PC_CONTROLS | Out-Null
     }
     if ($ControllerFile) { $env:CTTR_CONTROLLERS = $ControllerFile }
     if (!$Frames) {
-        $env:CTTR_PREFS = "$PSScriptRoot/local/preferences.txt"
+        $env:CTTR_PREFS = "$root/local/preferences.txt"
         $env:CTTR_HUD_EXPLICIT = [int]$PSBoundParameters.ContainsKey('HudPercent')
     }
     if ($FourPlayers) { $env:PS2_MULTITAP = '1' }
-    if (($SaveSlot -or $Controls -eq 'Legacy') -and !$env:PS2_KEYS) { $env:PS2_KEYS = "$PSScriptRoot/$data/keys.ini" }
+    if (($SaveSlot -or $Controls -eq 'Legacy') -and !$env:PS2_KEYS) { $env:PS2_KEYS = "$root/$data/keys.ini" }
     $env:CTTR_RENDER = '0'
     if ($Renderer -eq 'native') {
         $env:PS2_GS = 'pcsx2'
@@ -184,7 +192,7 @@ try {
     try {
         if ($PSVersionTable.PSVersion.Major -lt 7) { $ErrorActionPreference = 'Continue' }
         if ($SaveSlot) {
-            & python ./saves.py run $SaveSlot.ToLowerInvariant() -- $runner @options 2>&1 | ForEach-Object { "$_" }
+            & python -B ./tools/saves.py run $SaveSlot.ToLowerInvariant() -- $runner @options 2>&1 | ForEach-Object { "$_" }
         } else {
             & $runner @options 2>&1 | ForEach-Object { "$_" }
         }

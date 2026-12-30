@@ -10,7 +10,7 @@ import tempfile
 from unittest.mock import patch
 import zipfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 import saves as s
 
 
@@ -28,7 +28,7 @@ def rejects(error, callback, *args):
 
 
 def native_test(tmp, number, api):
-    player = s.ROOT / "local/CTTR-Windows/CTTR.exe"
+    player = s.ROOT / "out/CTTR/CTTR.exe"
     profile = tmp / api
     env = dict(PS2_GS="pcsx2", PS2_GS_API=api, CTTR_RENDER="1", CTTR_VIEW="640x448",
                PS2_SCALE="1", CTTR_GEOMETRY="0", PS2_NO_LOG_COPY="1", PS2_NO_BEEP="1")

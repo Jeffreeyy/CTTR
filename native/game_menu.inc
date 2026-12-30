@@ -164,7 +164,7 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
                 sheet.text[5]=v.lobbyNote;
             }
         } else if (room.phase==cttr::online::Phase::offline) {
-            sheet.text[4]=v.lan?"Same local network":v.configured?"Private room - 8 players":"Set server in lobby.txt";
+            sheet.text[4]=v.lan?"Same local network":v.configured?"Private room - 8 players":"Online unavailable";
             sheet.text[5]=room.error.empty()?"Host chooses track":room.error;
         }
     }

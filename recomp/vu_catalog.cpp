@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -30,7 +31,7 @@ void add(Image image, bool root) {
     if (vu::branch_in_delay_slot(code, mask, pc)) return;
     auto pcs = cttr::vectors::reachable(image.unit, code, pc);
     auto hash = cttr::vectors::identity(image.unit, code, pc, pcs);
-    if (!image.unit && image.key != hash) throw std::runtime_error("VU0 recording key mismatch");
+    if (!image.unit && root && image.key != hash) throw std::runtime_error("VU0 recording key mismatch");
     // A native loop cannot yield to the EE and resume at an interior PC.
     // Preserve the interpreter's register wait after rebuilding recordings.
     if (!image.unit)
@@ -48,8 +49,9 @@ uint32_t word(const Image &image, unsigned offset) {
     return v;
 }
 
-// The US executable uploads two contiguous pieces of VU1 code. Read the actual
-// upload bytes from the loadable segment, checking the overlay and MPG headers.
+// The ELF overlay table describes the two VU0 uploads. VU1 instead has a
+// resident prefix and interchangeable banks in .vutext. The offsets below
+// describe the verified US layout. All instructions come from the input ELF.
 void disc_programs(const fs::path &path) {
     Image elf;
     std::ifstream file(path, std::ios::binary);
@@ -63,7 +65,8 @@ void disc_programs(const fs::path &path) {
     auto table = word(elf, sh + 4 * 40 + 16);
     if (table + 24ull > size) throw std::runtime_error("invalid VU overlay table");
     Image image;
-    image.code.resize(16384);
+    image.unit = 0;
+    image.code.resize(4096);
     unsigned end = 0;
     for (unsigned i : {0, 1}) {
         auto source = word(elf, table + i * 12 + 4);
@@ -77,18 +80,47 @@ void disc_programs(const fs::path &path) {
         std::memcpy(image.code.data() + dest, elf.code.data() + offset, bytes);
         end += bytes;
     }
-    // Routine heads follow the delay slot of an end, unconditional branch or return.
-    for (unsigned pc = 0; pc < end; pc += 8) {
-        if (pc) {
-            if (pc < 16) continue;
-            auto hi = word(image, pc - 12), op = word(image, pc - 16) >> 25;
-            if (!(hi & 0x40000000) && ((hi >> 31) || (op != 32 && op != 36))) continue;
-        }
-        if (!(word(image, pc) | word(image, pc + 4))) continue;
-        image.entry = pc;
-        image.order = pc + 1;
-        add(image, true);
+    for (unsigned entry : {0x260, 0x350, 0x448, 0x510}) {
+        image.entry = entry;
+        add(image, false);
     }
+    const auto section = sh + 2 * 40;
+    const auto start = word(elf, section + 16);
+    if (start != 0x405fc0 || word(elf, section + 20) != 0x87e0 || start + 0x87e0ull > size)
+        throw std::runtime_error("unexpected US .vutext layout");
+    const auto source = elf.code.data() + start;
+    constexpr unsigned resident = 0x2660;
+    image.unit = 1;
+    image.code.resize(16384);
+    // Include entry points called by the EE and VIF, including the shared
+    // routine at 0x730 whose branch destination depends on the active bank.
+    // The catalog pass below also finds indirect call continuations.
+    auto bank = [&](unsigned offset, unsigned bytes, std::initializer_list<unsigned> heads) {
+        // Smaller uploads retain the tail of the initial bank. A reachable
+        // branch into that tail contributes to the dispatch key.
+        std::memcpy(image.code.data(), source, 0x3c60);
+        std::memcpy(image.code.data() + resident, source + offset, bytes);
+        if (offset == 0x6930) {
+            // Repeated VU1 packet bodies contain live literals. The program
+            // identity ignores those lower words and generated code reads them.
+            for (unsigned pc = 0x2bd0; pc + 0xb0 <= image.code.size(); pc += 0xb0)
+                std::memcpy(image.code.data() + pc, source + 0x6ea0, 0xb0);
+        }
+        for (auto entry : heads) {
+            image.entry = entry;
+            add(image, true);
+        }
+    };
+    bank(0x2660, 0x1600, {0xb0,0xd8,0x230,0x270,0x2f0,0x328,0x370,0x510,0x680,0x730,0xa90,
+        0x10d8,0x10e8,0x11c0,0x1fa8,0x20c0,0x2108,0x2150,0x21f0,0x2588,0x2660,0x2970,
+        0x3440,0x38c8,0x38f0,0x3a60,0x3a80,0x3b40});
+    bank(0x3c60, 0xdd0, {0x27d8,0x2918,0x2c28,0x2ca8});
+    bank(0x4a30, 0x15a0, {0x2660,0x2768,0x2880,0x28a0,0x28b8,0x2928,0x2ac0,0x2bc0,
+        0x2e60,0x30a0,0x30b8,0x32f8,0x3420,0x34b0});
+    bank(0x5fd0, 0x420, {0x2660,0x2710});
+    bank(0x63f0, 0x250, {0x2660});
+    bank(0x6930, 0x570, {0x198,0x1d0,0x3e8,0x5c0,0x730,0xde8,0xdf8,0x10b0,0x2660,0x26a8,
+        0x26d0,0x28d0,0x28f0,0x2928,0x2948,0x2988,0x29b8,0x2a30,0x2a70,0x2a90,0x2ab8,0x2af0,0x2bd0});
 }
 
 // A VU0 routine starting with BAL can return locally when nothing else

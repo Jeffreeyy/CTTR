@@ -1,13 +1,4 @@
 install(FILES PLAY.txt DESTINATION .)
-if(WIN32)
-    # Use the project relay on fresh checkouts. A local deployment takes precedence.
-    set(lobby_endpoint "${ROOT}/lobby/lobby.txt")
-    if(EXISTS "${ROOT}/local/lobby.txt")
-        set(lobby_endpoint "${ROOT}/local/lobby.txt")
-    endif()
-    configure_file("${lobby_endpoint}" "${CMAKE_CURRENT_BINARY_DIR}/lobby.txt" COPYONLY)
-    install(FILES "${lobby_endpoint}" DESTINATION .)
-endif()
 install(FILES "${ROOT}/native/kenney/License.txt" DESTINATION licenses/Kenney)
 install(FILES "${ROOT}/LICENSE" LICENSE-MIT.txt NOTICE.txt ORIGINS.md DESTINATION licenses)
 install(FILES runtime/src/ipu/NOTICE DESTINATION licenses/runtime/src/ipu)

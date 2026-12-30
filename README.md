@@ -1,65 +1,39 @@
-# CTTR · Crash Tag Team Racing
+# CTTR
 
-**CTTR is an unofficial, standalone desktop player for the US PlayStation 2 edition of *Crash Tag Team Racing*.** Explore the park on foot, jump into a race, and take over the turret with a mouse or controller. The player runs the original game from your own disc image and adds PC controls, widescreen rendering, and an in-game settings menu.
+CTTR is an unofficial desktop player for the US PlayStation 2 edition of *Crash Tag Team Racing*. It reads the game from your own **SLUS-21191 ISO**. Keep the ISO available while playing.
 
-[Download for Windows](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build from source](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Multiplayer](docs/MULTIPLAYER.md) · [Saves](docs/SAVES.md) · [Roadmap](#roadmap)
+[Windows releases](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build guide](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Multiplayer](docs/MULTIPLAYER.md) · [Saves](docs/SAVES.md) · [Performance](docs/PERFORMANCE.md)
 
-## Getting started
+## Play on Windows
 
-You need a **US PS2 ISO (SLUS-21191)** made from your own copy of the game. Keep the ISO available while playing. CTTR reads assets from it throughout the game. Other regions and modified boot executables are unsupported.
+1. Download the Windows x64 ZIP and extract the whole `CTTR` folder. Choose the portable edition when available. Older releases marked `interpreter` may run slowly.
+2. Open **CTTR.exe** and select your ISO. The portable edition uses `optimizer.pak` to prepare a faster player offline. Keep the setup window open for the first few minutes. Later launches reuse the private cache.
+3. Press **Esc** to pause or **F1** to open the settings shortcuts. Use `CTTR.exe --choose` to change the disc.
 
-1. Download the **Windows x64 interpreter ZIP** from the [release page](https://github.com/Jeffreeyy/CTTR/releases/latest) and extract the entire folder.
-2. Open **CTTR.exe** and select your ISO. The player remembers the path. To change it later, run `CTTR.exe --choose`.
-3. Give the first launch a moment to build the track cache. During play, open **Settings** from the pause screen. **F1** and **Guide** also open the pause screen with shortcuts.
+Windows requires an x64 CPU with SSE4.1. The default renderer uses Direct3D 12. Vulkan is also available. Linux and macOS builds are experimental.
 
-The Windows build targets x64 CPUs with SSE4.1 and uses Direct3D 12 by default. Vulkan is also available. Linux and macOS are experimental source builds that still need native playtesting.
-
-> **Looking for better performance?** The downloadable build interprets the game as it runs. The [accelerated build](docs/BUILDING.md#accelerated-windows-build) translates code from your ISO on your own machine. Both builds need the disc image. Keep the accelerated executable and generated files private.
-
-## What's new in 0.1.5
-
-- **Online and LAN racing for 2–8 players on Windows.** Open **Multiplayer → Online / LAN**, set a nickname and host a room or join with its eight-digit code. The Windows ZIP includes the online relay address.
-- **Driver and car selection.** Everyone chooses their own driver and car. Once everyone is ready, the host selects the track, laps, difficulty and speed.
-- **A full view for each player.** Drive, clash, fire and swap roles with your own camera and HUD. Split Screen remains available for local play.
-- **Standings and rematches.** Wait for the last player to finish, check the results by nickname and choose **Return to lobby**. The room code and vehicle selections carry over. Ready up again for the next race.
-
-Use the same version on every PC. A race waits for its slowest participant, and disconnecting or pressing **F10** ends the race for everyone. See the [multiplayer guide](docs/MULTIPLAYER.md) for setup and controls.
-
-## Player features
-
-- **Display and graphics.** The camera, menus, HUD and scene fades follow the window size. Videos fill the window with a proportional crop. Direct3D 12 and Vulkan support adjustable HUD size, texture filtering, lighting and shadows. Choose a 60 FPS presentation target or uncapped interpolation. The game and audio clocks keep their original pace.
-- **PC inputs.** Separate bindings for platforming and racing, mouse camera control on foot, direct turret aiming, and controller tuning. Prompts follow the last active device and reflect remapped controls on supported screens.
-- **Saves.** Manual saves and autosaves use five local PC files. **F5** creates a quick save and **F8** loads the newest one. Back up your profile before updating.
-
-| Action | On foot | Behind the wheel |
+| Action | On foot | In a race |
 | --- | --- | --- |
-| Move or drive | W A S D | W / S for throttle and brake, A / D to steer |
-| Look or aim | Move the mouse | Move the mouse as gunner offline, use keys or a stick online |
+| Move | W A S D | W / S for throttle and brake, A / D to steer |
+| Look or aim | Mouse | Mouse as gunner offline, keys or stick online |
 | Jump or clash | Space | Space or right click |
 | Attack | Left click to spin | Left click to fire |
 | Interact | E | E to swap roles |
 
-Use **Esc** for Start or pause, **F3** to release the mouse, and **Settings → Input** to edit either keyboard layout or remap a controller. See the [full control guide](docs/CONTROLS.md) for camera settings, controller profiles, and menu navigation.
+**F3** releases the pointer. **F5** makes a quick save and **F8** loads the newest one. Direct Windows launches use `%APPDATA%\CTTR\Player`. The source launcher uses `local/player-profile/`. Back up your profile before updating.
 
-### Where are my saves?
+For online or LAN racing, use the same release on all PCs. Open **Multiplayer → Online / LAN**, host or join with an eight-digit room code and choose a car and driver. Two to eight players can race together. The Windows player has a built-in online server address. See [multiplayer](docs/MULTIPLAYER.md#online) to use a custom server.
 
-Opening the Windows executable directly stores game files in `%APPDATA%\CTTR\Player\saves`. The two launchers in a source checkout share `local/player-profile/saves/`. The first launch imports previous progress automatically and keeps the original. See [moving progress and using save slots](docs/SAVES.md).
+## Build a release
 
-## Roadmap
+In GitHub, open **Actions → Build Windows release → Run workflow**. Choose the latest published release or the selected branch or tag. Download the ZIP from the run's **Artifacts**. The workflow never publishes a release.
 
-These are development goals. Timing and implementation may change as testing progresses.
+For a local Windows build, run `./build-player.ps1`. The tested portable ZIP and playable `CTTR` folder appear under `out/`. The build needs no ISO. See [Building CTTR](docs/BUILDING.md) for prerequisites, test commands and private builds.
 
-- [ ] **Full mouse and keyboard support.** Make every menu, minigame, and tutorial usable without a controller. Finish remaining click targets and prompts embedded in artwork.
-- [ ] **Multiplayer.** Expand online race selection and test more controller layouts and network conditions.
-- [ ] **Performance and compatibility.** Reduce frame-time spikes and check graphics, audio, and save behavior across more tracks and park activities.
-- [ ] **Linux and macOS.** Verify installation, input, and gameplay on real hardware before offering downloads for those platforms.
+## Project
 
-Found a problem? [Open an issue](https://github.com/Jeffreeyy/CTTR/issues) with your build type, OS, CPU, GPU, graphics API, and the steps to reproduce it. Please leave game files, saves, and private builds out of reports.
+The [execution core](recomp/) translates and interprets the game's CPU and vector instructions. The [desktop player](player/) connects it to the ISO, renderer and [graphics and input extensions](native/). The optional [lobby](lobby/) handles online rooms. Contributor instructions are in [AGENTS.md](AGENTS.md).
 
-## How it works
+[Report a problem](https://github.com/Jeffreeyy/CTTR/issues) with the build version, OS, CPU, GPU, renderer and steps to reproduce it. Keep game data, saves, private builds and caches out of reports.
 
-CTTR’s [execution core](recomp/) translates and interprets the game’s CPU and vector instructions. Both modes use the same registers, memory operations and vector timing. The [desktop player](player/) reads your ISO, connects the core to the device implementations and loads the [graphics and input extensions](native/). Building and playing require no separate recompiler, emulator installation or submodule.
-
-The player retains adapted host and device code from PS2 Native Recomp and uses the graphics subset of [PCSX2](https://github.com/PCSX2/pcsx2). See the [source credits](player/ORIGINS.md), [notices](player/NOTICE.txt) and [GNU GPL](LICENSE) for details and third-party terms.
-
-This fan project is unaffiliated with the game’s publishers and rights holders. The release includes no game, BIOS, disc image, or extracted assets.
+This fan project is unaffiliated with the game's publishers and rights holders. It includes no game, BIOS or extracted game assets. See the [credits](player/ORIGINS.md), [notices](player/NOTICE.txt) and [GNU GPL](LICENSE).

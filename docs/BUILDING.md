@@ -1,66 +1,79 @@
 # Building CTTR
 
-[Project overview](../README.md) · [Controls](CONTROLS.md) · [Saves](SAVES.md)
+[Overview](../README.md) · [Controls](CONTROLS.md) · [Saves](SAVES.md) · [Performance tests](PERFORMANCE.md)
 
-The player builds from an ordinary checkout. There are no submodules. Use Python 3.10 or later, CMake 3.24 or later, Ninja, and a C++20 Clang toolchain. CMake fetches pinned SDL and graphics dependencies on the first build. Game data always comes from your own US disc.
+## Build with GitHub Actions
 
-| Build | How it runs | What to keep private |
-| --- | --- | --- |
-| Interpreter | Reads the verified executable from the ISO at launch. Builds without a disc. | ISO, caches, captures, and profiles |
-| Accelerated | Translates CPU code and recorded vector programs to native code at build time. | All of the above plus the executable, package, recordings, and generated source |
+Open **Actions → Build Windows release → Run workflow** on the default branch. The [release workflow](../.github/workflows/release.yml) has two choices.
 
-## Build without starting CTTR
+| Source | Result |
+| --- | --- |
+| Latest published release | Uses the tag of GitHub's latest stable release. If there is no published release, it selects the highest stable `vX.Y.Z` tag. |
+| Selected branch or tag | Builds the commit selected in the Run workflow menu, including unreleased changes. |
 
-Run `./build-player.ps1 -NoLaunch -Jobs 4` in PowerShell. Add `-Generic` for the interpreter. On other platforms use `--no-launch` with `player/package.py`. These options skip both automatic recording and the launch checks. An accelerated build reuses complete local recordings if available. Otherwise it compiles the disc programs and interprets other vector uploads as needed.
+The runner checks out the source, builds in Release mode, runs CTest, checks the installed program and uploads a single ZIP under **Artifacts**. The summary shows its SHA-256 digest. The workflow has read-only repository access. It never tags commits, publishes releases or uploads a local profile. No game files or additional secrets are needed.
 
-The execution core and generated programs build against the headers in `recomp/`. The desktop target supplies the device implementations. You can build both modes without a separate recompiler checkout or binary.
+The portable Windows edition starts with `v0.1.6`. For `v0.1.5`, the build applies the built-in relay change to a working copy of the tagged interpreter and produces a filename ending in `-interpreter.zip`.
 
-## Accelerated Windows build
+To prepare a new release, set the version in `player/CMakeLists.txt`, push the commit and run **Selected branch or tag**. Verify the run's commit, ZIP contents and SHA-256 digest. Tag that exact commit as `vX.Y.Z` and attach the tested ZIP and `SHA256SUMS.txt` to the GitHub release. See [GitHub's workflow guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) for manual dispatch requirements.
 
-Install Python, CMake, and Ninja. The script also looks for CMake and Ninja in Visual Studio 2022 Build Tools. It downloads and verifies a portable LLVM-MinGW compiler under `local/` if needed.
+## Portable Windows package
 
-Place your US disc at `ISO/Crash Tag Team Racing (USA).iso`. Run these commands in PowerShell from the repository root.
-
-```powershell
-./build-player.ps1 -Verify
-& ".\Play CTTR Enhanced.cmd"
-```
-
-For a disc elsewhere, use `./build-player.ps1 -Iso "D:\Games\CTTR.iso" -Verify` and pass the same `-Iso` argument to the launcher. Use `-Jobs 4` on the build command to reduce peak memory use.
-
-By default, the first build runs a short headless session with a temporary card to collect vector programs. Rebuilds reuse `local/desktop-win/training/`. The script tests and installs the player in `local/CTTR-Windows/`. Keep the accelerated ZIP in `local/desktop-win/` private.
-
-Both launchers use the same local profile. **Play CTTR.cmd** starts with the standard graphics settings. **Play CTTR Enhanced.cmd** uses the [enhanced preset](../native/gpu.psd1). Both request 3840 × 2160 with interpolation. For a lower resolution or another graphics API, try the following.
+Install Python 3.10+, CMake 3.24+ and Ninja. From a Windows x64 checkout, run the same command as the Action.
 
 ```powershell
-& ".\Play CTTR Enhanced.cmd" -Resolution 1920x1080 -Api vulkan
-& ".\Play CTTR.cmd" -Resolution 3440x1440 -HudPercent 85
+./build-player.ps1
 ```
 
-## Windows interpreter build
+The script downloads and verifies the pinned LLVM-MinGW compiler under `build/tools/`. CMake downloads SDL and shaderc on first use. Both the build and offline setup use Windows `tar.exe`. To reduce memory use, add `-Jobs 4`. The optional `-NoLaunch` switch skips checks that start the player. Run the full command before a release.
+
+| Output | Purpose |
+| --- | --- |
+| `out/CTTR-vX.Y.Z-windows-x64.zip` | Public Windows package |
+| `out/CTTR/` | Extracted portable player for local use |
+| `build/portable/` | CMake, dependencies, test binaries and compiler output |
+| `local/` | Personal settings and source launcher profile |
+
+The portable package contains five files. Keep `CTTR.exe`, `shaderc_shared.dll`, `optimizer.pak`, `PLAY.txt` and `LICENSES.txt` together. The interpreter and private builds omit `optimizer.pak`. All three Windows builds include the default online server address in the executable. See [custom servers](MULTIPLAYER.md#online) for runtime overrides.
+
+Packaging uses a fresh temporary install and a list of allowed files. Rebuilding an existing player folder removes the obsolete `lobby.txt`. Save any custom address before upgrading. Other files you added beside a local executable stay local. Only share the generated public ZIP.
+
+Select your own US disc (SLUS-21191) on first launch. The player expands the kit into a temporary directory, translates CPU and vector programs from the disc, checks the executable and removes the setup tools. No compiler installation, administrator access or internet connection is needed on the player's PC. The cache under `%LOCALAPPDATA%\CTTR\Accelerated\<build ID>` is private. A changed build gets its own cache.
+
+To prepare without playing or to diagnose a setup problem, run these separately. The setup log is `build.log` under the cache directory.
 
 ```powershell
-./build-player.ps1 -Generic
+./out/CTTR/CTTR.exe --optimize --disc "D:\Games\CTTR.iso"
+./out/CTTR/CTTR.exe --check-iso --disc "D:\Games\CTTR.iso"
 ```
 
-This runs the tests and creates an interpreter ZIP under `local/desktop-generic/` without touching your accelerated installation. Extract it and run **CTTR.exe**. Direct launches use the per-user profile described below.
+A headless replay reuses an existing cache and otherwise runs the interpreter. Use `--interpreter` to force this slower mode. ISO checks and `--prepare-cache` for track data never start compilation.
 
-## Linux and macOS
+## Other Windows builds
 
-Use Clang on Linux or AppleClang with the macOS SDK. Install the Linux display, audio, and input development packages listed in the [native build workflow](../.github/workflows/player.yml). Run one of these commands on the target machine.
+| Command | Result |
+| --- | --- |
+| `./build-player.ps1 -Generic` | Interpreter folder under `out/interpreter/` and a public interpreter ZIP |
+| `./build-player.ps1 -Private -Verify` | Accelerated player under `out/private/` using `ISO/Crash Tag Team Racing (USA).iso` |
+| `./build-player.ps1 -Iso "D:\Games\CTTR.iso"` | Private build using another path |
 
-```sh
-python3 player/package.py --generic
-python3 player/package.py "/path/to/CTTR.iso"
+Private builds read your ISO at build time and never create a release ZIP. Keep the executable, generated code and recordings private. The optional `-Verify` checks the entire tested US 1.00 image against SHA-256 `096F5BF395C18B2A7D0B132CED56A14AD791299A4FF929EC871E81C5DB67AC12`. Normal startup checks the boot executable.
+
+### Source launcher
+
+```powershell
+& ".\Play CTTR.cmd"
+& ".\Play CTTR.cmd" -Enhanced -Resolution 1920x1080 -Api vulkan
+& ".\Play CTTR.cmd" -Private -Enhanced -Iso "D:\Games\CTTR.iso"
 ```
 
-The archive is under `local/player-Linux/` or `local/player-Darwin/`. Use a separate `--build` directory for each variant if you want to keep both build trees. The macOS package contains an unsigned app bundle. These platforms still need native gameplay testing.
+The launcher defaults to the portable player with standard graphics. `-Enhanced` loads [the enhanced preset](../native/gpu.psd1). `-Private` selects the local accelerated build. The launcher keeps existing saves in `local/player-profile/`, controls in `local/controls/` and shared settings in `local/preferences.txt`.
 
-For offline builds, pass `--sdl` with an unpacked SDL 2.32.10 source tree, plus `--shaderc` with the Silk.NET.Shaderc.Native 2.23.0 archive on Windows or Linux, or `--wgpu` with the matching wgpu-native v29.0.1.1 release ZIP on macOS.
+The former Enhanced shortcut and experimental graphics presets have been retired. Use `-Enhanced` with optional overrides such as `-HudPercent 85`. To keep custom settings, copy `native/gpu.psd1` to a personal file and pass it with `-GraphicsFile` instead of `-Enhanced`.
 
 ## Direct launches
 
-Open the player and choose the ISO. On Linux, drop it on the selection window. You can also pass the ISO as the first argument or put `CTTR.iso` beside the executable or app bundle. Use `--choose` to replace the saved path.
+Open the executable and choose your disc. On Linux, drop the ISO on the selection window. You can also pass the ISO as the first argument or put `CTTR.iso` beside the executable or app bundle. Use `--choose` to replace the saved path.
 
 | Platform | Default profile | Graphics |
 | --- | --- | --- |
@@ -68,30 +81,16 @@ Open the player and choose the ISO. On Linux, drop it on the selection window. Y
 | Linux x64 | `$XDG_DATA_HOME/CTTR/Player` or `~/.local/share/CTTR/Player` | Vulkan |
 | macOS | `~/Library/Application Support/CTTR/Player` | Metal via wgpu-native |
 
-Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64 hardware builds target SSE4.1 or later. Set `PS2_GS_API=vulkan` to select Vulkan on Windows, or `PS2_GS=software` to try software rendering. Enhanced effects currently require Direct3D or Vulkan.
+Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64 hardware builds target SSE4.1. Set `PS2_GS_API=vulkan` on Windows to select Vulkan or `PS2_GS=software` to try the software renderer.
 
-## Menu and gameplay performance
+## Linux and macOS
 
-The [Midway performance report](PERFORMANCE.md) includes the 100% test save generator, replay commands, timing results and visual checks for the Windows player.
+Use Clang or AppleClang with C++20 support, Python 3.10+, CMake 3.24+ and Ninja. See the [native checks](../.github/workflows/player.yml) for Linux development packages. Run `python3 player/package.py --generic` to test and package the interpreter under `out/`. The macOS application is unsigned. Both systems still need native playtesting.
 
-The title screen and main menus update once per game refresh. The hardware player keeps audio at normal speed by default. When the audio buffer runs low, the park and races temporarily skip extra high-refresh draws while keeping gameplay updates and the usual interpolated midpoint. Menus can also skip the midpoint until the buffer recovers. Set `PS2_AUDIO_STRETCH=1` to opt into adaptive playback throughout the game.
+For local dependency archives, `player/package.py` accepts `--sdl` with an SDL 2.32.10 source tree, `--shaderc` with Silk.NET.Shaderc.Native 2.23.0 on Windows or Linux, and `--wgpu` with wgpu-native v29.0.1.1 on macOS. The Windows script also looks in `build/tools/` for `SDL2-2.32.10/` and `shaderc.zip`.
 
-The Windows launchers keep logs in `local/player-profile/logs/`. With geometry interpolation enabled, look for `[menu-time]` during slow sections. Each summary reports peak game processing time, time spent submitting frames, rendering time including presentation, and the lowest audio reserve. Processing and rendering can overlap.
+## Verification and cleanup
 
-## Verification
+Run `ctest --test-dir build/portable --output-on-failure` to repeat Windows unit tests. Use the full build command for installed package and setup checks. [Performance tests](PERFORMANCE.md) use a separate generated profile. The [multiplayer guide](MULTIPLAYER.md) covers local server checks.
 
-The default CMake configuration builds an interpreter and the regression tests without a disc. Run from the repository root in a shell with the compiler and build tools on PATH.
-
-```sh
-cmake -S player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-cmake --build build --parallel 4
-ctest --test-dir build --output-on-failure
-```
-
-To keep the player closed, add `-E '^launch$'` to the CTest command. The remaining tests cover arithmetic, memory transfers, ISO parsing, program loading, vector timing and dispatch, controls, menus, presentation, world geometry, save recovery and packaging. The launch test starts the executable to check invalid disc handling. To check a real disc without opening a game window, run `CTTR.exe --check-iso --disc "D:\Games\CTTR.iso"`. Use `--prepare-cache` in place of `--check-iso` to populate the track cache.
-
-Startup validates the US boot executable. The Windows build’s optional `-Verify` checks the entire image against the tested US 1.00 SHA-256 digest.
-
-```text
-096F5BF395C18B2A7D0B132CED56A14AD791299A4FF929EC871E81C5DB67AC12
-```
+Close running builds before clearing generated files. `build/` holds replaceable intermediates and downloaded tools. `out/` holds final packages and players. Preserve any personal files you added to those folders. Keep `ISO/`, `local/`, `saves/` and the per-user profile when rebuilding or upgrading.

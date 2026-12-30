@@ -638,6 +638,9 @@ int main() {
     }
     const auto movement=g::directions({g::key("W"),g::key("A"),g::key("S"),g::key("D")});
     assert(movement.group==g::Group::directions && g::span(movement)==1.f);
+    const auto arrows=g::directions({g::key("Up"),g::key("Left"),g::key("Down"),g::key("Right")});
+    assert(arrows.group==g::Group::directions && arrows.extra.size()==3 && g::span(arrows)==1.f);
+    assert(arrows.art=="keyboard_arrow_up" && arrows.extra[2].art=="keyboard_arrow_right");
     assert(identify(Device::positions,"DualSense Wireless Controller",0,0)==Device::ps5);
     assert(identify(Device::xbox,"Steam Deck Controller",0,0)==Device::deck);
     assert(identify(Device::xbox,"Valve",0x28de,0x1142)==Device::steam);
@@ -710,6 +713,18 @@ int main() {
     } texture;
     unsigned stamp=0;
     g::Layout layout{};
+    assert(g::textureId(0x493b84f4a0735939ull,64,64)==g::select);
+    for (auto icon:{g::key("V"),g::key("R"),g::pad(Device::xbox,g::select)}) {
+        layout[g::select]=icon;
+        g::publish(layout);
+        g::update(&texture,g::select,stamp);
+        auto coverage=[](const auto& pixels) {
+            return std::count_if(pixels.begin(),pixels.end(),[](auto p){return p!=0;});
+        };
+        auto full=coverage(g::Sprite(icon).pixels);
+        auto small=coverage(texture.pixels);
+        assert(full && small>full*.22 && small<full*.28);
+    }
     for (auto icon:{g::key("Enter"),g::key("Left Mouse"),g::pad(Device::xbox,g::cross),g::key("Space")}) {
         layout[g::cross]=icon;
         const int before=texture.uploads;

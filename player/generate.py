@@ -1,7 +1,7 @@
 """Compile CTTR from a private ISO. All generated files stay in the build tree."""
 from pathlib import Path
 import sys
-import zlib
+from binascii import crc32
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recomp.translate import HOOKS, executable, translate
@@ -9,7 +9,7 @@ from recomp.translate import HOOKS, executable, translate
 
 def generate(iso, folder):
     elf = executable(iso)
-    if len(elf) != 4928124 or zlib.crc32(elf) != 0x8e6ed2ff:
+    if len(elf) != 4928124 or crc32(elf) != 0x8e6ed2ff:
         raise ValueError("Expected the original US SLUS_211.91 executable")
     translate(elf, folder, disc_backed=True)
     (folder / "disc").mkdir(exist_ok=True)

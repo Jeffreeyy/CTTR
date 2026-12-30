@@ -1,6 +1,6 @@
 # PC controls
 
-The player switches layouts automatically when it loads an on-foot level or a driving course, including split-screen races and arenas. The defaults below apply to **CTTR.exe** and both Windows launchers. Commands using `play.ps1` are for a [source checkout](BUILDING.md).
+The player switches layouts automatically when it loads an on-foot level or a driving course, including split-screen races and arenas. The defaults below apply to **CTTR.exe** and the [Windows source launcher](BUILDING.md#source-launcher).
 
 | Input | Platforming | Racing |
 | --- | --- | --- |
@@ -29,7 +29,7 @@ Choose **Settings → Input → Icon style** to switch between **Filled** (defau
 
 **OR** means either input works on its own. For example, left click or F triggers a spin. Long lists of alternatives continue on another line. A single arrow between buttons shows the order of a move, such as **Space → Ctrl** for a belly flop. The arrows beside steering keys point in the direction each key turns the car.
 
-The last active device determines the prompts. Mouse movement, clicks, the wheel, keyboard presses, controller buttons, both sticks and triggers count. Small stick movements near the center are ignored. The title screen, menus, tutorial buttons and park markers follow your bindings. For example, the marker above a vendor shows your on-foot Interact binding, which defaults to E. **Extras → Controller** shows the on-foot, driver and gunner layouts. Prerecorded video stays unchanged.
+The last active device determines the prompts. Mouse movement, clicks, the wheel, keyboard presses, controller buttons, both sticks and triggers count. Small stick movements near the center are ignored. The title screen, menus, tutorial buttons and park markers follow your bindings. Tutorial arrow keys show their direction, and the Disable and Continue keys use the same scale. For example, the marker above a vendor shows your on-foot Interact binding, which defaults to E. **Extras → Controller** shows the on-foot, driver and gunner layouts. Prerecorded video stays unchanged.
 
 **F3** releases the pointer and disables gameplay clicks. Press F3 again to resume. Opening the player menu or switching away releases mouse capture and clears pending motion.
 
@@ -40,17 +40,17 @@ Open **Settings → Input** from the pause menu or press **F1 → Settings → I
 - **Direct** sends mouse counts to the on-foot orbit before the game calculates the camera position, collision and visibility. At 100% sensitivity each count changes the angle by 0.0024 radians. Wall collision still shortens the boom. A shorter position filter during mouse movement keeps turns responsive.
 - **Auto recenter** is off by default. Switch it on for the game's following behavior. R, middle click, manual stick input or releasing capture lets the game control the camera again. The right-stick mode is available for compatibility. Cameras outside the on-foot orbit use the game's stick input.
 - **FOV offset** adds −15 to +25 degrees to the game lens, including the original zoom changes. **Camera distance** scales the on-foot orbit from 75% to 150%. The lens offset is saved per profile.
-- **Gunner mouse aim** turns the turret directly while you are the gunner. Move right to aim right and up to aim up. Left click fires the turret. Sensitivity and Reverse X/Y apply. At 100% sensitivity each mouse count changes the angle by 0.0024 radians, independent of the stick dead zone and acceleration. Swapping back restores driving controls. Middle mouse is an optional left-stick override while driving. Turn this setting off to disable both automatic gunner controls and the manual override.
+- **Gunner mouse aim** turns the turret directly while you are the gunner. Move right to aim right and up to aim up. The turret holds its angle when you stop moving the mouse. Move the left stick or press a mapped aim key to resume stick controls. Left click fires the turret. Sensitivity and Reverse X/Y apply. At 100% sensitivity each mouse count changes the angle by 0.0024 radians, independent of the stick dead zone and acceleration. Swapping back restores driving controls. Middle mouse is an optional left-stick override while driving. Turn this setting off to disable both automatic gunner controls and the manual override.
 
 On foot, perpendicular movement keys such as W+A send full deflection on both axes. Opposite keys on one axis cancel each other. Relative mouse motion ignores display scaling and system pointer acceleration. The camera eases back to its walking response after a turn.
 
-The player creates `controls/onfoot.ini` and `controls/race.ini` under your [profile](BUILDING.md#direct-launches). The Windows scripts use `local/controls/` and share the files across PC save slots. To edit them by hand, change a line and return focus to the game. The files name the raw PS2 inputs, so `mouse_invert = both` on foot corresponds to normal PC look directions. `mouse_speed = 2.4` is the menu's 100% setting, and `mouse_deadzone = 28` applies in stick modes only. The optional generated `# cttr-camera` line stores direct mode, field of view offset, distance, automatic recentering and gunner aim in that order. Multiple bindings on one line are comma-separated.
+The player creates `controls/onfoot.ini` and `controls/race.ini` under your [profile](BUILDING.md#direct-launches). The Windows source launcher uses `local/controls/` and share the files across PC save slots. To edit them by hand, change a line and return focus to the game. The files name the raw PS2 inputs, so `mouse_invert = both` on foot corresponds to normal PC look directions. `mouse_speed = 2.4` is the menu's 100% setting, and `mouse_deadzone = 28` applies in stick modes only. The optional generated `# cttr-camera` line stores direct mode, field of view offset, distance, automatic recentering and gunner aim in that order. Multiple bindings on one line are comma-separated.
 
-Use `./play.ps1 -Controls Legacy` to use the previous keys.ini layout. A pre-existing PS2_KEYS environment variable also selects that layout unless you explicitly pass `-Controls PC`. The PC profiles leave keys.ini untouched.
+Use `& ".\Play CTTR.cmd" -Controls Legacy` to use the previous keys.ini layout. A pre-existing PS2_KEYS environment variable also selects that layout unless you explicitly pass `-Controls PC`. The PC profiles leave keys.ini untouched.
 
 ## Controller settings
 
-The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The original local Split Screen menu shows each player's own Join, name and Ready buttons. The Windows scripts accept `-FourPlayers` to enable experimental multitap input for up to four pads. The US game still showed two join slots when tested with four virtual pads.
+The default layout works without a profile. SDL recognizes Xbox, PlayStation and mapped generic controllers. Keyboard and mouse share player 1. The first two connected gamepads are assigned automatically. The original local Split Screen menu shows each player's own Join, name and Ready buttons. The Windows source launcher accepts `-FourPlayers` to enable experimental multitap input for up to four pads. The US game still showed two join slots when tested with four virtual pads.
 
 Under **Settings → Input**, choose the player, then **Controller bindings**. Select an action and press the new button or trigger on that player’s controller. The previous button takes over the displaced action. Esc, right click or Guide cancels capture. **Restore defaults** resets that player’s button assignments. **Controller tuning** adjusts stick dead zones, sensitivity, Y inversion, trigger threshold and vibration.
 
@@ -69,9 +69,9 @@ Press **Esc** or **Start** during play and select **Settings** on the original p
 - After finishing, wait for the other players. **Final standings** shows the places and nicknames. Select **Return to lobby** or press Back to rejoin the same room. Ready up again for the next race.
 - **F10**, closing the race window or holding **Back** and pressing **Start** cancels the race for everyone.
 
-The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#accelerated-windows-build) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
+The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#source-launcher) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
 
-The player stores volume, accessibility, HUD size, display choices and controller mappings and tuning in `preferences.txt` under your profile when the menu closes. The scripts use `local/preferences.txt` for all PC slots. An explicit `-HudPercent` takes precedence for that session. An external controller file takes precedence over saved gamepad settings. With one loaded, controller edits last until the file reloads or the game exits.
+The player stores volume, accessibility, HUD size, display choices and controller mappings and tuning in `preferences.txt` under your profile when the menu closes. The source launcher uses `local/preferences.txt` for all PC slots. An explicit `-HudPercent` takes precedence for that session. An external controller file takes precedence over saved gamepad settings. With one loaded, controller edits last until the file reloads or the game exits.
 
 **Settings → Accessibility → Pad icons** defaults to **Auto**. The player checks SDL's controller type, name and hardware IDs. Choose a family manually if Steam Input or an adapter hides the model. Keyboard and mouse prompts still switch automatically.
 
@@ -92,8 +92,9 @@ Quest and Steam Frame artwork assumes a pair mapped as one SDL gamepad. Quest us
 Run these commands from the project directory. The copy command refuses to overwrite an existing profile.
 
 ```powershell
+New-Item -ItemType Directory -Force -Path local | Out-Null
 [System.IO.File]::Copy("$PWD/native/controllers.ini", "$PWD/local/controllers.ini", $false)
-./play.ps1 -Renderer native -GraphicsFile native/gpu.psd1 -Fps60
+& ".\Play CTTR.cmd" -Enhanced
 ```
 
 The launcher picks up `local/controllers.ini` automatically. To use a different file for a session, pass `-ControllerFile .\native\controllers.ini`. Add `-FourPlayers` for three or four devices. Edit the active file and return focus to the game to reload it. An invalid edit keeps the prior layout. An invalid file at launch stops startup and logs the line number.

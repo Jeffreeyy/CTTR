@@ -14,10 +14,10 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tools"))
 import saves
 
-BASE = ROOT / "local/hub-benchmark"
+BASE = ROOT / "build/benchmark"
 FIXTURE = BASE / "fixture"
 SLOT = Path("saves/slot-1.sav")
 START, END = 5600, 7040
@@ -397,7 +397,7 @@ def benchmark(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--exe", type=Path, default=ROOT/"local/desktop-win/CTTR.exe")
+    parser.add_argument("--exe", type=Path, default=ROOT/"out/CTTR/CTTR.exe")
     parser.add_argument("--iso", type=Path, default=ROOT/"ISO/Crash Tag Team Racing (USA).iso")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--play", action="store_true", help="open a disposable copy at the selected checkpoint")

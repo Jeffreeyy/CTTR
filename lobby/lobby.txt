@@ -1,1 +1,0 @@
-wss://cttr-lobby.cttr-lobby.workers.dev

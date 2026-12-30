@@ -61,6 +61,22 @@ static int reference(const Vertices &a, const Vertices &b, const std::vector<Str
 }
 
 static void materials() {
+    // A matched turret stays still even during a fast pan. A single
+    // departing corner or change of depth invalidates the entire strip.
+    Vertex turret[6]{},prior[6]{};
+    for (int i=0;i<6;++i) {
+        turret[i]={float(i*32),1800,.18f};
+        prior[i]={float(i*32+4),1802,.181f};
+    }
+    using cttr::render::cameraRelativeStrip;
+    assert(cameraRelativeStrip(prior,turret,6));
+    assert(!cameraRelativeStrip(prior,turret,3));
+    prior[4].x+=120;
+    assert(!cameraRelativeStrip(prior,turret,6));
+    prior[4]=turret[4];
+    prior[1].q=.21f;
+    assert(!cameraRelativeStrip(prior,turret,6));
+
     cttr::render::StripIndex index;
     std::mt19937 rng(43);
     Vertices a,b;

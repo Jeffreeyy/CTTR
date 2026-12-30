@@ -3,6 +3,21 @@
 #include <vector>
 
 namespace cttr::render {
+// A turret can turn with the camera while the chassis turns underneath.
+// Only trust that motion when the entire matched strip stays within three
+// native pixels of its prior screen position at nearly the same depth.
+template<class Vertex>
+inline bool cameraRelativeStrip(const Vertex* previous,const Vertex* current,unsigned count) {
+    if (count<6) return false;
+    for (unsigned i=0;i<count;++i) {
+        const auto& a=previous[i];
+        const auto& b=current[i];
+        const float dx=a.x-b.x,dy=a.y-b.y;
+        if (!(dx*dx+dy*dy<=48*48 && a.q>=b.q*.985f && a.q<=b.q*1.015f)) return false;
+    }
+    return true;
+}
+
 // A strip can only match another of the same length whose first vertex
 // is less than 450 GS units away. With 512-unit cells, all candidates
 // are in the same cell or one of its eight neighbors.

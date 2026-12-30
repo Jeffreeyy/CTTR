@@ -1,4 +1,7 @@
 #include "start.hpp"
+#ifdef CTTR_PORTABLE
+#include "optimize.hpp"
+#endif
 #include "race.hpp"
 #include "disc_input.hpp"
 #ifdef CTTR_INTERPRETED_DISC
@@ -82,12 +85,7 @@ static void default_env(const char* key, const std::string& value) {
 static void settings(const fs::path& profile, bool interactive) {
     default_env("PS2_WINDOW_TITLE", "Crash Tag Team Racing");
 #ifdef _WIN32
-    if (interactive && cttr::machine::os::env("CTTR_LOBBY_URL").empty()) {
-        std::ifstream config(sdl_path(SDL_GetBasePath()) / "lobby.txt");
-        std::string endpoint;
-        if (config>>endpoint && (endpoint.starts_with("wss://") || endpoint=="ws://127.0.0.1:8787"))
-            default_env("CTTR_LOBBY_URL",endpoint);
-    }
+    if (interactive) default_env("CTTR_LOBBY_URL", "wss://cttr-lobby.cttr-lobby.workers.dev");
 #endif
     default_env("CTTR_GEOMETRY", "1");
 #ifdef PS2_GS_PCSX2
@@ -134,6 +132,9 @@ int Launch::prepare(int& argc, char**& argv) try {
     SDL_SetMainReady();
     arguments.emplace_back(argv[0]);
     bool choose = false;
+#ifdef CTTR_PORTABLE
+    bool interpreter = false, optimize = false;
+#endif
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg.starts_with("-psn_")) continue;
@@ -151,6 +152,10 @@ int Launch::prepare(int& argc, char**& argv) try {
         }
 #endif
         if (arg == "--choose") { choose = true; continue; }
+#ifdef CTTR_PORTABLE
+        if (arg == "--interpreter") { interpreter = true; continue; }
+        if (arg == "--optimize") { optimize = true; continue; }
+#endif
         if (arg == "--check-iso") { check_only = true; continue; }
         if (arg == "--prepare-cache") { prepare_cache = true; check_only = true; continue; }
         if (arg == "--disc" || arg == "--game-dir") {
@@ -163,6 +168,10 @@ int Launch::prepare(int& argc, char**& argv) try {
     auto has = [&](const char* flag) {
         return std::find(arguments.begin() + 1, arguments.end(), flag) != arguments.end();
     };
+#ifdef CTTR_PORTABLE
+    if (optimize && (interpreter || check_only || has("--frames") || online::game)) return fail("Use --optimize with --disc only.");
+    if (optimize) check_only = true;
+#endif
     interactive = !check_only && !has("--frames");
     if (profile.empty()) {
         profile = path(cttr::machine::os::env("CTTR_USER_DIR"));
@@ -199,6 +208,12 @@ int Launch::prepare(int& argc, char**& argv) try {
     if (disc.empty() || !fs::is_regular_file(disc))
         return fail("Select a readable Crash Tag Team Racing (USA) ISO with --disc.");
     disc = fs::absolute(disc).lexically_normal();
+#ifdef CTTR_PORTABLE
+    if (optimize || (!check_only && !interpreter && !online::game)) {
+        const auto status = accelerate(sdl_path(SDL_GetBasePath()), disc, profile, arguments, optimize, interactive);
+        if (status >= 0) return status;
+    }
+#endif
     if (interactive && !has("--window") && !has("--fullscreen")) arguments.emplace_back("--window");
     if (!check_only) {
         settings(profile, interactive);

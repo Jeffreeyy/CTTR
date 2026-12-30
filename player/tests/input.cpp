@@ -102,11 +102,27 @@ int main(int argc,char** argv) {
     aim.move(25,-10,2.4,3);
     aim.apply(ram.data(),turret,dx,false);
     aim.apply(ram.data(),turret,dy,true);
-    assert(std::abs(std::bit_cast<float>(dx))<1e-6f);
-    assert(std::abs(std::bit_cast<float>(dy))<1e-6f);
+    assert(std::abs(std::bit_cast<float>(dx)+.060f)<1e-6f);
+    assert(std::abs(std::bit_cast<float>(dy)+.024f)<1e-6f);
+    // Resting the mouse suppresses drift and idle recentering. Other
+    // turrets and a deliberate switch back to the stick retain pad aim.
+    const unsigned pad=std::bit_cast<unsigned>(.125f);
+    word(turret+0xfc,std::bit_cast<unsigned>(1.f));
+    aim.stick(133,125);
+    dx=pad;
+    aim.apply(ram.data(),turret+0x1000,dx,false);
+    assert(dx==pad && aim.pitchTest(ram.data(),turret+0x1000,pad)==pad);
+    aim.apply(ram.data(),turret,dx,false);
+    assert(!dx && !aim.pitchTest(ram.data(),turret,pad));
+    assert(!ram[turret+0xff] && !ram[turret+0xfe]);
+    aim.move(1,1,2.4,0);
+    aim.stick(128,200);
+    dx=pad;
+    aim.apply(ram.data(),turret,dx,false);
+    assert(dx==pad && aim.pitchTest(ram.data(),turret,pad)==pad && !aim.yaw && !aim.pitch);
     aim.move(1,1,2.4,0);
     aim.release();
-    assert(!aim.yaw && !aim.pitch);
+    assert(!aim.active && !aim.yaw && !aim.pitch);
     gunnerActive=false;
     word(player+0xf4,0xfffffff0); assert(!playerRaceState(ram.data()).gunner);
     word(widget,0x574de0); word(widget+0x8c,at);

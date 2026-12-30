@@ -1,0 +1,79 @@
+name: Build Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Source to build
+        type: choice
+        required: true
+        default: Latest published release
+        options:
+          - Latest published release
+          - Selected branch or tag
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve latest stable release
+        if: inputs.source == 'Latest published release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          $release = Invoke-RestMethod $uri -Headers @{Authorization="Bearer $env:GH_TOKEN"} -SkipHttpErrorCheck -StatusCodeVariable status
+          if ($status -eq 200) {
+            $tag = $release.tag_name
+          } elseif ($status -eq 404) {
+            $tag = git tag --sort=-version:refname | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
+          } else {
+            throw "Could not read the latest release (HTTP $status)."
+          }
+          if (!$tag -or $tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable vX.Y.Z tag.' }
+          git archive --format=zip --output=release.zip "refs/tags/$tag"
+          if ($LASTEXITCODE) { throw "Cannot export $tag." }
+          New-Item -ItemType Directory -Path release-source | Out-Null
+          tar.exe -xf release.zip -C release-source
+          if ($LASTEXITCODE) { throw 'Release extraction failed.' }
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "Building $tag" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Build and test without a disc
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG) {
+            ./build-player.ps1 -Source release-source -Jobs 4
+          } else {
+            ./build-player.ps1 -Jobs 4
+          }
+
+      - name: Verify the release archive
+        id: package
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem out -File -Filter 'CTTR-v*-windows-x64*.zip')
+          if ($files.Count -ne 1) { throw 'Expected exactly one public package.' }
+          $zip = $files[0]
+          if ($env:RELEASE_TAG -and !$zip.Name.StartsWith("CTTR-$env:RELEASE_TAG-")) {
+            throw 'The tag and CMake project versions differ.'
+          }
+          $hash = (Get-FileHash -LiteralPath $zip.FullName).Hash
+          "$($zip.Name)  SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "path=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.path }}
+          archive: false
+          if-no-files-found: error

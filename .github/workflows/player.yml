@@ -1,4 +1,4 @@
-name: Standalone player checks
+name: Linux and macOS checks
 on:
   workflow_dispatch:
 permissions:
@@ -15,7 +15,7 @@ jobs:
       CC: clang
       CXX: clang++
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Linux build dependencies
@@ -23,17 +23,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang ninja-build libasound2-dev libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libwayland-dev libxkbcommon-dev
-      - name: Build and test without an ISO
+      - name: Build, test and unpack the interpreter
         run: |
-          cmake -S player -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --parallel 3
-          ctest --test-dir build --output-on-failure
-          cmake --install build --prefix "$PWD/out"
+          python3 -B player/package.py --generic --jobs 3
+          tar -xzf out/CTTR-*-interpreter.tar.gz -C out
+          test -s out/CTTR/LICENSES.txt
       - name: Check installed Linux player
         if: runner.os == 'Linux'
         run: |
-          python3 player/tests/launch.py out/CTTR
-          python3 -c 'import ctypes; ctypes.CDLL("./out/lib/libshaderc_shared.so.1")'
+          python3 player/tests/launch.py out/CTTR/CTTR
+          python3 -c 'import ctypes; ctypes.CDLL("./out/CTTR/lib/libshaderc_shared.so.1")'
       - name: Check installed macOS player
         if: runner.os == 'macOS'
-        run: python3 player/tests/launch.py out/CTTR.app/Contents/MacOS/CTTR
+        run: python3 player/tests/launch.py out/CTTR/CTTR.app/Contents/MacOS/CTTR

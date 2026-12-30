@@ -5,7 +5,7 @@ Choose **Save Game** from the pause menu or let the game autosave. The five posi
 | How you start CTTR | Profile folder |
 | --- | --- |
 | Windows executable | `%APPDATA%\CTTR\Player` |
-| Windows scripts in a checkout | `local/player-profile/` |
+| [Windows source launcher](BUILDING.md#source-launcher) | `local/player-profile/` |
 | Linux executable | `$XDG_DATA_HOME/CTTR/Player` or `~/.local/share/CTTR/Player` |
 | macOS app | `~/Library/Application Support/CTTR/Player` |
 
@@ -21,23 +21,23 @@ Each file has a checksum. The player writes a complete temporary file before rep
 
 ### Optional profiles in a source checkout
 
-The launchers share the default profile. With Python 3.10 or later you can also use eight separate profiles, each with its own five game files and quick saves. Controls stay shared. Start an unused profile directly for a fresh game, or import your default progress before its first launch.
+The standard and enhanced presets share the default profile. Portable setup uses a separate compiler cache and leaves the profile in place. With Python 3.10 or later you can also use eight separate profiles, each with its own five game files and quick saves. Controls stay shared. Start an unused profile directly for a fresh game, or import your default progress before its first launch.
 
 ```powershell
-python ./saves.py list
-python ./saves.py import 1
-./play.ps1 -Renderer native -GraphicsFile native/gpu.psd1 -Fps60 -SaveSlot 1
-./play.ps1 -SaveSlot last
+python -B ./tools/saves.py list
+python -B ./tools/saves.py import 1
+& ".\Play CTTR.cmd" -Enhanced -SaveSlot 1
+& ".\Play CTTR.cmd" -SaveSlot last
 ```
 
 The optional profile's files live in `saves/slot-1/files/` for profile 1. The launcher also snapshots changes to a verified `progress.cttr` archive and keeps up to ten automatic backups. Older archives are converted on first use. Manual backups stay in the profile directory.
 
 ```powershell
-python ./saves.py backup 1
-python ./saves.py export 1 ./my-copy.cttr
-python ./saves.py import 3 ./my-copy.cttr
+python -B ./tools/saves.py backup 1
+python -B ./tools/saves.py export 1 ./my-copy.cttr
+python -B ./tools/saves.py import 3 ./my-copy.cttr
 ```
 
 Export requires a new filename. Import accepts a backup archive or a folder of PC files and requires an unused profile. Close the game before managing profiles. Frame tests use an isolated profile.
 
-Run `python player/tests/saves_test.py` for archive, recovery and locking checks. On Windows, add `--native` to create saves in temporary profiles using the installed player, your local disc image and each graphics API.
+Run `python player/tests/saves_test.py` for archive, recovery and locking checks. On Windows, add `--native` to create saves in temporary profiles using the [portable player](BUILDING.md#portable-windows-package), your local disc image and each graphics API. Complete offline setup before running this check.

@@ -11,10 +11,16 @@ if(WIN32)
     target_link_options(cttr_core INTERFACE -static)
 endif()
 
-if(CTTR_ISO)
+option(CTTR_PORTABLE "Prepare a Windows player that compiles locally on first use" OFF)
+if(CTTR_PORTABLE AND (CTTR_ISO OR NOT WIN32 OR NOT CTTR_HARDWARE))
+    message(FATAL_ERROR "The portable package requires the Windows hardware player and no build-time ISO")
+endif()
+if(CTTR_ISO OR CTTR_PORTABLE)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_executable(cttr_catalog "${RECOMP}/vu_catalog.cpp" "${RECOMP}/vector_programs.cpp")
     target_link_libraries(cttr_catalog PRIVATE cttr_core)
+endif()
+if(CTTR_ISO)
     set(gen "${CMAKE_CURRENT_BINARY_DIR}/generated")
     set(ee "${gen}/program_table.cpp")
     foreach(i RANGE 0 257)
@@ -50,8 +56,9 @@ else()
         DEPENDS generate.py "${RECOMP}/translate.py" VERBATIM)
     set_source_files_properties("${RECOMP}/ee_execute.cpp" PROPERTIES
         OBJECT_DEPENDS "${patches}" INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}")
-    set_source_files_properties(host/start.cpp runtime/src/kernel.cpp "${RECOMP}/ee_interpreter.cpp"
-        "${RECOMP}/ee_execute.cpp" PROPERTIES COMPILE_DEFINITIONS CTTR_INTERPRETED_DISC)
+    set(disc_sources host/start.cpp runtime/src/kernel.cpp "${RECOMP}/ee_interpreter.cpp" "${RECOMP}/ee_execute.cpp")
+    set_source_files_properties(${disc_sources} PROPERTIES COMPILE_DEFINITIONS
+        "$<$<NOT:$<STREQUAL:$<TARGET_PROPERTY:NAME>,cttr_offline>>:CTTR_INTERPRETED_DISC>")
 endif()
 target_link_libraries(cttr_code PRIVATE cttr_core)
 
@@ -103,3 +110,19 @@ elseif(APPLE)
     set_target_properties(CTTR PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "org.cttr.player")
 endif()
 install(TARGETS CTTR BUNDLE DESTINATION . RUNTIME DESTINATION .)
+
+if(CTTR_PORTABLE)
+    # Reuse the disc-free device implementations. Only these four translation
+    # units differ between the interpreter and the accelerated player. Never
+    # include cttr_code, generated objects, or any previous training data.
+    target_sources(CTTR PRIVATE host/optimize.cpp)
+    set_property(SOURCE host/start.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,CTTR>:CTTR_PORTABLE>")
+    add_library(cttr_offline STATIC ${disc_sources}
+        "$<FILTER:$<TARGET_OBJECTS:CTTR>,EXCLUDE,/(host/(start|optimize)|runtime/src/kernel)\\.cpp\\.obj$>"
+        "$<FILTER:$<TARGET_OBJECTS:cttr_execution>,EXCLUDE,/(ee_interpreter|ee_execute)\\.cpp\\.obj$>")
+    target_compile_definitions(cttr_offline PRIVATE SDL_MAIN_HANDLED PS2_GS_PCSX2 CTTR_VERSION="${PROJECT_VERSION}")
+    target_link_libraries(cttr_offline PRIVATE cttr_config SDL2-static)
+    install(TARGETS cttr_offline cttr_catalog SDL2-static cttr_prompts ps2pcsx2gs
+        ARCHIVE DESTINATION optimizer/lib RUNTIME DESTINATION optimizer/lib)
+endif()

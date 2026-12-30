@@ -348,6 +348,14 @@ void raceHud() {
         const HudScale promptSize(view(),paused);
         assert(std::abs(int(glyph[0].XYZ.X)-left-320*16+72*16*promptSize.x)<=1);
         if (!paused) assert(std::abs(int(map[0].XYZ.X)-left-248*16*promptSize.x)<=1);
+        // First-race brake, steering, and Continue, including the shadow.
+        // Each is submitted separately from the speech bubble.
+        if (!paused) for (auto [x,y]:{std::pair{205,249},{217,224},{245,344},{247,346}}) {
+            auto key=quad(x,y,x+30,y+26);
+            layout(key.data(),6,left,top,448,true);
+            assert(std::abs(int(key[0].XYZ.X)-left-x*16*promptSize.x)<=1);
+            assert(std::abs(int(key[0].XYZ.Y)-top-448*16+(448-y)*16*promptSize.y)<=1);
+        }
         // Continue after a finish is on the right, but Play Again and
         // all the other results belong to a single centered panel.
         auto next=quad(384,350,416,382), playAgain=next;

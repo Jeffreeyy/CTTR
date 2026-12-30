@@ -14,7 +14,7 @@ import time
 import zipfile
 import zlib
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 SAVES = ROOT / "saves"
 ORIGINAL = ROOT / "local/player-profile/saves"
 LIMIT = 8 * 1024 * 1024

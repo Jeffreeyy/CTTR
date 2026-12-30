@@ -27,7 +27,7 @@ using Clock=std::chrono::steady_clock;
 // Set by geometry for a particular sample and consumed just before present.
 inline thread_local Clock::time_point due{};
 inline thread_local Clock::duration slept{};
-// A park picture occupies two NTSC fields. Budget the whole picture:
+// Park and race pictures occupy two NTSC fields. Budget the whole picture:
 // matching and unpacking happen only once, before the first sample.
 // FIFO absorbs the remaining variation between individual submissions.
 struct ParkCadence {

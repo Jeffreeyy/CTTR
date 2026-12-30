@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CTTR VERSION 0.1.5 LANGUAGES C CXX)
+project(CTTR VERSION 0.1.6 LANGUAGES C CXX)
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR MSVC)
     message(FATAL_ERROR "Use clang++ or AppleClang. Windows builds use LLVM-MinGW.")
 endif()

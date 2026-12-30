@@ -220,7 +220,7 @@ struct Scene {
         // The opaque pass only needs pose and the new light queue. Build
         // casters and both sun maps from the immutable packet in parallel.
         // All device calls stay on the GS. Only the worker writes the slot.
-        if (parallel && foot && maps && worldMode() && gpu::enabled()) {
+        if (parallel && (foot || pose.race) && maps && worldMode() && gpu::enabled()) {
             projected=!gpu::projectOnDevice;
             if (!projected && gpu::acquireUpload) upload=gpu::acquireUpload();
             casters.start([this,&frame] {

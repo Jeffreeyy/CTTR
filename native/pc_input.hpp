@@ -101,29 +101,39 @@ inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0) {
 // after the game has accelerated the pad axes, before yaw wrap/pitch clamp.
 struct TurretMouse {
     std::atomic<float> yaw{},pitch{};
-    void release() { yaw=0; pitch=0; }
+    std::atomic<bool> active{};
+    void release() { active=false; yaw=0; pitch=0; }
+    void stick(int x,int y) {
+        // A connected pad can sit a few counts off center. Only hand
+        // control back on a deliberate stick or mapped direction press.
+        if (active && std::max(std::abs(x-128),std::abs(y-128))>24) release();
+    }
     void move(double x,double y,double speed,int inverted) {
+        if (!x && !y) return;
         const float k=float(speed)*.001f;
         yaw.fetch_add(float(x)*k*(inverted&1?-1:1));
         pitch.fetch_add(float(y)*k*(inverted&2?1:-1));
+        active=true;
     }
     bool owns(const unsigned char* ram,unsigned base) const {
-        return base && gunnerActive.load() && playerRaceState(ram,base).gunner;
+        return active && base && gunnerActive.load() && playerRaceState(ram,base).gunner;
     }
-    // The guest skips the entire pitch update with a neutral controller.
-    // Open that branch only. Its later stick read still sees the real axis.
+    // The guest skips pitch updates on neutral input. Only open this
+    // branch when there is mouse motion to apply before the pitch clamp.
     unsigned pitchTest(const unsigned char* ram,unsigned base,unsigned pad) const {
-        return pitch.load() && owns(ram,base) ? std::bit_cast<unsigned>(1.f) : pad;
+        if (!owns(ram,base)) return pad;
+        return pitch.load() ? std::bit_cast<unsigned>(1.f) : 0u;
     }
     void apply(unsigned char* ram,unsigned base,unsigned& delta,bool vertical) {
-        auto& pending=vertical?pitch:yaw;
-        if (!pending.load() || !owns(ram,base)) return;
-        const float angle=pending.exchange(0);
-        delta=std::bit_cast<unsigned>(std::bit_cast<float>(delta)+angle);
-        // Keep the idle recenter timer from fighting active mouse movement.
+        if (!owns(ram,base)) return;
+        // The pad delta already includes the game's response curve.
+        // Replace it and hold aim through a stationary mouse, including
+        // the one-second idle test at 0x2c5f98 immediately after yaw.
+        const float angle=(vertical?pitch:yaw).exchange(0);
+        delta=std::bit_cast<unsigned>(angle);
         std::memset(ram+base+0xfc,0,4);
         static const bool trace=std::getenv("CTTR_ORBIT_TRACE")!=nullptr;
-        if (trace) std::fprintf(stderr,"[turret] %s=%.6f\n",vertical?"pitch":"yaw",angle);
+        if (trace && angle) std::fprintf(stderr,"[turret] %s=%.6f\n",vertical?"pitch":"yaw",angle);
     }
 };
 inline TurretMouse turretMouse;

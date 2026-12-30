@@ -1,57 +1,32 @@
-CTTR
+CTTR | Getting started
 
-Open CTTR and select your own US Crash Tag Team Racing ISO (SLUS-21191).
-On Linux, drop the ISO on the selection window. You can also pass the path
-as the first argument or put CTTR.iso beside the executable or app bundle.
-The player remembers a valid selection. Keep the image on your computer.
-Use --choose to switch images. Other regions are unsupported.
+Extract the entire archive and open CTTR. Select your own US PlayStation 2
+disc image (SLUS-21191). Keep it available while playing. Run CTTR with
+--choose to change the disc.
 
-This download requires your own US game disc image. The interpreter build
-can run more slowly than a locally built accelerated copy. Build guide
-https://github.com/Jeffreeyy/CTTR/blob/main/docs/BUILDING.md
+On Windows, keep optimizer.pak beside CTTR.exe if included. The first
+launch uses Windows tar.exe and your ISO to build a faster player offline.
+Leave setup open until it finishes. Future launches reuse the private cache
+under %LOCALAPPDATA%\CTTR\Accelerated. Never share that cache or the ISO.
+The interpreter edition starts without setup and can run slowly.
 
-During play, choose Settings on the pause screen or via F1 / Guide.
-On Windows, choose Multiplayer > Online / LAN from the main menu.
-Scroll to Online / LAN and left-click, or press F1 on the Multiplayer
-board. Split Screen is still available for local controllers.
-Choose Online on every PC or LAN on a trusted local network.
-Set Nickname before joining. Type 1-8 letters or digits, then press Enter.
-Leave the field blank for an automatic name.
-One host shares the eight digits with up to seven guests. Use Join lobby
-to type or paste the code. Keep the included lobby.txt beside CTTR.exe.
-The online server is preconfigured. Use the same version and your own ISO.
-Select your driver and car row. Use Left / Right to choose each one.
-Everyone chooses Ready up. The host selects Start race and chooses a
-track, laps, difficulty and speed. Wait for the grid to load.
-F11 toggles fullscreen. W accelerates, A / D steer and S brakes.
-Space clashes or separates. E swaps roles. Left click fires.
-Wait for everyone to finish. Final standings shows the player names.
-Choose Return to lobby to keep the same room and ready up again.
-F10 or Back then Start on a controller cancels the race for everyone.
-The lobby stays open. Race progress does not affect regular saves.
-Settings > Input edits on-foot, racing and controller bindings.
-Choose Filled or Outline under Settings > Input > Icon style.
-Settings > Accessibility > Pad icons overrides automatic pad detection.
-Page Up, Page Down or the shoulder buttons switch binding pages.
-Prompts follow your last input. F3 releases or captures the mouse.
-F5 creates a quick save and F8 loads the newest one.
-Manual saves and autosaves use five local files in the saves folder.
-The first launch imports previous progress and preserves the original.
+Open Settings via pause, F1 or Guide. F11 toggles fullscreen. F3 releases
+the mouse. On foot, use WASD, Space to jump, E to interact and left click
+to spin. Race with W/S and A/D. Space clashes, E swaps roles and left
+click fires. Move the mouse to aim as gunner offline.
+
+On Windows, open Multiplayer > Online / LAN. Use the same release on each
+PC. The default online server is built into CTTR.exe. For a custom server,
+set CTTR_LOBBY_URL on every PC before launching. The host shares an
+eight-digit room code. Choose a car and driver, then ready up. F10 ends
+the race for everyone. Online play uses keyboard or controller aim.
+
+Regular saves are in saves/ under your profile. F5 and F8 use quick saves.
+Back up your profile before updating. Extract updates into a fresh folder.
 
 Windows    %APPDATA%\CTTR\Player
 macOS      ~/Library/Application Support/CTTR/Player
 Linux      $XDG_DATA_HOME/CTTR/Player or ~/.local/share/CTTR/Player
 
-Set CTTR_USER_DIR to use a different profile. To move progress, close
-both players, back up both profiles and copy the saves folder. Recovery
-copies are in saves/backups. Quick saves are in states.
-
-The first Enhanced launch builds a track cache from your own disc.
-Windows uses Direct3D 12. Hardware Linux builds require a Vulkan-capable
-driver. macOS uses the Metal compute renderer. Set PS2_GS=software for the
-slower software fallback. Enhanced effects currently require Direct3D or
-Vulkan. This is a work in progress.
-
-For diagnostics use --check-iso --disc "path/to/your.iso" to check the US
-boot executable without opening the game. This does not verify every asset.
-See licenses/ORIGINS.md for source credits.
+Source, guides and support    https://github.com/Jeffreeyy/CTTR
+Credits and license terms     LICENSES.txt

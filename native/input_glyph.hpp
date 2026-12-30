@@ -80,8 +80,8 @@ inline Icon key(std::string name) {
 }
 
 inline Icon directions(std::array<Icon,4> keys) {
-    if (keys[0].label=="Up" && keys[1].label=="Left" && keys[2].label=="Down" && keys[3].label=="Right")
-        return key("Arrows");
+    // The combined arrow-key image has blank caps. Use each binding's
+    // labeled key, just as we do for WASD and custom layouts.
     Icon result=keys.front();
     result.extra.assign(keys.begin()+1,keys.end());
     result.group=Group::directions;

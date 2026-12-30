@@ -1,84 +1,189 @@
-"""Make an accelerated private build or an interpreter build without a disc."""
+"""Build, test and package a desktop player. Windows defaults to build-player.ps1."""
 import argparse
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile, ZIP_DEFLATED, ZIP_STORED
 
-SOURCE = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 SYSTEM = platform.system()
 APP = {'Windows': 'CTTR.exe', 'Darwin': 'CTTR.app/Contents/MacOS/CTTR', 'Linux': 'CTTR'}[SYSTEM]
 
 
-def run(*args, **kwargs):
-    subprocess.run(args, check=True, **kwargs)
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def legacy_player(root, build):
+    """Backport the built-in Windows relay to v0.1.5 without editing the release checkout."""
+    snapshot = build / 'v0.1.5'
+    for name in ('player', 'native', 'recomp'):
+        shutil.copytree(root / name, snapshot / name, dirs_exist_ok=True,
+                        ignore=shutil.ignore_patterns('build', '__pycache__'))
+    for name in ('LICENSE', 'saves.py'):
+        shutil.copy2(root / name, snapshot / name)
+    # These files differ from v0.1.5 only by the relay change and code guarded by CTTR_PORTABLE.
+    for name in ('player/host/start.cpp', 'player/cmake/install.cmake', 'native/game_menu.inc'):
+        shutil.copy2(ROOT / name, snapshot / name)
+    guide = snapshot / 'player/PLAY.txt'
+    text = guide.read_text(encoding='utf-8')
+    guide.write_text(text.replace(' Keep the included lobby.txt beside CTTR.exe.',
+                                  ' Set CTTR_LOBBY_URL for a custom server.'), encoding='utf-8')
+    return snapshot / 'player'
+
+
+def notices(install, target, tools):
+    """Keep the original notices together, without shipping SDK header implementations."""
+    base = install / 'licenses'
+    sources = {p.relative_to(base).as_posix(): p for p in base.rglob('*') if p.is_file()}
+    if not {'LICENSE', 'NOTICE.txt', 'LICENSE-MIT.txt', 'SDL2/LICENSE.txt', 'Kenney/License.txt'} <= sources.keys():
+        raise ValueError('Missing required license files')
+    if tools:
+        for name in ('LICENSE.TXT', 'python/LICENSE.txt', 'python/share/libffi/LICENSE.txt'):
+            sources['LLVM-MinGW/' + name] = tools / name
+    sections = {}
+    for name, path in sorted(sources.items()):
+        text = path.read_text(encoding='utf-8-sig').strip()
+        if path.name == 'xxhash.h':
+            text = text[:text.index('*/') + 2]
+        elif path.name in ('IconsFontAwesome.h', 'vk_mem_alloc.h'):
+            text = text[:text.index('\n\n')]
+        elif path.suffix == '.h':
+            raise ValueError(f'Unexpected header {path}')
+        if not text:
+            raise ValueError(f'Empty notice {name}')
+        sections.setdefault(text, []).append(name)
+    with (target / 'LICENSES.txt').open('w', encoding='utf-8', newline='\n') as out:
+        for text, names in sections.items():
+            print('=== ' + ' | '.join(names) + ' ===\n\n' + text + '\n', file=out)
+
+
+def stage(install, target, tools, root, hardware):
+    target.mkdir()
+    notices(install, target, tools)
+    files = ['PLAY.txt', APP.split('/')[0]]
+    if SYSTEM == 'Windows' and hardware:
+        files.append('shaderc_shared.dll')
+    elif SYSTEM == 'Linux' and (install / 'lib/libshaderc_shared.so.1').is_file():
+        files.append('lib/libshaderc_shared.so.1')
+    if tools:
+        import portable
+        portable.stage(install, tools, root)
+        files.append('optimizer.pak')
+    for name in files:
+        dest = target / name
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        (install / name).rename(dest)
+    # Older release guides point to the former directory of notices.
+    guide = target / 'PLAY.txt'
+    text = guide.read_text(encoding='utf-8')
+    if 'licenses/ORIGINS.md' in text:
+        guide.write_text(text.replace('licenses/ORIGINS.md', 'LICENSES.txt'), encoding='utf-8')
+
+
+def archive(folder, name):
+    if SYSTEM != 'Windows':
+        return Path(shutil.make_archive(str(name), 'gztar', folder.parent, folder.name))
+    path = Path(str(name) + '.zip')
+    with ZipFile(path, 'w', compression=ZIP_DEFLATED) as out:
+        for f in sorted(folder.iterdir()):
+            out.write(f, 'CTTR/' + f.name, ZIP_STORED if f.name == 'optimizer.pak' else ZIP_DEFLATED)
+    return path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('iso', type=Path, nargs='?', help='US disc for the accelerated build')
-    parser.add_argument('--no-launch', action='store_true',
-                        help='Never start the player. Skip training and launch tests.')
-    parser.add_argument('--generic', action='store_true', help='Build the slower interpreter without disc data')
-    parser.add_argument('--build', type=Path, default=SOURCE.parent / 'local' / ('player-' + SYSTEM))
+    parser.add_argument('iso', type=Path, nargs='?', help='US disc for the private accelerated build')
+    parser.add_argument('--no-launch', action='store_true', help='Skip player launch checks')
+    parser.add_argument('--generic', action='store_true', help='Build the interpreter without a disc')
+    parser.add_argument('--portable', type=Path, metavar='LLVM_MINGW', help='Bundle the offline Windows optimizer')
+    parser.add_argument('--source', type=Path, default=ROOT, help='Release checkout to build')
+    parser.add_argument('--build', type=Path, help='Override the intermediate build directory')
+    parser.add_argument('--output', type=Path, default=ROOT / 'out')
     parser.add_argument('--jobs', type=int, default=min(8, os.cpu_count() or 2))
-    parser.add_argument('--sdl', type=Path, help='Use an unpacked SDL 2.32.10 source tree offline')
-    parser.add_argument('--shaderc', type=Path, help='Use a local Silk.NET.Shaderc.Native 2.23.0 archive')
-    parser.add_argument('--wgpu', type=Path, help='Use a local wgpu-native v29.0.1.1 release on macOS')
-    parser.add_argument('--software', action='store_true', help='Build without the hardware renderer')
-    parser.add_argument('--recordings', type=Path, help='Use an existing private VU capture directory')
+    parser.add_argument('--sdl', type=Path, help='SDL 2.32.10 source tree')
+    parser.add_argument('--shaderc', type=Path, help='Silk.NET.Shaderc.Native 2.23.0 archive')
+    parser.add_argument('--wgpu', type=Path, help='wgpu-native v29.0.1.1 release on macOS')
+    parser.add_argument('--software', action='store_true', help='Omit the hardware renderer')
+    parser.add_argument('--recordings', type=Path, help='Optional private VU captures')
     args = parser.parse_args()
-    if args.generic == bool(args.iso) or (args.generic and args.recordings):
-        parser.error('Choose an ISO or --generic. Only accelerated builds use recordings.')
+    if sum(map(bool, (args.generic, args.portable, args.iso))) != 1 or (args.recordings and not args.iso):
+        parser.error('Choose an ISO, --generic or --portable. Only private builds accept recordings.')
+    if args.portable and (SYSTEM != 'Windows' or args.software):
+        parser.error('--portable requires Windows hardware rendering')
+    root = args.source.resolve(strict=True)
+    source = root / 'player'
+    version = re.search(r'project\(CTTR VERSION (\d+\.\d+\.\d+)\b',
+                        (source / 'CMakeLists.txt').read_text(encoding='utf-8'))[1]
     iso = args.iso.resolve(strict=True) if args.iso else None
-    build = args.build.resolve()
     if (iso and not iso.is_file()) or args.jobs < 1:
         parser.error('Supply a file and at least one build job')
+    # Published v0.1.5 predates the portable runtime.
+    tools = args.portable.resolve(strict=True) if args.portable else None
+    if tools and not (source / 'host/optimize.cpp').is_file():
+        if root == ROOT:
+            parser.error('Missing portable launcher source')
+        print(f'v{version} predates portable support. Building the interpreter.')
+        tools = None
+    variant = 'private' if iso else 'portable' if tools else 'interpreter'
+    build = (args.build or ROOT / 'build' / (variant if root == ROOT else 'previous')).resolve()
+    if SYSTEM == 'Windows' and root != ROOT and version == '0.1.5':
+        source = legacy_player(root, build)
+    output = args.output.resolve()
     os.environ.setdefault('CC', 'clang')
     os.environ.setdefault('CXX', 'clang++')
-    config = ['cmake', '-S', SOURCE, '-B', build, '-G', 'Ninja',
-              '-DCMAKE_BUILD_TYPE=Release', '-DCTTR_ISO=' + (str(iso) if iso else '')]
-    if args.sdl:
-        config.append(f'-DFETCHCONTENT_SOURCE_DIR_SDL2={args.sdl.resolve(strict=True)}')
-    if args.shaderc:
-        config.append(f'-DCTTR_SHADERC_ARCHIVE={args.shaderc.resolve(strict=True)}')
-    if args.wgpu:
-        config.append(f'-DCTTR_WGPU_ARCHIVE={args.wgpu.resolve(strict=True)}')
+    os.environ.setdefault('CMAKE_POLICY_VERSION_MINIMUM', '3.5')
+    os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
+    config = ['cmake', '-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+              '-DBUILD_TESTING=ON', '-DCTTR_ISO=' + (str(iso) if iso else ''),
+              '-DCTTR_RECORDINGS=' + (str(args.recordings.resolve(strict=True)) if args.recordings else ''),
+              '-DCTTR_PORTABLE=' + ('ON' if tools else 'OFF')]
+    for option, path in [('FETCHCONTENT_SOURCE_DIR_SDL2', args.sdl), ('CTTR_SHADERC_ARCHIVE', args.shaderc),
+                         ('CTTR_WGPU_ARCHIVE', args.wgpu)]:
+        if path:
+            config.append(f'-D{option}={path.resolve(strict=True)}')
     if args.software:
         config.extend(['-DCTTR_HARDWARE=OFF', '-DCTTR_COMPUTE=OFF'])
     else:
         config.extend(['-UCTTR_HARDWARE', '-UCTTR_COMPUTE'])
+    run(*config)
+    run('cmake', '--build', build, '--parallel', str(args.jobs))
+    run('ctest', '--test-dir', build, '--output-on-failure', *(['-E', '^launch$'] if args.no_launch else []))
 
-    def compile_player(recordings):
-        run(*config, f'-DCTTR_RECORDINGS={recordings}')
-        run('cmake', '--build', build, '--target', 'CTTR', '--parallel', str(args.jobs))
-
-    recordings = args.recordings.resolve(strict=True) if args.recordings else build / 'training'
-    if iso and not args.recordings and not all(any((recordings / name).glob('*.bin')) for name in ('vu0', 'vu1')):
-        if args.no_launch:
-            recordings = ''
-        else:
-            from train import capture
-            compile_player('')
-            capture(build / APP, iso, recordings)
-    compile_player(recordings if iso else '')
-    # A fresh staging directory prevents old saves, caches or recordings from
-    # slipping into the archive, including when rebuilding in the same folder.
-    stage = Path(tempfile.mkdtemp(prefix='package-', dir=build))
-    title = 'CTTR-' + ('macOS' if SYSTEM == 'Darwin' else SYSTEM) + '-' + platform.machine()
-    if args.generic:
-        title += '-interpreter'
-    folder = stage / title
-    run('cmake', '--install', build, '--prefix', folder)
-    if not args.no_launch:
-        run(sys.executable, SOURCE / 'tests' / 'launch.py', folder / APP, *([iso] if iso else []))
-    archive = shutil.make_archive(str(build / title), 'zip' if SYSTEM == 'Windows' else 'gztar',
-                                  root_dir=stage, base_dir=title)
-    print(f'Player at {folder / APP}')
-    print(f'{"Private" if iso else "Interpreter"} archive at {archive}')
+    # Only a tested, fresh install can be published. Private executables
+    # have a separate destination and never produce a distributable ZIP.
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output, prefix='.stage-') as tmp:
+        install, folder = Path(tmp) / 'install', Path(tmp) / 'CTTR'
+        run('cmake', '--install', build, '--prefix', install, *(['--strip'] if SYSTEM == 'Windows' else []))
+        stage(install, folder, tools, root, not args.software)
+        if not args.no_launch:
+            run(sys.executable, source / 'tests/launch.py', folder / APP, *([iso] if iso else []))
+            if tools:
+                run(sys.executable, ROOT / 'player/tests/portable_test.py', folder)
+        if not iso:
+            system = {'Windows': 'windows-x64', 'Darwin': 'macos-' + platform.machine(),
+                      'Linux': 'linux-' + platform.machine()}[SYSTEM]
+            suffix = '' if tools else '-interpreter'
+            result = archive(folder, Path(tmp) / f'CTTR-v{version}-{system}{suffix}')
+            print('Archive:', result.replace(output / result.name))
+        if SYSTEM == 'Windows' or iso:
+            dest = output / ('CTTR' if tools else variant)
+            dest.mkdir(exist_ok=True)
+            for item in folder.iterdir():
+                if item.is_dir():
+                    shutil.copytree(item, dest / item.name, dirs_exist_ok=True)
+                else:
+                    item.replace(dest / item.name)
+            # Only retire the old relay file after replacing the executable.
+            if SYSTEM == 'Windows':
+                (dest / 'lobby.txt').unlink(missing_ok=True)
+            print('Player:', dest / APP)
 
 
 if __name__ == '__main__':

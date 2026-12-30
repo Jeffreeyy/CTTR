@@ -23,12 +23,10 @@ Parts by others in the project's own files, under their own licenses (all allow 
                                         BSD 2-clause, text in runtime/src/ipu/NOTICE
   runtime/src/gs/gpu/gpu.cpp            inflate_rfc1951, altered from puff, Copyright (C) 2002-2013 Mark Adler, zlib license,
                                         text in the file
-  tools/ps2_disc_toolkit/containers.py  CHD format after MAME, Copyright (c) Aaron Giles, MAMEdev and contributors, BSD 3-clause,
-                                        text in the file
 The legacy save importer (runtime/src/iop/mcfs.cpp) follows mymc by Ross Ridge, which is in the public domain.
 Libraries inside pcsx2-gs keep their own licenses, next to their files.
 The embedded Input Prompts 1.5A artwork is by Kenney (https://kenney.nl/assets/input-prompts).
-Kenney released the artwork under CC0. See licenses/Kenney/License.txt.
+Kenney released the artwork under CC0. See the Kenney section of LICENSES.txt.
 
-Downloaded from their own release pages when you build, not part of this source: wgpu-native (MIT or Apache-2.0), SDL2 (zlib),
-Microsoft's DirectX Shader Compiler (dxcompiler.dll and dxil.dll, Microsoft's own terms: for use on your own PC) and the build tools.
+The build obtains SDL2, shaderc or wgpu-native as needed for the target platform. The portable Windows release includes
+parts of LLVM-MinGW and its Python runtime. See LICENSES.txt for the notices for the packaged components.

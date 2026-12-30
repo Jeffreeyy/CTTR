@@ -279,9 +279,10 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
         if (mode==input::Mode::race && x0<=192*16 && x1>=447*16 && y0<0 && y1<=100*16)
             return {0,-1};
         if (menu) return {};
-        // The race intro draws the Start Now button separately from the
-        // centered caption. Its left edge alone would attach it to the map.
-        if (prompt && mode==input::Mode::race && x0>=192*16 && x1<=320*16) return {};
+        // Only Start Now lives in the centered bottom row. Tutorial
+        // buttons occupy the same columns, but the left-hand speech
+        // bubble ends at y=372, including the Continue button's shadow.
+        if (prompt && mode==input::Mode::race && y0>=375*16 && x0>=192*16 && x1<=320*16) return {};
         const int edge=x1<=300*16 ? -1 : x0>=340*16 ? 1 : 0;
         if (!edge) return {};
         if (mode==input::Mode::foot) {
