@@ -11,13 +11,20 @@ on:
         options:
           - Latest published release
           - Selected branch or tag
+      runner:
+        description: Windows runner
+        type: choice
+        default: windows-2025
+        options:
+          - windows-2025
+          - windows-2022
 
 permissions:
   contents: read
 
 jobs:
   windows:
-    runs-on: windows-2025
+    runs-on: ${{ inputs.runner == 'windows-2022' && 'windows-2022' || 'windows-2025' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

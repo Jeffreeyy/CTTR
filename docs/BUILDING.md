@@ -4,12 +4,14 @@
 
 ## Build with GitHub Actions
 
-Open **Actions → Build Windows release → Run workflow** on the default branch. The [release workflow](../.github/workflows/release.yml) has two choices.
+Open **Actions → Build Windows release → Run workflow** on the default branch. The [release workflow](../.github/workflows/release.yml) has two source choices.
 
 | Source | Result |
 | --- | --- |
 | Latest published release | Uses the tag of GitHub's latest stable release. If there is no published release, it selects the highest stable `vX.Y.Z` tag. |
 | Selected branch or tag | Builds the commit selected in the Run workflow menu, including unreleased changes. |
+
+Leave **Windows runner** on `windows-2025` for normal builds. If a job stays queued without a runner, you can retry with `windows-2022`. Both images use the same pinned compiler, build command and tests.
 
 The runner checks out the source, builds in Release mode, runs CTest, checks the installed program and uploads a single ZIP under **Artifacts**. The summary shows its SHA-256 digest. The workflow has read-only repository access. It never tags commits, publishes releases or uploads a local profile. No game files or additional secrets are needed.
 
