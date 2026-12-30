@@ -7,6 +7,30 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
     if (!is_open()) return sheet;
     sheet.contrast=cttr::ui::contrast!=0;
     slots_.fill(-1);
+    if (entering_name()) {
+        entry_count_=page_size_=1;
+        constexpr unsigned gold=0xffffcc00u,white=0xffffffffu;
+        sheet.section=int(page_);
+        sheet.item=nameGrid.cell;
+        sheet.selected=0;
+        sheet.text[Sheet::title]="NAME SELECTION";
+        if (icons) (*icons)[g::square].group=g::Group::box;
+        for (int i=0;i<cttr::online::maxName;i++) {
+            const float x=(i-3.5f)*.061f;
+            if (icons) sheet.details.push_back({"\xbc",x,.465f,.74f,white});
+            if (i<int(draftName.size())) sheet.details.push_back({draftName.substr(i,1),x,.465f,1.f,gold});
+        }
+        for (int i=0;i<=NameGrid::done;i++) {
+            bool selected=i==nameGrid.cell;
+            auto text=nameGrid.key(i);
+            float scale=text.size()==1?.8f:text=="CLR"?.42f:.49f;
+            if (selected) scale*=1.14f;
+            sheet.details.push_back({text,keyX(i),gridY-gridPitch*(i/13)+(.85f-scale)*.015625f,scale,
+                                     selected?gold:sheet.contrast?white:0xffc48abdu});
+        }
+        sheet.text[6]=draftName.empty()?"EMPTY - AUTOMATIC NAME":"";
+        return sheet;
+    }
     const bool bindings=on_keys_page();
     constexpr size_t perLine=3;
     if (bindings) {
@@ -122,7 +146,7 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
                 (*icons)[save?g::cross:g::circle]=g::key(row.value);
                 label+=save?"  \xb9":"  \xba";
             }
-            if (row.adjust) label+=" - "+row.value;
+            if (row.adjust && !row.value.empty()) label+=" - "+row.value;
             line(i-top_,i,std::move(label));
         }
     }
@@ -131,7 +155,7 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
         sheet.text[4]="Left / Right - Move";
         sheet.text[5]=code.hint.empty()?"Up / Down - Change digit":code.hint;
     }
-    const bool showPicks=on_board() && page_==Page::room;
+    const bool showPicks=page_==Page::room;
     if (on_lobby() || showPicks) {
         const auto& room=v.lobby;
         if (room.phase==cttr::online::Phase::room) {
@@ -154,6 +178,7 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
                     if (i<4) sheet.text[i]=label;
                     else sheet.text[i-4]+="     "+label;
                 }
+                if (icons) detailedRoster(sheet,*icons,room,showPicks,on_board());
                 heading=showPicks?"DRIVERS AND CARS":("ROOM "+cttr::online::grouped(room.code)+"   "+std::to_string(room.size())+"/8");
                 if (!v.lobbyNote.empty()) heading=v.lobbyNote;
                 for (int i=0;i<(showPicks?2:3);i++) line(i+4,i,rows_[i].label);
@@ -169,13 +194,32 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
         }
     }
     if (page_==Page::display && entries<6 && cttr::view().width) sheet.text[5]=subtitle_;
-    if (entering_name()) {
-        sheet.text[4]="A-Z and 0-9 - Max 8";
-        sheet.text[5]="Empty - Automatic name";
-    }
     if (in_garage()) {
-        sheet.text[4]=v.lobby.ready()?"Mark not ready to edit":"Left / Right to choose";
-        sheet.text[5]="You - "+v.lobby.members[v.lobby.slot].name;
+        if (v.preview && icons) {
+            const auto& m=v.lobby.members[v.lobby.slot];
+            heading=on_board()?"":"DRIVER AND CAR";
+            slots_.fill(-1);
+            for (int i=0;i<3;i++) sheet.text[i].clear();
+            line(5,2,rows_[2].label);
+            if (selected_<2) sheet.selected=selected_;
+            const float y=on_board()?.433f:.403f;
+            sheet.details.push_back({"\xbc",-.13f,y,on_board()?3.7f:2.92f,0xffffffffu});
+            sheet.details.push_back({"\xb7",.132f,y,on_board()?3.95f:3.35f,0xffffffffu});
+            for (int i=0;i<2;++i) {
+                auto value=i?"CAR "+std::to_string(m.car+1)+" / 3":std::string(cttr::online::drivers[m.driver]);
+                for (auto& ch:value) if (ch>='a' && ch<='z') ch-=32;
+                const bool focus=i==selected_;
+                if (focus && !m.ready) value="< "+value+" >";
+                const float size=std::min(focus?.91f:.8f,8.5f/value.size());
+                sheet.details.push_back({value,i?.133f:-.133f,.323f,size,
+                    focus?0xffffcc00u:sheet.contrast?0xffffffffu:0xffc48abdu});
+            }
+            (*icons)[g::square].preview=v.preview.driver;
+            (*icons)[g::rightStick].preview=v.preview.car;
+        } else {
+            sheet.text[4]=v.lobby.ready()?"Mark not ready to edit":"Left / Right to choose";
+            sheet.text[5]="You - "+v.lobby.members[v.lobby.slot].name;
+        }
     }
     if (!on_shortcuts() && !(on_lobby() && v.lobby.phase==cttr::online::Phase::room && v.lobby.match.empty())) {
         std::string action=capturing_?"Cancel":"Back";

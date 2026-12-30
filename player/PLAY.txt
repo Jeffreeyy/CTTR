@@ -15,11 +15,14 @@ the mouse. On foot, use WASD, Space to jump, E to interact and left click
 to spin. Race with W/S and A/D. Space clashes, E swaps roles and left
 click fires. Move the mouse to aim as gunner offline.
 
-On Windows, open Multiplayer > Online / LAN. Use the same release on each
-PC. The default online server is built into CTTR.exe. For a custom server,
-set CTTR_LOBBY_URL on every PC before launching. The host shares an
-eight-digit room code. Choose a car and driver, then ready up. F10 ends
+On Windows, open Multiplayer > Online / LAN or Pause > Multiplayer. Use
+the same release on each PC. Type a nickname or use the name grid and
+select Done. The host shares an eight-digit room code. Updated servers
+can show the connection's country flag beside each online nickname.
+Choose your driver and car with the 3D previews, then ready up. F10 ends
 the race for everyone. Online play uses keyboard or controller aim.
+CTTR.exe includes a default server. For a custom server, set
+CTTR_LOBBY_URL on every PC before launching.
 
 Regular saves are in saves/ under your profile. F5 and F8 use quick saves.
 Back up your profile before updating. Extract updates into a fresh folder.

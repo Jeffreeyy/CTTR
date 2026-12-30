@@ -33,7 +33,6 @@ void Menu::populate(const Values& v) {
         add(C::sound,"Audio",">");
         add(C::accessibility,"Accessibility",">");
         add(C::input,"Input",">");
-        onlineRow();
     } else if (page_==Page::online) {
         const bool racing=!room.match.empty();
         if (room.phase!=lastPhase_ || racing!=racing_) selected_=0;
@@ -69,16 +68,11 @@ void Menu::populate(const Values& v) {
         title_="ROOM "+cttr::online::grouped(room.code);
         add(C::copyCode,"Copy room code");
         add(C::leaveRoom,room.host?"Close lobby":"Leave lobby");
-    } else if (page_==Page::name) {
-        title_="SET NICKNAME";
-        add(C::saveName,draftName.empty()?"Type your name":draftName);
-        add(C::saveName,"Save nickname");
-        add(C::clearName,"Clear");
     } else if (page_==Page::garage) {
         const auto& m=room.members[room.slot];
         title_="DRIVER AND CAR";
-        add(C::driver,"Driver",std::string(cttr::online::drivers[m.driver]),!m.ready);
-        add(C::car,"Car",std::to_string(m.car+1)+" / 3",!m.ready);
+        add(C::driver,"Driver - "+std::string(cttr::online::drivers[m.driver]),"",!m.ready);
+        add(C::car,"Car - "+std::to_string(m.car+1)+" / 3","",!m.ready);
         add(C::ready,m.ready?"Mark not ready":"Ready up");
     } else if (page_==Page::code) {
         title_="JOIN LOBBY";

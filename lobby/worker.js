@@ -20,6 +20,12 @@ export default {
       const room = env.ROOMS.getByName(grid ? "grid/"+code : code);
       const headers = new Headers(request.headers);
       headers.set("X-CTTR-Code", code);
+      // Only trust the edge's coarse location. Never accept a country
+      // header supplied by the connecting player.
+      headers.delete("X-CTTR-Country");
+      const country = request.cf?.country;
+      if (grid && headers.get("X-CTTR-Flags") === "1" && /^[A-Z]{2}$/.test(country) && country !== "XX")
+        headers.set("X-CTTR-Country", country);
       const result = await room.fetch(request.url, { headers });
       if (!hosting || result.status !== 409) return result;
     }
@@ -79,6 +85,7 @@ export class Room {
     if (!/^[A-Z0-9]{1,8}$/.test(name) || taken()) return new Response(null, {status:422});
     const [client, ws] = Object.values(new WebSocketPair());
     const info = { grid:true, slot, name, code:request.headers.get("X-CTTR-Code"),
+      flags:request.headers.get("X-CTTR-Flags")==="1", country:request.headers.get("X-CTTR-Country"),
       ready:0, driver:slot, car:0, seen:Date.now(), count:0 };
     this.ctx.acceptWebSocket(ws, ["grid"]);
     ws.serializeAttachment(info);
@@ -88,9 +95,11 @@ export class Room {
   }
 
   publishGrid(seats) {
-    const roster = seats.map(p => p ? ""+p.info.ready+p.info.driver+p.info.car+p.info.name : "-").join(" ");
+    const roster = seats.map(p => p ? ""+p.info.ready+p.info.driver+p.info.car+p.info.name : "-");
+    const flagged = roster.map((name,i) => seats[i]?.info.country ? name+":"+seats[i].info.country : name).join(" ");
+    const plain = roster.join(" ");
     for (const {ws,info} of seats.filter(Boolean))
-      ws.send(`GRID ${info.code} ${info.slot} ${roster}`);
+      ws.send(`GRID ${info.code} ${info.slot} ${info.flags ? flagged : plain}`);
   }
 
   stopGrid(seats) {

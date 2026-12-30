@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 const config = JSON.parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url)));
 const runtime = new Miniflare(convertV4MiniflareOptions({
   host: "127.0.0.1",
+  cf: { country: "NL" },
   // The whole suite shares one loopback address, including the native clients.
   ratelimits: { ATTEMPTS: { ...config.ratelimits[0], simple: { ...config.ratelimits[0].simple, limit: 90 } } },
   port: process.env.CTTR_LOBBY_TEST ? 8787 : 0,
@@ -27,11 +28,13 @@ if (process.env.CTTR_LOBBY_TEST) {
   });
 }
 
-async function connect(route, code, racing=true, name) {
+async function connect(route, code, racing=true, name, flags=false) {
   const url = new URL((name === undefined ? "/v1/" : "/v2/") + route, await runtime.ready);
   url.protocol = "ws:";
   const headers = code === undefined ? {} : { "X-CTTR-Code": code };
   if (name !== undefined) headers["X-CTTR-Name"]=name;
+  headers["X-CTTR-Country"]="DE"; // untrusted client input
+  if (flags) headers["X-CTTR-Flags"]="1";
   if (racing) headers["X-CTTR-Netplay"]="1";
   const socket = new WebSocket(url, { headers });
   const queue = [];
@@ -56,6 +59,30 @@ async function connect(route, code, racing=true, name) {
     read: () => queue.length ? Promise.resolve(queue.shift()) : new Promise(resolve => { receive = resolve; })
   };
 }
+
+test("host sees its own country immediately and both players see both flags after joining", {timeout: 10000}, async () => {
+  const host=await connect("host",undefined,true,"RACER",true);
+  const initial=await host.read();
+  const code=initial.split(" ")[1];
+  assert.equal(initial,`GRID ${code} 0 000RACER:NL - - - - - - -`);
+  const guest=await connect("join",code,true,"GUEST",true);
+  for (const [i,player] of [host,guest].entries())
+    assert.equal(await player.read(),`GRID ${code} ${i} 000RACER:NL 010GUEST:NL - - - - - -`);
+  guest.socket.close();
+  host.socket.close();
+});
+
+test("only flag-aware sockets get country codes from the edge", {timeout: 10000}, async () => {
+  const host=await connect("host",undefined,true,"HOST",true);
+  const initial=await host.read();
+  const code=initial.split(" ")[1];
+  assert.equal(initial,`GRID ${code} 0 000HOST:NL - - - - - - -`);
+  const old=await connect("join",code,true,"OLD");
+  assert.equal(await host.read(),`GRID ${code} 0 000HOST:NL 010OLD - - - - - -`);
+  assert.equal(await old.read(),`GRID ${code} 1 000HOST 010OLD - - - - - -`);
+  old.socket.close();
+  host.socket.close();
+});
 
 test("named grid, locked picks, host-only start and mid-race join", {timeout: 10000}, async () => {
   const host=await connect("host",undefined,true,"JEFFREY");

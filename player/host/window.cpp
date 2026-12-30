@@ -150,6 +150,8 @@ keymap::Config g_otherKeys;
 bool g_otherAim=true;
 cttr::input::Profiles g_pc;
 cttr::pause::Pointer g_pause_pointer;
+cttr::pause::RootCursor g_root_cursor;
+bool g_click_multiplayer=false;
 unsigned g_pause_page=0;
 cttr::glyph::Layout g_icons;
 bool g_gunner=false;
@@ -158,7 +160,7 @@ cttr::input::Mode g_play_mode{};
 bool g_edit_layout=false;
 int g_game_row=-1;
 cttr::pause::Pointer g_game_pointer;
-void open_menu(const char* why,bool from_pause,bool board=false);
+void open_menu(const char* why,bool from_pause,bool board=false,bool lobby=false);
 // Order matches the game's button bits, shared by controller capture and hints.
 constexpr int actions[]={
     keymap::Select,keymap::L3,keymap::R3,keymap::Start,keymap::DpadUp,keymap::DpadRight,
@@ -954,6 +956,13 @@ void poll_port(int port) {
             g_game_row=-1;
         }
         if (g_game_pointer.target>=0 && pressed) g_game_pointer.cancel();
+        if (cttr::board::enabled && g_game_pointer.target<0) {
+            const int direction=(pressed&kUp) || ly<50?-1:(pressed&kDown) || ly>205?1:0;
+            if (g_root_cursor.step(g_pause_page,direction) && g_pause_pointer.target<0) {
+                pressed&=~(kUp|kDown);
+                ly=128;
+            }
+        }
         if (g_game_pointer.target>=0) {
             using cttr::pause::Action;
             switch (g_game_pointer.sample(g_pause_page,frame)) {
@@ -968,8 +977,11 @@ void poll_port(int port) {
             // configuration screen can receive it. Split Screen passes through.
             open_menu("Online / LAN",false,true);
         } else if (cttr::pause::settingsSelected(g_pause_page) && (pressed&kCross)) {
+            if (g_pause_pointer.target==cttr::pause::settingsRow)
+                cttr::pause::multiplayerFocus=g_click_multiplayer;
             g_pause_pointer.cancel();
-            open_menu("Settings",true);
+            const bool lobby=cttr::board::enabled && cttr::pause::multiplayerFocus;
+            open_menu(lobby?"Multiplayer":"Settings",true,false,lobby);
         }
     }
     if (g_menu.is_open()) g_block_input[port] = true;
@@ -1097,6 +1109,17 @@ void publish_menu() {
     v.multiplayer=true;
 #endif
     v.lobby=g_room;
+    if (g_menu.in_garage() && g_room.slot<cttr::online::capacity && g_room.members[g_room.slot]) {
+        const auto& m=g_room.members[g_room.slot];
+        static unsigned last=~0u;
+        static cttr::garage::Selection preview;
+        const unsigned choice=m.driver*3+m.car;
+        if (choice!=last) {
+            preview=cttr::garage::load(cttr::machine::os::path(cttr::machine::g_options.disc_path),m.driver,m.car);
+            last=choice;
+        }
+        v.preview=preview;
+    }
     v.nickname=g_nickname;
     v.lan=g_lan;
     v.configured=!g_lobby_url.empty();
@@ -1232,7 +1255,7 @@ void refresh_room() {
     if (redraw && g_menu.is_open()) publish_menu();
 }
 
-void open_menu(const char *why,bool from_pause,bool board) {
+void open_menu(const char *why,bool from_pause,bool board,bool lobby) {
     if (g_menu.is_open() || (!board && !g_pause_page)) return;
     reload_keys_if_changed();
     g_pause_pointer.cancel();
@@ -1240,7 +1263,7 @@ void open_menu(const char *why,bool from_pause,bool board) {
     cttr::ui::players=std::clamp(cttr::machine::pad_count(),1,4);
     g_shortcut.target=cttr::pause::Shortcut::none;
     g_board_wheel=false;
-    if (board) g_menu.open_board();
+    if (board || lobby) g_menu.open_lobby(board);
     else g_menu.open(!from_pause);
     g_play_mode=g_pc.mode;
     g_menu.set_picture_entries(!cttr::machine::gs::backend_on());
@@ -1404,7 +1427,10 @@ void menu_command(quickmenu::Command c, int step) {
         break;
     case Command::startRace: g_online.start(); break;
     case Command::endRace: g_online.stopRace(); break;
-    case Command::nickname: g_menu.draftName=g_nickname;break;
+    case Command::nickname:
+        g_menu.draftName=g_nickname;
+        if (!g_nickname.empty()) g_menu.nameGrid.cell=quickmenu::Menu::NameGrid::done;
+        break;
     case Command::saveName: {
         g_nickname=g_menu.draftName;
         const auto path=cttr::machine::quick_folder("nickname.txt");
@@ -1578,7 +1604,14 @@ bool menu_pointer_select() {
     int x = 0, y = 0, ww = 1, wh = 1;
     SDL_GetMouseState(&x, &y);
     SDL_GetWindowSize(g_window, &ww, &wh);
-    return g_menu.pick_row(cttr::pause::hit(x,y,ww,wh,cttr::view().ratio(),g_menu.on_board()),x<ww/2?-1:1);
+    if (g_menu.entering_name()) return g_menu.pick_name(x,y,ww,wh,cttr::view().ratio());
+    const float aspect=cttr::view().ratio();
+    const int row=cttr::pause::hit(x,y,ww,wh,aspect,g_menu.on_board());
+    if (row>=0 && row<5 && g_menu.in_garage()) {
+        const float height=std::min(float(wh),float(ww)/std::max(aspect,4.f/3));
+        if (g_menu.pick_preview((x-ww*.5f)*.75f/height)) return true;
+    }
+    return g_menu.pick_row(row,x<ww/2?-1:1);
 }
 
 void menu_shortcut(cttr::pause::Shortcut::Target target) {
@@ -1670,6 +1703,11 @@ bool menu_event(const SDL_Event &e) {
         return false;
     }
     const auto side = [](int step) {
+        if (g_menu.entering_name()) {
+            g_menu.nameGrid.move(step,0);
+            publish_menu();
+            return;
+        }
         const bool option=g_menu.on_keys_page() && !g_menu.on_buttons_page() &&
                           g_menu.key_row()>=g_pc.rowsCount() && g_menu.key_row()<g_pc.rows();
         menu_command(option?Command::key_edit:g_menu.side(),step);
@@ -1686,12 +1724,13 @@ bool menu_event(const SDL_Event &e) {
     };
     if (g_menu.capturing()) return capture_event(e);
     if (g_menu.entering_name() && e.type==SDL_KEYDOWN) {
-        const auto key=e.key.keysym.sym?e.key.keysym.sym:SDL_GetKeyFromScancode(e.key.keysym.scancode);
-        auto& name=g_menu.draftName;
+        auto key=e.key.keysym.sym?e.key.keysym.sym:SDL_GetKeyFromScancode(e.key.keysym.scancode);
+        if (key>=SDLK_KP_1 && key<=SDLK_KP_0) key='0'+(key-SDLK_KP_1+1)%10;
         if (key==SDLK_BACKSPACE || key==SDLK_DELETE || (key>='a' && key<='z') || (key>='0' && key<='9')) {
-            if (key==SDLK_DELETE) name.clear();
-            else if (key==SDLK_BACKSPACE) { if (!name.empty()) name.pop_back(); }
-            else if (name.size()<cttr::online::maxName) name+=char(key>='a'?key-32:key);
+            g_menu.type_name(key==SDLK_DELETE?0:key==SDLK_BACKSPACE?'\b':char(key>='a'?key-32:key));
+            // Direct typing makes Enter save. Arrow navigation keeps
+            // Enter and Space available to press the highlighted key.
+            g_menu.nameGrid.cell=quickmenu::Menu::NameGrid::done;
             publish_menu();
             return true;
         }
@@ -1748,6 +1787,9 @@ bool menu_event(const SDL_Event &e) {
         case SDL_CONTROLLER_BUTTON_DPAD_LEFT: side(-1); break;
         case SDL_CONTROLLER_BUTTON_DPAD_RIGHT: side(1); break;
         case SDL_CONTROLLER_BUTTON_A: menu_command(g_menu.choose(), 1); break;  // Cross (the bottom button)
+        case SDL_CONTROLLER_BUTTON_X:
+            if (g_menu.entering_name()) { g_menu.type_name('\b'); publish_menu(); }
+            break;
         case SDL_CONTROLLER_BUTTON_Y:
             back("Triangle");
             break;
@@ -1757,6 +1799,11 @@ bool menu_event(const SDL_Event &e) {
             else close_menu("the Guide button");
             break;
         case SDL_CONTROLLER_BUTTON_START:
+            if (g_menu.entering_name()) {
+                g_menu.nameGrid.cell=quickmenu::Menu::NameGrid::done;
+                menu_command(g_menu.choose(),1);
+                break;
+            }
             if (g_menu.on_board()) { close_menu("Start"); break; }
             close_menu("Start");
             g_shortcut.request(cttr::pause::Shortcut::resume,cttr::machine::frames_run());
@@ -1766,14 +1813,17 @@ bool menu_event(const SDL_Event &e) {
         return true;
     case SDL_CONTROLLERBUTTONUP: return true;
     case SDL_CONTROLLERAXISMOTION:
-        if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY) {
+        if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTY ||
+            (g_menu.entering_name() && e.caxis.axis==SDL_CONTROLLER_AXIS_LEFTX)) {
             // the left stick moves the highlight once per push
             int port = 0;
             for (int p = 0; p < 4; ++p)
                 if (g_pads[p] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(g_pads[p])) == e.caxis.which) port = p;
-            int &was = g_stick_step[port];
+            static int horizontal[4]{};
+            const bool x=e.caxis.axis==SDL_CONTROLLER_AXIS_LEFTX;
+            int &was = x?horizontal[port]:g_stick_step[port];
             const int now = e.caxis.value < -20000 ? -1 : e.caxis.value > 20000 ? 1 : (std::abs(e.caxis.value) < 8000 ? 0 : was);
-            if (now && now != was) move(now);
+            if (now && now != was) { if (x) side(now); else move(now); }
             was = now;
         }
         return true;
@@ -1928,6 +1978,11 @@ void poll() {
             int w=0,h=0;
             SDL_GetWindowSize(g_window,&w,&h);
             int row=cttr::pause::hit(e.button.x,e.button.y,w,h,cttr::view().ratio());
+            if (cttr::board::enabled && cttr::pause::enabled(g_pause_page,cttr::pause::settingsRow)) {
+                row=cttr::pause::rootHit(e.button.x,e.button.y,w,h,cttr::view().ratio());
+                g_click_multiplayer=row==cttr::pause::settingsRow;
+                if (row>cttr::pause::settingsRow) --row;
+            }
             g_pc_click=true;
             g_pause_pointer.click(row,g_pause_page,cttr::machine::frames_run());
         }

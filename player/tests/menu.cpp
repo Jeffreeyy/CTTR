@@ -8,6 +8,7 @@
 #include "native/device_input.hpp"
 #include "native/prompt_textures.hpp"
 #include "native/kenney/atlas.hpp"
+#include "iso.hpp"
 
 // Exercise the two front-end widgets through the same callbacks as the
 // interpreter and accelerated player. No running game or disc required.
@@ -228,7 +229,30 @@ static void raceSetup(std::vector<std::uint8_t>& ram) {
     game.reset();
 }
 
-int main() {
+// Optional local disc check. All three cars for each driver must produce
+// distinct, textured, turning geometry, with no dependency on a save.
+static void checkGarage(const std::filesystem::path& path) {
+    using namespace cttr;
+    assert(machine::disc::image.open(path));
+    std::set<std::vector<std::uint32_t>> drivers,cars;
+    auto sample=[](const garage::Preview& p) {
+        auto image=garage::render(*p,128,0);
+        assert(std::count_if(image.begin(),image.end(),[](auto v){return (v>>24)==128;})>500);
+        assert(image!=garage::render(*p,128,1));
+        return image;
+    };
+    for (unsigned i=0;i<8;i++) for (unsigned j=0;j<3;j++) {
+        auto pair=garage::load(path,i,j);
+        assert(pair);
+        drivers.insert(sample(pair.driver));
+        cars.insert(sample(pair.car));
+    }
+    assert(drivers.size()==8 && cars.size()==24);
+    assert(!garage::load(path,8,0) && !garage::load(path,0,3));
+}
+
+int main(int argc,char** argv) {
+    if (argc==2) checkGarage(argv[1]);
     using namespace cttr::ui;
     using C=quickmenu::Command;
     native=true;
@@ -449,6 +473,10 @@ int main() {
             assert(lobby.pick_row(row,1) && lobby.choose()==expected);
             return show();
         };
+        lobby.open();
+        assert(show().text[5].empty() && !lobby.pick_row(5,1));
+        lobby.open_lobby();
+        assert(show().text[0]=="HOST LOBBY" && !lobby.on_board() && !lobby.back());
         lobby.open(true);
         assert(show().text[2]=="MULTIPLAYER" && show().text[5]=="QUIT TO DESKTOP");
         assert(click(2).text[0]=="HOST LOBBY");
@@ -456,13 +484,21 @@ int main() {
         assert(click(2,C::network).text[2]=="NETWORK - LAN");
         values.lan=false;
         assert(click(2,C::network).text[2]=="NETWORK - ONLINE");
-        assert(click(3,C::nickname).text[7]=="SET NICKNAME");
-        lobby.draftName="RACER123";
-        assert(show().text[0]=="RACER123");
-        assert(click(2).text[0]=="TYPE YOUR NAME");
-        lobby.draftName="MAX";
-        click(0,C::saveName);
-        assert(lobby.draftName=="MAX");
+        assert(click(3,C::nickname).text[7]=="NAME SELECTION");
+        assert(lobby.choose()==C::none && lobby.draftName=="A");
+        lobby.move(1);
+        assert(lobby.choose()==C::none && lobby.draftName=="AN");
+        lobby.move(1);
+        assert(lobby.choose()==C::none && lobby.draftName=="A");
+        lobby.nameGrid.move(1,0);
+        assert(lobby.choose()==C::none && lobby.draftName.empty());
+        lobby.nameGrid.move(1,0);
+        assert(lobby.choose()==C::none && lobby.draftName=="1");
+        for (char c:std::string("RACER123")) lobby.type_name(c);
+        assert(lobby.draftName=="1RACER12" && lobby.nameGrid.cell==38);
+        assert(lobby.pick_name(1262,665,1920,1080,16.f/9));
+        assert(lobby.choose()==C::saveName && lobby.on_lobby());
+        show();
         click(0,C::hostRoom);
         values.lobby.phase=cttr::online::Phase::connecting;
         values.lobby.host=true;
@@ -485,13 +521,30 @@ int main() {
         click(0,C::joinRoom);
         assert(cttr::online::update(values.lobby,"GRID 00213004 1 100HOST 010SAM - - - - - -"));
         assert(show().text[7]=="ROOM 0021 3004   2/8" && show().roster[1]=="YOU SAM");
+        {
+            cttr::glyph::Layout layout{};
+            assert(lobby.game_page(values,&layout).details.size()==8);
+            values.lobby.members[1].country="ZZ";
+            assert(lobby.game_page(values,&layout).details.size()==8);
+            assert(layout[cttr::glyph::square].extra.empty());
+            values.lobby.members[0].country="NL";
+            auto flags=lobby.game_page(values,&layout);
+            assert(flags.details.size()==9 && flags.details[0].text=="HOST OK");
+            auto& strip=layout[cttr::glyph::square];
+            assert(strip.extra[0].art=="flag_NL" && strip.extra[1].art.empty());
+            auto sprite=cttr::glyph::Sprite(strip,false,256);
+            auto from=sprite.pixels.begin()+256*192;
+            assert(std::all_of(sprite.pixels.begin(),from,[](auto p){return p==0;}));
+            assert(std::any_of(from,sprite.pixels.end(),[](auto p){return p!=0;}));
+            values.lobby.members[0].country.clear();
+        }
         click(4,C::ready);
         values.lobby.members[1].ready=true;
         assert(show().text[4]=="MARK NOT READY" && show().ready[1]);
         assert(!lobby.pick_row(2,1));
-        assert(click(6).text[1]=="LEAVE LOBBY");
-        click(0,C::copyCode);
-        click(1,C::leaveRoom);
+        assert(click(6).text[5]=="LEAVE LOBBY");
+        click(4,C::copyCode);
+        click(5,C::leaveRoom);
         values.lobby={};
         values.lobby.error="Host closed the room";
         assert(show().text[5]=="HOST CLOSED THE ROOM" && show().selected==0);

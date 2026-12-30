@@ -4,8 +4,15 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <vector>
 
 namespace cttr::pause {
+struct Label {
+    std::string text;
+    float x,y,size;
+    unsigned color;
+    bool left=false;
+};
 // SDL publishes menu data only. The EE consumes one coherent page for the
 // whole frame, through the game's own Scrooby text widgets.
 struct Sheet {
@@ -15,6 +22,7 @@ struct Sheet {
     std::array<std::string,8> roster{};
     std::array<bool,8> ready{};
     bool standings=false;
+    std::vector<Label> details;
     std::array<unsigned,8> places{};
     int seat=-1;
     int selected=-1;
@@ -82,6 +90,29 @@ struct WidgetEdit {
         const unsigned scratch=at+0x10;
         std::memcpy(w+0x10,text,units*sizeof(char16_t));
         std::memcpy(w+0x8c,&scratch,4);
+    }
+
+    bool label(unsigned char* ram,unsigned at,const Label& line,bool board=false) {
+        if (line.text.size()>31 || at<0x700000 || at>0x1ffff00 || (at&3)) return false;
+        auto* w=ram+at;
+        unsigned type,flags;
+        std::memcpy(&type,w,4);
+        std::memcpy(&flags,w+0x6c,4);
+        if (type!=0x574de0 || (flags&255)!=4) return false;
+        std::array<char16_t,32> text{};
+        for (size_t i=0;i<line.text.size();i++) text[i]=static_cast<unsigned char>(line.text[i]);
+        replaceText(ram,at,text.data(),line.text.size()+1);
+        auto put=[&](int off,auto v){static_assert(sizeof(v)==4);std::memcpy(w+off,&v,4);};
+        put(0x6c,flags&~(line.left?0x200ffu:0x20000u));
+        put(0x50,line.color);
+        put(0x54,line.color);
+        put(0x58,0x00160280u);
+        put(0x5c,line.x+(line.left?.5f:0.f));
+        put(0x60,line.y-(board?boardOffset:0.f));
+        put(0x64,0.f);
+        put(0x68,0.f);
+        put(0x9c,line.size);
+        return true;
     }
 
     bool begin(unsigned char* ram,unsigned at,int row,const Sheet& sheet,bool board=false) {

@@ -15,7 +15,7 @@ enum class Command {
     none, resume, save, load, look, renderer, scale, sharp_2d, overscan, widescreen, fullscreen, quit,
     settings, graphics, accessibility, input, race_keys, pad_keys, preferences, mix,
     multiplayer, network, hostRoom, startRace, endRace, enterCode, joinRoom, pasteCode, clearCode, copyCode, ready, leaveRoom,
-    nickname, saveName, clearName, garage, driver, car, roomOptions, returnToLobby,
+    nickname, saveName, garage, driver, car, roomOptions, returnToLobby,
     change_keys,
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     display, sound, pad, goBack, adjust, player, ldead, rdead, lsens, rsens, trigger, invertL, invertR, vibrate,
@@ -45,6 +45,7 @@ struct Values {
     bool lan = false;
     bool configured = false;
     cttr::online::Status lobby;
+    cttr::garage::Selection preview;
     std::string lobbyNote,nickname;
 };
 
@@ -52,7 +53,8 @@ class Menu {
 public:
     bool is_open() const { return open_; }
     void open(bool shortcuts=false);
-    void open_board() { open(); board_=true; page_=Page::online; }
+    void open_lobby(bool board=false) { open(); board_=board; page_=Page::online; }
+    void open_board() { open_lobby(true); }
     bool on_board() const { return open_ && board_; }
     cttr::pause::Sheet game_page(const Values&,cttr::glyph::Layout* icons=nullptr);
     void turn_page(int step);
@@ -71,6 +73,20 @@ public:
     }
     cttr::online::Entry code;
     std::string draftName;
+    // Same 13-column layout as Name Selection. The online protocol
+    // accepts letters and digits, so the dash position clears the draft.
+    struct NameGrid {
+        static constexpr int columns=13, back=26,clear=27,done=38;
+        int cell=0;
+        void move(int dx,int dy) {
+            cell=((cell/columns+dy+3)%3)*columns+(cell%columns+dx+columns)%columns;
+        }
+        bool point(float x,float y);
+        std::string key(int i) const;
+    } nameGrid;
+    bool pick_name(int x,int y,int w,int h,float aspect);
+    bool pick_preview(float x);
+    void type_name(char ch);
     bool entering_name() const { return page_==Page::name; }
     bool in_garage() const { return page_==Page::garage; }
     void open_bindings() { enter(Page::keys); }

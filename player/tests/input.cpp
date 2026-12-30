@@ -194,6 +194,13 @@ int main(int argc,char** argv) {
             name==std::u16string_view(u"Restart")?0xff362134u:0xffaa70aau);
     cttr::pause::tick();
     assert(page==0x7d1);
+    RootCursor cursor;
+    assert(!cursor.step(0x7d5,1) && !cursor.step(0x7d6,1) && multiplayerFocus);
+    assert(!cursor.step(0x7d6,0));
+    assert(cursor.step(0x7d6,1) && !multiplayerFocus && cursor.step(0x7d6,1));
+    assert(!cursor.step(0x7d6,0) && cursor.step(0x7d6,-1) && multiplayerFocus);
+    assert(!cursor.step(0,0) && !multiplayerFocus);
+    for (int i=0;i<8;i++) assert(rootHit(960,307+63*i,1920,1080,16.f/9)==i);
     interactive=true;
     word(widget+0x50,0xffaa70aa);
     check(u"PREFERENCES",u"SETTINGS");

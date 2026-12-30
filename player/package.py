@@ -28,8 +28,11 @@ def legacy_player(root, build):
     for name in ('LICENSE', 'saves.py'):
         shutil.copy2(root / name, snapshot / name)
     # These files differ from v0.1.5 only by the relay change and code guarded by CTTR_PORTABLE.
-    for name in ('player/host/start.cpp', 'player/cmake/install.cmake', 'native/game_menu.inc'):
+    for name in ('player/host/start.cpp', 'player/cmake/install.cmake'):
         shutil.copy2(ROOT / name, snapshot / name)
+    menu = snapshot / 'native/game_menu.inc'
+    menu.write_text(menu.read_text(encoding='utf-8').replace('Set server in lobby.txt', 'Online unavailable'),
+                    encoding='utf-8')
     guide = snapshot / 'player/PLAY.txt'
     text = guide.read_text(encoding='utf-8')
     guide.write_text(text.replace(' Keep the included lobby.txt beside CTTR.exe.',

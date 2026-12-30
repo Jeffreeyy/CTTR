@@ -1,5 +1,8 @@
 install(FILES PLAY.txt DESTINATION .)
 install(FILES "${ROOT}/native/kenney/License.txt" DESTINATION licenses/Kenney)
+if(EXISTS "${ROOT}/native/kenney/flags.pak")
+    install(FILES "${ROOT}/native/kenney/Flag-License.txt" DESTINATION licenses/Kenney)
+endif()
 install(FILES "${ROOT}/LICENSE" LICENSE-MIT.txt NOTICE.txt ORIGINS.md DESTINATION licenses)
 install(FILES runtime/src/ipu/NOTICE DESTINATION licenses/runtime/src/ipu)
 install(FILES "${sdl2_SOURCE_DIR}/LICENSE.txt" DESTINATION licenses/SDL2)

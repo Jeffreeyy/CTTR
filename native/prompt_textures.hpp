@@ -1,6 +1,7 @@
 #pragma once
 #include "input_glyph.hpp"
 #include <atomic>
+#include <chrono>
 #include <mutex>
 
 namespace cttr::glyph {
@@ -17,10 +18,13 @@ inline Cards cards;
 inline bool outlined=false;
 inline std::atomic<unsigned> revision{};
 inline std::atomic<bool> wide{};
+inline std::chrono::steady_clock::time_point turntableStart;
 inline void publish(Layout next,bool outline=false,const Cards* sheets=nullptr) {
     std::lock_guard lock(guard);
     if (next==current && outlined==outline && (!sheets || *sheets==cards)) return;
     if (sheets) cards=*sheets;
+    if (next[rightStick].preview!=current[rightStick].preview)
+        turntableStart=std::chrono::steady_clock::now();
     current=std::move(next);
     outlined=outline;
     wide=std::any_of(current.begin(),current.end(),[](const Icon& i){return i.group==Group::alternatives;});
@@ -146,6 +150,7 @@ inline void update(Texture* texture,int button,unsigned& version) {
         return;
     }
     Icon icon;
+    std::chrono::steady_clock::time_point start;
     unsigned stamp;
     bool outline;
     {
@@ -155,8 +160,20 @@ inline void update(Texture* texture,int button,unsigned& version) {
             icon.extra={cards.foot[circle]};
             icon.group=Group::sequence;
         } else icon=current[button];
+        start=turntableStart;
         outline=outlined;
         stamp=revision.load();
+    }
+    if (icon.preview) {
+        using namespace std::chrono;
+        const auto ms=duration_cast<milliseconds>(steady_clock::now()-start).count();
+        const unsigned frame=unsigned(ms/40);
+        const unsigned key=0x80000000u|(stamp<<16)|(frame&65535u);
+        if (key==version) return;
+        const int size=textureWidth(button);
+        auto pixels=garage::render(*icon.preview,size,float(ms)*.001f);
+        if (texture->Update(texture->GetRect(),pixels.data(),size*4)) version=key;
+        return;
     }
     const Sprite glyph(icon,outline,textureWidth(button),button);
     if (texture->Update(texture->GetRect(),glyph.pixels.data(),textureWidth(button)*4)) version=stamp;

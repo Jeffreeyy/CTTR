@@ -100,11 +100,7 @@ struct Draw {
         bytes=0;
     }
     void begin(unsigned char* ram,unsigned widget) {
-        if (rows.index>0 && edit.widget==widget && board::visible.active()) {
-            edit.end(ram);
-            edit.begin(ram,widget,rows.index,board::visible,true);
-            return;
-        }
+        if (rows.repeat(ram,widget,edit)) return;
         end(ram);
         if(widget<0x700000 || widget>0x1ffff00 || (widget&3)) return;
         auto word=[&](unsigned at){unsigned v;std::memcpy(&v,ram+at,4);return v;};
@@ -171,7 +167,15 @@ struct Draw {
         }
         if (n && n<=14) {
             const int row=pause::observe({saved.data(),n},word(widget+0x50));
-            if (interactive && edit.begin(ram,widget,row,pause::visible)) return;
+            if (interactive && edit.begin(ram,widget,row,pause::visible)) {
+                if (row==0 && !pause::visible.details.empty()) {
+                    rows.index=0;
+                    rows.paused=true;
+                }
+                return;
+            }
+            if (interactive && board::enabled && !pause::visible.active() &&
+                rows.root(ram,widget,row,{saved.data(),n},word(widget+0x50),edit)) return;
         }
         // The scene still owns the prompt's visibility, shadow and animation.
         if (interactive && n<saved.size()) {

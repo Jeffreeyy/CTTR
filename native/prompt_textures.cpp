@@ -93,6 +93,26 @@ struct Tile {
 }
 
 Sprite::Sprite(const Icon& icon,bool outline,int resolution,int slot):pixels(resolution*resolution) {
+    if (icon.group==Group::flags) {
+        const int pitch=resolution/4,side=pitch*9/16;
+        for (int i=0;i<4 && i<int(icon.extra.size());i++) {
+            const auto* flag=findImage(icon.extra[i].art);
+            if (!flag) continue;
+            for (int y=0;y<side;y++) for (int x=0;x<side;x++) {
+                int row=resolution-1-i*pitch-(pitch-side)/2-y;
+                pixels[row*resolution+(resolution-side)/2+x]=flag->pixel(x*128/side,y*128/side);
+            }
+        }
+        return;
+    }
+    if (icon.group==Group::box) {
+        const int edge=resolution/30;
+        for (int y=0;y<resolution;y++) for (int x=0;x<resolution;x++) {
+            int margin=std::min({x,y,resolution-1-x,resolution-1-y});
+            pixels[y*resolution+x]=margin<edge?0x80aa70aa:0x30140816;
+        }
+        return;
+    }
     const float width=span(icon);
     auto place=[&](const Tile& tile,float cx,float cy,float zoom) {
         for (int y=0;y<resolution;y++) for (int x=0;x<resolution;x++) {

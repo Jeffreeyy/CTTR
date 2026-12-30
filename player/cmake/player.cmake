@@ -80,8 +80,9 @@ set(prompt_art "${ROOT}/native/kenney")
 set(prompt_data "${CMAKE_CURRENT_BINARY_DIR}/input_prompts.cpp")
 add_custom_command(OUTPUT "${prompt_data}"
     COMMAND Python3::Interpreter "${prompt_art}/pack.py" "${prompt_data}"
-    DEPENDS "${prompt_art}/pack.py" "${prompt_art}/input-prompts.pak" VERBATIM)
-add_library(cttr_prompts STATIC "${prompt_data}" "${ROOT}/native/prompt_textures.cpp" "${ROOT}/native/control_cards.cpp")
+    DEPENDS "${prompt_art}/pack.py" "${prompt_art}/input-prompts.pak" "${prompt_art}/flags.pak" VERBATIM)
+add_library(cttr_prompts STATIC "${prompt_data}" "${ROOT}/native/prompt_textures.cpp" "${ROOT}/native/control_cards.cpp"
+    "${ROOT}/native/garage.cpp")
 target_link_libraries(cttr_prompts PRIVATE cttr_config)
 add_library(cttr_execution OBJECT
     "${RECOMP}/boot.cpp" "${RECOMP}/program.cpp" "${RECOMP}/dispatch.cpp"

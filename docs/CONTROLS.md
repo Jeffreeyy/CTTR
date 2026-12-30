@@ -23,7 +23,7 @@ The player switches layouts automatically when it loads an on-foot level or a dr
 | V | Select / skip tutorials | |
 | Esc | Start or pause | Start or pause |
 
-In the original front end, scroll or use the arrow keys to select a row. Enter or left click confirms. Backspace or right click goes back. On the main pause screen, right click, Backspace or Start resumes play. On the recognized seven-row US pause menu, click a row directly. Disabled rows and clicks outside the menu do nothing.
+In the original front end, scroll or use the arrow keys to select a row. Enter or left click confirms. Backspace or right click goes back. On the main pause screen, right click, Backspace or Start resumes play. Click a row directly on the US pause menu. On Windows, **Multiplayer** sits between **Save Game** and **Settings**. Disabled rows and clicks outside the menu do nothing.
 
 Choose **Settings → Input → Icon style** to switch between **Filled** (default) and **Outline**. The preview changes as soon as you adjust it. Close Settings to save your choice. Both styles use [Kenney Input Prompts](https://kenney.nl/assets/input-prompts). Some drawings, including stick motion, have one version shared by both styles.
 
@@ -63,8 +63,10 @@ Press **Esc** or **Start** during play and select **Settings** on the original p
 - **Audio** adjusts master volume. **Game sound settings** leads to the game’s dialogue, music and sound effects mixer.
 - **Accessibility** controls high contrast, pause on focus loss and the controller family used for prompts. If pause on focus loss is enabled, the game waits until you return to its window. **Game preferences** leads to the original gameplay, camera and HUD options.
 - **Input** changes icon style, keyboard, mouse and controller bindings, and controller tuning. Navigation inside Settings uses the original SDL buttons even after a gameplay remap.
-- **Multiplayer → Online / LAN** on the Windows main menu opens [racing for two to eight players](MULTIPLAYER.md). Scroll to the lower option and left-click or press Enter. F1 or Guide also opens the lobby controls from this board. Set **Nickname** first, then choose **Host lobby** or **Join lobby**. Select the driver and car row in the room before marking yourself ready. Ctrl+C copies the eight-digit room code. Ctrl+V pastes it on the join screen. With a controller, move between digits with Left and Right, change a digit with Up and Down, and use the bottom face button to confirm.
-- Use **Left / Right** to choose your character and car. Once everyone chooses **Ready up**, the host can select **Start race** and pick the track, laps, difficulty and speed.
+- Open [racing for two to eight players](MULTIPLAYER.md) from **Pause → Multiplayer** or **Multiplayer → Online / LAN** on the Windows main menu. F1 or Guide also opens the lobby controls from the Multiplayer board.
+- In **Nickname**, type and press Enter, click the letters, or move around the name grid with the arrow keys, D-pad or left stick. Enter, Space or the bottom face button picks a key. **Back** removes a character, **CLR** clears the name and **Done** saves. Controller Start also saves. Esc, right click or the right face button cancels.
+- Choose **Host lobby** or **Join lobby**. Ctrl+C copies the eight-digit room code. Ctrl+V pastes it on the join screen. With a controller, move between digits with Left and Right, change a digit with Up and Down, and use the bottom face button to confirm.
+- Open your driver and car row. Move up or down to highlight the driver, car or ready action. Use **Left / Right** to change the highlighted model, or click the left or right half of either preview. Once everyone chooses **Ready up**, the host can select **Start race** and pick the track, laps, difficulty and speed.
 - Each player has a full-window camera. Use **W** to accelerate, **A / D** to steer and **S** to brake. **F11** toggles fullscreen. Local quick saves, quick loads and settings are unavailable during a network race.
 - After finishing, wait for the other players. **Final standings** shows the places and nicknames. Select **Return to lobby** or press Back to rejoin the same room. Ready up again for the next race.
 - **F10**, closing the race window or holding **Back** and pressing **Start** cancels the race for everyone.

@@ -14,6 +14,27 @@ inline bool enabled(unsigned state,int row) { return ((state>>4)&(1u<<row))!=0; 
 inline bool settingsSelected(unsigned state) {
     return (state&15)==settingsRow+1 && enabled(state,settingsRow);
 }
+// The game has seven physical entries. The PC lobby shares the native
+// Preferences stop with Settings. Crossing between the two consumes one
+// directional press, while the game still handles all its own entries.
+inline std::atomic<bool> multiplayerFocus{};
+struct RootCursor {
+    int last=-1,held=0;
+    bool consumed=false;
+    bool step(unsigned state,int direction) {
+        int row=int(state&15)-1;
+        if (row!=last) {
+            multiplayerFocus=settingsSelected(state) && last>=0 && last<settingsRow;
+            last=row;
+        }
+        if (!state || !direction || direction!=held) {
+            consumed=state && direction && settingsSelected(state) && (multiplayerFocus==(direction>0));
+            if (consumed) multiplayerFocus=direction<0;
+            held=direction;
+        }
+        return consumed;
+    }
+};
 inline unsigned seen=0,available=0,selection=0,age=0;
 inline void tick() {
     if (seen==255 && selection && (available & (1u<<(selection-1)))) {
@@ -39,6 +60,13 @@ inline int observe(std::u16string_view name,unsigned color) {
 // SDL thread. Map through letterboxing and the original UI's 4:3 canvas.
 // Leave space for the front-end board's existing Multiplayer title.
 inline constexpr float boardOffset=.0734375f;
+inline constexpr float rootTop=.526f,rootPitch=.044f;
+inline int rootHit(int x,int y,int w,int h,float aspect) {
+    const float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));
+    if (height<=0 || std::abs(x-w*.5f)>height*.325f) return -1;
+    const float at=((y-h*.5f)/height*.75f+rootTop-.375f+.017f)/rootPitch+.5f;
+    return at>=0 && at<8?int(at):-1;
+}
 inline int hit(int x,int y,int w,int h,float aspect,bool board=false) {
     if (h<=0 || w<=0 || aspect<=0) return -1;
     float height=std::min(float(h),float(w)/std::max(aspect,4.f/3));

@@ -4,16 +4,16 @@
 
 Use the same updated Windows player on each PC with your own supported US disc. Use the [portable player](BUILDING.md#portable-windows-package) and finish offline setup before joining. The interpreter is slower and a race waits for its slowest participant.
 
-1. Open **Multiplayer → Online / LAN**. Use the wheel or D-pad, then click or press Enter. The original Split Screen mode is still available. You can also use **Pause → Settings → Multiplayer**.
-2. Select **Nickname** before hosting or joining. Type up to eight letters or digits and press Enter to save. Backspace removes a character and Delete clears the field. Names appear in uppercase. A blank name gets an automatic name. Each name must be unique in the room.
+1. Open **Multiplayer → Online / LAN** from the main menu, or **Pause → Multiplayer** during play. The original Split Screen mode remains available.
+2. Select **Nickname** before hosting or joining. Type up to eight letters or digits and press Enter, or use the name grid with the mouse, arrow keys, D-pad or left stick. Select a key with a click, Enter, Space or the bottom face button. **Back**, Backspace or the left face button removes a character. **CLR** or Delete clears the field. Select **Done** or press controller Start to save. Esc or the right face button cancels. Names appear in uppercase. A blank name gets an automatic name. Each name must be unique in the room.
 3. Choose the same **Network** on every PC. **Online** uses the configured lobby service. **LAN** works on a trusted local network.
 4. One player selects **Host lobby**. Use **Room options → Copy room code** or **Ctrl+C**. Share all eight digits privately. Up to seven other players can join.
 5. Guests choose **Join lobby**, type the digits or press **Ctrl+V**, then press Enter. A space or dash between groups of digits is fine. A controller can select digits with Left and Right, change them with Up and Down and confirm with the bottom face button.
 
 ## Choose a driver and race
 
-- The room board lists everyone. **HOST** identifies the host, white highlights your seat and **OK** marks a ready player. Open **Room options** on the Multiplayer board to see everyone's current driver and car number.
-- Select your driver and car row. Use Left and Right on each setting to choose one of eight drivers and one of that driver's three cars. You can choose independently. Return to the roster with Back.
+- The room board lists everyone. **HOST** identifies the host, white highlights your seat and **OK** marks a ready player. Open **Room options** to see everyone's current driver and car number.
+- Select your driver and car row. The previews use the 3D models from your own disc. Use Up and Down to focus the driver or car, then Left and Right to choose from eight drivers and three cars per driver. You can also click either half of a preview. Back returns to the roster. If the front-end archive cannot be read, the choices remain available as text.
 - All players including the host choose **Ready up**. Choose **Mark not ready** to edit a selection. The host can select **Start race** when two to eight people are ready and nobody is still choosing.
 - Everyone loads the track browser. The host picks the track, laps, difficulty and speed. Use Left and Right and confirm with Enter or the bottom face button. Back on the track screen returns the group to the lobby. The game advances through the local controller prompts automatically. Wait for the countdown.
 - Each player drives their own car in a full-window view. **F11** toggles fullscreen. Use **W** to accelerate, **A / D** to steer, **S** to brake, **Space** to clash or separate, **E** to swap roles and **left click** to fire. Use stick or keyboard aim when gunning. Direct mouse aim is disabled during network races. See [controls](CONTROLS.md).
@@ -39,6 +39,10 @@ No server or account is needed. The host listens on UDP port 21191. Discovery us
 ### Online
 
 The Windows player connects to `wss://cttr-lobby.cttr-lobby.workers.dev` by default. The address is [built into the executable](../player/host/start.cpp). No setup, player account or API key is required. Only the server owner needs a Cloudflare account. LAN play works independently of the relay.
+
+**Country flags** appear before names in the roster and Room options when both players and the relay support them. The updated relay shares the [two-letter country code supplied by Cloudflare](https://developers.cloudflare.com/workers/runtime-apis/request/#incomingrequestcfproperties) with the room. It reflects the network connection and may differ from a player's location, especially with a VPN. The relay sends no IP address or coordinates to other players. LAN games, older servers and missing or unsupported country codes show names without flags.
+
+The host can see their own flag as soon as the online room opens, even before anyone joins. After a server update, create a new room and have everyone reconnect. Country codes are read when each player connects.
 
 To use a custom relay, open PowerShell in the folder containing `CTTR.exe`. Replace the example address with your public server address and run both commands on each PC.
 
@@ -86,9 +90,19 @@ try {
 
 After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. To develop locally, run `npm.cmd run dev` in `lobby/` and set `CTTR_LOBBY_URL` to `ws://127.0.0.1:8787`. This is the only supported plaintext WebSocket endpoint.
 
+## Verify the model previews
+
+To check all eight drivers and 24 car previews directly from the US disc, run the following after a private build. The test checks that each model draws textured geometry and changes with the viewing angle.
+
+```powershell
+$env:CTTR_RENDER = '1'
+$env:CTTR_VIEW = '3840x2160'
+./build/private/cttr_menu.exe 'ISO/Crash Tag Team Racing (USA).iso'
+```
+
 ## Verify an eight-player race on one machine
 
-After running `./build-player.ps1 -Private`, run this from a fresh PowerShell window in the repository root. It opens eight hidden copies with temporary saves and individual cameras. The host chooses Deep Sea Driving. All eight players send separate inputs including steering, clash, weapon and swap commands. The test saves screenshots for each driver and checks for matching simulation state. It requires your own US disc. Change the player count to any number from 2 to 8.
+After running `./build-player.ps1 -Private`, run this from a fresh PowerShell window in the repository root. It opens eight hidden copies with temporary saves and individual cameras. The host chooses Deep Sea Driving. All eight players send separate inputs including steering, clash, weapon and swap commands. The test saves screenshots for each driver and checks for matching simulation state. It requires your own US disc. Change the player count to any number from 2 to 8. Use `--players=2` to check a partially filled room.
 
 ```powershell
 $env:PS2_WINDOW_HIDDEN = '1'

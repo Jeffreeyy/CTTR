@@ -1,4 +1,6 @@
-# Kenney Input Prompts
+# Kenney Input Prompts and Flag Pack
+
+`flags.pak` contains the 128 × 128 two-letter country icons from Kenney Flag Pack 1.1, under [CC0](Flag-License.txt). To refresh it from the supplied archive, run `python native/kenney/pack.py --import-flags path/to/kenney_flag-pack_1.1.zip`. Only the country icons and license are imported.
 
 `input-prompts.pak` is a deterministic ZIP of unmodified 128 × 128 indexed PNG files from [Kenney Input Prompts](https://kenney.nl/assets/input-prompts) 1.5A. Kenney released the artwork under [CC0](License.txt). The import used [this mirror](https://github.com/Maaack/Kenney-Input-Prompts/tree/68c6f1b4f08d23d966d8ba92eb058cb15cdd54f6).
 

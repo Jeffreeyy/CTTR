@@ -16,6 +16,7 @@ struct Member {
     std::string name;
     unsigned driver=0, car=0;
     bool ready=false;
+    std::string country;
     bool operator==(const Member&) const = default;
     explicit operator bool() const { return !name.empty(); }
 };

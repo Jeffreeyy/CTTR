@@ -196,7 +196,7 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects)) ||
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0))
         return "Cannot open lobby server";
-    std::wstring headers=L"X-CTTR-Netplay: 2\r\n";
+    std::wstring headers=L"X-CTTR-Netplay: 2\r\nX-CTTR-Flags: 1\r\n";
     if (validName(joining.nickname)) headers+=L"X-CTTR-Name: "+std::wstring(joining.nickname.begin(),joining.nickname.end())+L"\r\n";
     if (!joining.host) headers+=L"X-CTTR-Code: "+std::wstring(joining.code.begin(),joining.code.end())+L"\r\n";
     DWORD status=0,size=sizeof(status);

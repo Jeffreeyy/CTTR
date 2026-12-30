@@ -6,6 +6,23 @@ import zipfile
 import zlib
 
 PACK = Path(__file__).with_name('input-prompts.pak')
+FLAGS = PACK.with_name('flags.pak')
+
+
+def collect_flags(source):
+    """Keep only two-letter 128px flag icons from Kenney Flag Pack 1.1."""
+    import re
+    with zipfile.ZipFile(source) as incoming, zipfile.ZipFile(FLAGS, 'w') as archive:
+        for path in sorted(incoming.namelist()):
+            match = re.fullmatch(r'Large [^/]+/([A-Z]{2})\.png', path)
+            if match:
+                entry = zipfile.ZipInfo('flag_' + match[1] + '.png')
+                entry.create_system = 0
+                data = incoming.read(path)
+                decode(data)
+                archive.writestr(entry, data)
+        license_lines = incoming.read('License.txt').splitlines()
+        FLAGS.with_name('Flag-License.txt').write_bytes(b'\n'.join(line.rstrip() for line in license_lines).strip(b'\n') + b'\n')
 
 
 def collect(root):
@@ -66,11 +83,13 @@ def decode(png):
 def embed(target):
     # One translation unit, no PNG library or external files at runtime.
     masks, entries = {}, []
-    with zipfile.ZipFile(PACK) as archive:
-        for path in sorted(archive.namelist()):
-            data = decode(archive.read(path))
-            index = masks.setdefault(data, len(masks))
-            entries.append((path[:-4], index))
+    for source in (PACK, FLAGS):
+        with zipfile.ZipFile(source) as archive:
+            for path in archive.namelist():
+                data = decode(archive.read(path))
+                index = masks.setdefault(data, len(masks))
+                entries.append((path[:-4], index))
+    entries.sort()
     with target.open('w', encoding='ascii', newline='\n') as out:
         out.write('#include "native/kenney/atlas.hpp"\nnamespace cttr::glyph {\n')
         for (palette, pixels), index in masks.items():
@@ -93,7 +112,9 @@ def embed(target):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == '--import':
+    if sys.argv[1] == '--import-flags':
+        collect_flags(Path(sys.argv[2]))
+    elif sys.argv[1] == '--import':
         collect(Path(sys.argv[2]))
     else:
         embed(Path(sys.argv[1]))

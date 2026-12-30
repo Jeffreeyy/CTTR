@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include "garage.hpp"
 
 namespace cttr::ui {
 // The first five preferences keep their original CTTR1 numbers.
@@ -33,7 +34,7 @@ enum Button { select, l3, r3, start, up, right, down, left, l2, r2, l1, r1,
               triangle, circle, cross, square, leftStick, rightStick, dpad, guide, count };
 // Extra icons can mean different things. Only a choice of bindings gets
 // an OR separator. A movement diagram is one prompt, as is a sequence.
-enum class Group { plain, alternatives, sequence, directions, steering };
+enum class Group { plain, alternatives, sequence, directions, steering, box, flags };
 struct Icon {
     std::string label;
     Device device=Device::keyboard;
@@ -41,6 +42,7 @@ struct Icon {
     std::string art;
     std::vector<Icon> extra;
     Group group=Group::plain;
+    garage::Preview preview;
     bool operator==(const Icon&) const = default;
 };
 using Layout=std::array<Icon,count>;

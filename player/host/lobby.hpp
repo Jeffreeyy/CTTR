@@ -112,13 +112,19 @@ inline bool update(Status& state,std::string_view message) {
     for (unsigned i=0;i<capacity;++i) {
         const auto end=message.find(' ');
         if ((end==message.npos)!=(i==capacity-1)) return false;
-        const auto token=message.substr(0,end);
+        auto token=message.substr(0,end);
         if (end!=message.npos) message.remove_prefix(end+1);
         auto& m=next.members[i];
         if (token=="-") { m={}; continue; }
+        std::string country;
+        if (token.size()>=7 && token[token.size()-3]==':') {
+            const auto code=token.substr(token.size()-2);
+            if (code!="XX" && code.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ")==code.npos) country=code;
+            token.remove_suffix(3);
+        }
         if (token.size()<4 || (token[0]!='0' && token[0]!='1') ||
             token[1]<'0' || token[1]>'7' || token[2]<'0' || token[2]>'2' || !validName(token.substr(3))) return false;
-        m={std::string(token.substr(3)),unsigned(token[1]-'0'),unsigned(token[2]-'0'),token[0]=='1'};
+        m={std::string(token.substr(3)),unsigned(token[1]-'0'),unsigned(token[2]-'0'),token[0]=='1',country};
         for (unsigned j=0;j<i;++j) if (next.members[j].name==m.name) return false;
     }
     if (!next.members[0] || !next.members[slot] || (!state.match.empty() && state.members!=next.members)) return false;

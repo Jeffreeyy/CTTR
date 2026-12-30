@@ -204,10 +204,12 @@ static void playTest(char** args,const char* guestExe,bool full,bool ultrawide,u
             if (std::chrono::steady_clock::now()>until) windows[i].link->end(Race::timeout);
         }
         for (;seen<ready;++seen) {
-            Pads pads;
+            // gather writes occupied seats only. Keep unused seats zero
+            // on both sides when comparing a race with fewer than eight.
+            Pads pads{};
             if (!a.gather(seen,pads)) break;
             for (unsigned i=1;i<count;++i) {
-                Pads other;
+                Pads other{};
                 assert(windows[i].link->gather(seen,other) && other==pads);
             }
             distinct|=(pads[0]&0x4000) && !(pads[1]&0x4000);
@@ -358,6 +360,14 @@ int main(int argc,char** argv) {
     state.host=true;
     assert(update(state,"GRID 00000001 0 100HOST 171GUEST - - - - - -"));
     assert(state.canStart() && state.members[1].driver==7 && state.members[1].car==1);
+    assert(update(state,"GRID 00000001 0 100HOST:NL 171GUEST:DE - - - - - -"));
+    assert(state.members[0].country=="NL" && state.members[1].country=="DE" && state.members[1].name=="GUEST");
+    assert(update(state,"GRID 00000001 0 100HOST:XX 171GUEST:T1 - - - - - -"));
+    assert(state.members[0].country.empty() && state.members[1].country.empty());
+    assert(update(state,"GRID 00000001 0 100HOST:NL 171GUEST - - - - - -"));
+    assert(update(state,"GRID 00000001 0 100HOST 171GUEST - - - - - -"));
+    assert(state.members[0].country.empty());
+    assert(!update(state,"GRID 00000001 0 100HOST:NL 171HOST:BE - - - - - -"));
     assert(!update(state,"GRID 00000001 0 100HOST 181GUEST - - - - - -"));
     assert(!update(state,"GRID 00000001 0 100HOST 111HOST - - - - - -"));
     assert(!update(state,"GRID 00000001 1 100HOST 111GUEST - - - - - -"));

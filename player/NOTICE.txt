@@ -26,7 +26,8 @@ Parts by others in the project's own files, under their own licenses (all allow 
 The legacy save importer (runtime/src/iop/mcfs.cpp) follows mymc by Ross Ridge, which is in the public domain.
 Libraries inside pcsx2-gs keep their own licenses, next to their files.
 The embedded Input Prompts 1.5A artwork is by Kenney (https://kenney.nl/assets/input-prompts).
-Kenney released the artwork under CC0. See the Kenney section of LICENSES.txt.
+The multiplayer country icons come from Kenney Flag Pack 1.1.
+Kenney released both packs under CC0. See the Kenney section of LICENSES.txt.
 
 The build obtains SDL2, shaderc or wgpu-native as needed for the target platform. The portable Windows release includes
 parts of LLVM-MinGW and its Python runtime. See LICENSES.txt for the notices for the packaged components.
