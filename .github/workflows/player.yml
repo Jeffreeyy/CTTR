@@ -36,3 +36,9 @@ jobs:
       - name: Check installed macOS player
         if: runner.os == 'macOS'
         run: python3 player/tests/launch.py out/CTTR/CTTR.app/Contents/MacOS/CTTR
+      - name: Save tested interpreter package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: out/CTTR-*-interpreter.tar.gz
+          archive: false
+          if-no-files-found: error
