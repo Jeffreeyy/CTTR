@@ -107,7 +107,8 @@ if(WIN32)
 elseif(APPLE)
     target_sources(CTTR PRIVATE host/choose.mm)
     target_link_libraries(CTTR PRIVATE "-framework Cocoa")
-    set_target_properties(CTTR PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "org.cttr.player")
+    set_target_properties(CTTR PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER "org.cttr.player"
+                          OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
 endif()
 install(TARGETS CTTR BUNDLE DESTINATION . RUNTIME DESTINATION .)
 

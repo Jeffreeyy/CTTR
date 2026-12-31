@@ -1,10 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(CTTR VERSION 0.2.3 LANGUAGES C CXX)
 if(APPLE)
-    # SDL's Cocoa sources need the Objective-C++ rules in its subdirectory.
-    enable_language(OBJCXX)
-    set(CMAKE_OBJCXX_STANDARD 20)
-    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+    # SDL uses Objective-C (.m), while the player uses Objective-C++ (.mm).
+    enable_language(OBJC OBJCXX)
 endif()
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang" OR MSVC)
     message(FATAL_ERROR "Use clang++ or AppleClang. Windows builds use LLVM-MinGW.")

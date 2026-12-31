@@ -87,7 +87,7 @@ Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64
 
 ## Linux and macOS
 
-Run **Linux and macOS checks** in Actions to download the tested interpreter archives from the run's **Artifacts** section. On macOS, enable Objective-C++ before configuring SDL so CMake generates the Cocoa compile and archive rules.
+Run **Linux and macOS checks** in Actions to download the tested interpreter archives from the run's **Artifacts** section. On macOS, enable Objective-C and Objective-C++ before configuring SDL. Keep the Objective-C++ standard on the player target so SDL's Objective-C sources compile with their own flags.
 
 Use Clang or AppleClang with C++20 support, Python 3.10+, CMake 3.24+ and Ninja. See the [native checks](../.github/workflows/player.yml) for Linux development packages. Run `python3 player/package.py --generic` to test and package the interpreter under `out/`. The macOS application is unsigned. Both systems still need native playtesting.
 
