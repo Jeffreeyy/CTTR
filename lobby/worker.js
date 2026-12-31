@@ -48,7 +48,7 @@ export class Room {
     for (const ws of this.ctx.getWebSockets("grid")) {
       if (ws.readyState !== WebSocket.OPEN) continue;
       const info = ws.deserializeAttachment();
-      if (Date.now() - info.seen > 65000) {
+      if (Date.now() - info.seen > (info.continuity && info.match ? 10000 : 65000)) {
         ws.close(4001, "Timed out");
         continue;
       }
@@ -62,7 +62,14 @@ export class Room {
       }
       seats.fill(null);
     } else if (seats[0].info.match && seats[0].info.size !== active.length) {
-      this.stopGrid(seats);
+      if (!seats[0].info.continuity) this.stopGrid(seats);
+      else {
+        // Keep the seat assigned at START. An ordered GRID removes the
+        // missing input stream on every client, including a lone host.
+        seats[0].info.size = active.length;
+        seats[0].ws.serializeAttachment(seats[0].info);
+        this.publishGrid(seats);
+      }
     }
     return seats;
   }
@@ -75,6 +82,8 @@ export class Room {
     const slot = host ? 0 : seats.indexOf(null);
     if (slot < 0 || seats[slot]) return new Response(null, {status:409});
     if (seats[0]?.info.match) return new Response(null, {status:423});
+    const continuity = path.startsWith("/v3/") && request.headers.get("X-CTTR-Netplay")==="4";
+    if (!host && !!seats[0].info.continuity!==continuity) return new Response(null, {status:426});
     let name = request.headers.get("X-CTTR-Name");
     const taken = () => seats.some(p => p?.info.name === name);
     if (name === null) {
@@ -86,7 +95,7 @@ export class Room {
     }
     if (!/^[A-Z0-9]{1,8}$/.test(name) || taken()) return new Response(null, {status:422});
     const [client, ws] = Object.values(new WebSocketPair());
-    const info = { grid:true, slot, name, code:request.headers.get("X-CTTR-Code"),
+    const info = { grid:true, slot, name, continuity, code:request.headers.get("X-CTTR-Code"),
       flags:request.headers.get("X-CTTR-Flags")==="1", country:request.headers.get("X-CTTR-Country"),
       ready:0, driver:slot, car:0, seen:Date.now(), count:0 };
     // V3 rooms are isolated from race-only clients. Keep the single
@@ -169,7 +178,7 @@ export class Room {
         ws.send("PLAY "+match);
       });
     } else if (/^STOP [0-9a-f]{8}$/.test(message)) {
-      if (message.slice(5)===info.match) this.stopGrid(seats);
+      if (message.slice(5)===info.match && (!info.continuity || peer===seats[0])) this.stopGrid(seats);
     } else if (message==="PING" || /^PICK [0-7][0-2]$/.test(message) || ready) {
       if (ready && !info.match && (!modes || Number(message.slice(8))===host.revision))
         info.ready=Number(message[6]);
@@ -302,15 +311,21 @@ export class Room {
     this.publish(members);
   }
 
-  webSocketClose(ws) {
-    if (ws.deserializeAttachment()?.grid) this.publishGrid(this.gridMembers());
+  departed(ws) {
+    if (ws.deserializeAttachment()?.grid) {
+      const seats=this.gridMembers();
+      if (!seats[0]?.info.match) this.publishGrid(seats);
+    }
     else this.publish(this.members());
+  }
+
+  webSocketClose(ws) {
+    this.departed(ws);
     ws.close(1000, "Left");
   }
 
   webSocketError(ws) {
     ws.close(1011, "Connection error");
-    if (ws.deserializeAttachment()?.grid) this.publishGrid(this.gridMembers());
-    else this.publish(this.members());
+    this.departed(ws);
   }
 }

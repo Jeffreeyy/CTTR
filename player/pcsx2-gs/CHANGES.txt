@@ -66,6 +66,7 @@ Memory the original loses each time the renderer is opened and closed (changing 
   pcsx2/GS/GSState.cpp, GSState.h   ResetDrawBuffers frees the buffers it is about to make anew: 2.3 MB
 
 CTTR changes
+  DX12/GSDevice12.cpp reports slow TFX pipeline creation when PS2_HITCH_LOG is enabled.
   GSDevice.h and the D3D12 tfx.fx vertex shader support per-draw integer lighting
   for opaque vertices. GSDevice12 can project CTTR's world-space geometry into
   sun and point-light maps, cache level geometry and reuse completed upload slots.
@@ -78,6 +79,9 @@ CTTR changes
   It moves the inactive menu sign outside wide views and masks the sliding shutters behind the frame.
   It scales the rear camera and its clip rectangle with the mirror frame and skips the half-resolution
   blur composite during vehicle clashes in the native renderer.
+  Online races skip the split-screen speed blur feedback pass so a half-view
+  from the previous field is never stretched over the full-window camera.
+  Hidden online draws skip vertex bounds and texture-coordinate rounding.
   GSRenderer and GSDevice resolve to the drawable aspect within the requested render dimensions,
   including during movies, scene transitions and window size changes.
   The player only needs the settings for SLUS-21191. These come from bin/resources/GameIndex.yaml

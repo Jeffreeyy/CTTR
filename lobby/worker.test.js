@@ -6,6 +6,7 @@ import WebSocket from "ws";
 import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 
 const config = JSON.parse(readFileSync(new URL("./wrangler.jsonc", import.meta.url)));
 const runtime = new Miniflare(convertV4MiniflareOptions({
@@ -28,14 +29,14 @@ if (process.env.CTTR_LOBBY_TEST) {
   });
 }
 
-async function connect(route, code, racing=true, name, flags=false, modes=false) {
+async function connect(route, code, racing=true, name, flags=false, modes=false, continuity=false) {
   const url = new URL((modes ? "/v3/" : name === undefined ? "/v1/" : "/v2/") + route, await runtime.ready);
   url.protocol = "ws:";
   const headers = code === undefined ? {} : { "X-CTTR-Code": code };
   if (name !== undefined) headers["X-CTTR-Name"]=name;
   headers["X-CTTR-Country"]="DE"; // untrusted client input
   if (flags) headers["X-CTTR-Flags"]="1";
-  if (racing) headers["X-CTTR-Netplay"]="1";
+  if (racing) headers["X-CTTR-Netplay"]=continuity?"4":"1";
   const socket = new WebSocket(url, { headers });
   const queue = [];
   let receive;
@@ -98,7 +99,8 @@ test("v3 modes are host-only, revision-bound, locked during play and retained af
   host.socket.send("MODE 0");
   host.socket.send("PING");
   await check(3,3,1,1);
-  host.socket.send("STOP "+play.slice(5));
+  // Older v3 clients expect either participant to release the room.
+  guest.socket.send("STOP "+play.slice(5));
   for (const p of both) assert.equal(await p.read(),"STOP "+play.slice(5));
   await check(3,3);
   host.socket.send("MODE 0");
@@ -106,6 +108,74 @@ test("v3 modes are host-only, revision-bound, locked during play and retained af
   const closed=once(guest.socket,"close");
   guest.socket.send("MODE 4");
   assert.equal((await closed)[0],1008);
+  host.socket.close();
+});
+
+test("v3 continuity keeps original seats, only host can stop and last guest can leave", {timeout:10000}, async () => {
+  const open=(code,name)=>connect(code?"join":"host",code,true,name,false,true,true);
+  const host=await open(undefined,"HOST");
+  const code=(await host.read()).split(" ")[1];
+  assert.equal(await connect("join",code,true,"OLD",false,true),426);
+  const middle=await open(code,"SAM");
+  await Promise.all([host.read(),middle.read()]);
+  const guest=await open(code,"LAST");
+  const players=[host,middle,guest];
+  const roster=()=>Promise.all(players.map(p=>p.read()));
+  await roster();
+  for (const p of players) {
+    p.socket.send("READY 1 0");
+    await roster();
+  }
+  host.socket.send("START");
+  const [play,...other]=await roster();
+  assert.match(play,/^PLAY [a-f0-9]{8}$/);
+  assert.deepEqual(other,[play,play]);
+  const id=play.slice(5);
+  const input="I "+id+" 00000000 8080808000004000 00000000";
+  middle.socket.send("STOP "+id);
+  middle.socket.send(input);
+  assert.equal(await host.read(),"1"+input);
+  assert.equal(await guest.read(),"1"+input);
+  middle.socket.close();
+  for (const [i,p] of [[0,host],[2,guest]])
+    assert.equal(await p.read(),`GRID ${code} ${i} 0:0 100HOST - 120LAST - - - - -`);
+  assert.equal(await open(code,"LATE"),423);
+  guest.socket.send(input);
+  assert.equal(await host.read(),"2"+input);
+  guest.socket.close();
+  assert.equal(await host.read(),`GRID ${code} 0 0:0 100HOST - - - - - - -`);
+  host.socket.send(input);
+  host.socket.send("STOP "+id);
+  assert.equal(await host.read(),"STOP "+id);
+  assert.equal(await host.read(),`GRID ${code} 0 0:0 000HOST - - - - - - -`);
+  host.socket.close();
+});
+
+test("v3 loading times out a silent guest and keeps the host playing", {timeout:20000}, async () => {
+  const host=await connect("host",undefined,true,"HOST",false,true,true);
+  const code=(await host.read()).split(" ")[1];
+  const guest=await connect("join",code,true,"GUEST",false,true,true);
+  const both=()=>Promise.all([host.read(),guest.read()]);
+  await both();
+  host.socket.send("READY 1 0");
+  await both();
+  guest.socket.send("READY 1 0");
+  await both();
+  host.socket.send("START");
+  const [play]=await both();
+  assert.match(play,/^PLAY [a-f0-9]{8}$/);
+  const closed=once(guest.socket,"close");
+  // No racing inputs during cold boot. Only the host sends heartbeats.
+  for (let i=0;i<2;++i) {
+    await delay(3500);
+    host.socket.send("PING");
+    assert.match(await host.read(),/100HOST 110GUEST/);
+  }
+  await delay(3500);
+  host.socket.send("PING");
+  assert.equal(await host.read(),`GRID ${code} 0 0:0 100HOST - - - - - - -`);
+  assert.equal((await closed)[0],4001);
+  assert.equal(await connect("join",code,true,"LATE",false,true,true),423);
   host.socket.close();
 });
 

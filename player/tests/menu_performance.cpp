@@ -36,7 +36,7 @@ static void audioPacing() {
     assert(stats.played && !stats.dropped && !stats.stretched && !stats.dry && !stats.silence);
 }
 
-struct Vertex { float x,y,q,u,v; };
+struct Vertex { float x,y,q,u,v; unsigned kart=0; };
 struct Strip { unsigned first, length; };
 using Vertices = std::vector<Vertex>;
 
@@ -61,6 +61,16 @@ static int reference(const Vertices &a, const Vertices &b, const std::vector<Str
 }
 
 static void materials() {
+    struct Quad { unsigned long long half[2]; } sprites[37]{};
+    for(unsigned k=0;k<12;++k) sprites[1+3*k].half[1]=0x3d000000;
+    using cttr::render::billboard;
+    assert(billboard(sprites,4) && billboard(sprites,12));
+    assert(!billboard(sprites,0) && !billboard(sprites,5));
+    sprites[34].half[1]++;
+    sprites[4].half[1]--;
+    assert(billboard(sprites,12));
+    sprites[34].half[1]+=8;
+    assert(!billboard(sprites,12));
     // A matched turret stays still even during a fast pan. A single
     // departing corner or change of depth invalidates the entire strip.
     Vertex turret[6]{},prior[6]{};
@@ -78,6 +88,16 @@ static void materials() {
     assert(!cameraRelativeStrip(prior,turret,6));
 
     cttr::render::StripIndex index;
+    // Two karts can submit the same wheel mesh in almost the same
+    // position while passing. Only the original vehicle is a candidate.
+    Vertices tires(12,Vertex{12,18,.2f,.25f,.25f,7});
+    Vertices next(6,Vertex{12,18,.2f,.25f,.25f,8});
+    index.add(0,6,12,18);
+    assert(index.match(tires,next,0,6)==-1);
+    for(unsigned i=6;i<12;++i) { tires[i].kart=8; tires[i].x=16; }
+    index.add(6,6,16,18);
+    assert(index.match(tires,next,0,6)==6);
+    index.clear();
     std::mt19937 rng(43);
     Vertices a,b;
     std::vector<Strip> strips;

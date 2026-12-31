@@ -4,11 +4,13 @@
 struct GridControls {
     bool active=false;
     unsigned tick=0,count=0;
+    unsigned autopilot=0,gunners=0;
     // Stunt has no AI entrants. Other modes fill the eight racer records.
     unsigned fieldSize=online::capacity;
     online::Pads pads{};
     online::GridPose::Clashes events{};
     bool replay=false;
+    bool cpuRequests=false;
     bool wrecked[online::capacity]{};
     void syncWrecks(const online::GridPose& pose) {
         const auto ro=read(0x50d8f0);
@@ -73,7 +75,7 @@ struct GridControls {
                 std::memcpy(g_ram+p+off,s,std::strlen(s));
             };
             put(0xc,i); put(0x10,1);
-            name(0x14,pick.name);
+            name(0x14,race.active(i)?pick.name:race.mode==online::Mode::stunt?"AWAY":"CPU");
             name(0x34,reinterpret_cast<const char*>(g_ram+cars[i]));
             name(0x54,online::characters[pick.driver]);
             // Only allocate the two views the original renderer expects.
@@ -158,7 +160,7 @@ struct GridControls {
     bool checkFinish(online::Race& game) {
         if (game.mode==online::Mode::stunt || game.mode==online::Mode::battle) {
             if (!ranks) ranks=online::arenaPlaces(game.mode,count,[this](unsigned p){return read(p);});
-            if (ranks) online::setup.finished=count;
+            if (ranks) online::setup.finished=game.activeCount();
             if (game.host && ranks && ++completeTicks==60) {
                 game.publishFinish(ranks);
                 return finishRace(game);
@@ -168,6 +170,7 @@ struct GridControls {
         const auto ro=read(0x50d8f0);
         unsigned done=0;
         for (unsigned i=0;i<count;++i) {
+            if (!game.active(i)) continue;
             if (!online::Race::place(ranks,i)) {
                 const auto r=read(ro+0x10+i*4);
                 const auto stats=read(r+0x2c);
@@ -186,11 +189,11 @@ struct GridControls {
         }
         online::setup.finished=done;
         if (game.mode==online::Mode::grandPrix) {
-            if (done==count) ++completeTicks;
+            if (done==game.activeCount()) ++completeTicks;
             return false;
         }
         // Leave the final driver time to see their finish animation.
-        if (game.host && done==count && ++completeTicks==60) {
+        if (game.host && done==game.activeCount() && ++completeTicks==60) {
             game.publishFinish(ranks);
             return finishRace(game);
         }
@@ -284,6 +287,48 @@ void cupPads(online::Race& game,PadSample* pads) {
 }
 } // anonymous namespace
 
+// SLUS-21191 keeps a race and arena autopilot inside each human driver's
+// controller for the post-finish drive. Dispatch its two update calls to
+// the appropriate built-in controller without replacing any owned objects.
+unsigned gridAutopilot(unsigned component) {
+    if (!grid.autopilot || !grid.tick || !online::game || component<0x600000 || component>0x1fffd00)
+        return component;
+    const unsigned type=grid.read(component);
+    if (type!=0x56e810 && type!=0x56ea10) return component;
+    const unsigned racer=grid.read(component+8);
+    const unsigned i=grid.index(racer);
+    if (!(grid.autopilot&(1u<<i))) return component;
+    const bool battle=online::game->mode==online::Mode::battle;
+    if (type==0x56ea10) {
+        // A gunner needs a separate targeting state. Keep it in the same
+        // private EE scratch area as the virtual controllers. Battle stores
+        // its shared difficulty profile on the CPU entrants.
+        const unsigned dest=GridControls::base+GridControls::stride*online::capacity+0x80*i;
+        if (!(grid.gunners&(1u<<i))) {
+            unsigned difficulty=0;
+            const unsigned ro=grid.read(0x50d8f0);
+            for (unsigned j=0;j<grid.fieldSize && !difficulty;++j) {
+                const unsigned r=grid.read(ro+0x10+4*((i+j)%grid.fieldSize));
+                if (r<0x600000 || r>0x1fffe00 || grid.read(r)!=0x53ad10) continue;
+                const unsigned settings=grid.read(r+(battle?0x100:0xfc));
+                if (settings<0x600000 || settings>0x1fffe00) continue;
+                const unsigned v=grid.read(settings+(battle?0x104:0x108));
+                if (v>=0x600000 && v<=0x1fffe00 && grid.read(v)==0x539448) difficulty=v;
+            }
+            if (!difficulty) return component;
+            // Same initial state as the native CPU gunner, with no target.
+            unsigned init[19]={0x5397b0,1,racer,1};
+            init[18]=difficulty;
+            std::memcpy(g_ram+dest,init,sizeof init);
+            grid.gunners|=1u<<i;
+        }
+        return dest;
+    }
+    const unsigned ai=component+(battle?0x1ec:0xa0);
+    if (grid.read(ai)!=(battle?0x5395d8:0x5396d8) || grid.read(ai+8)!=racer) return component;
+    return ai;
+}
+
 // The same hit can disable a car at slightly different times in different
 // cameras. Carry the host's decision through the next pose, so guests
 // consume it on the same simulation step. Only seat numbers go on the wire.
@@ -324,6 +369,17 @@ unsigned gridGate(unsigned racer) {
     if (grid.replay) return (grid.events[i]&16)?1:2;
     const auto car=grid.read(racer+0x1c);
     if (!grid.read(car+0x26c) && !grid.read(car+0x40c)) grid.events[i]|=16;
+    return 0;
+}
+
+// A camera-dependent wreck can otherwise leave the guest's AI without
+// a search action when the host assigns a partner a few ticks later.
+unsigned gridCpuClash(unsigned racer,unsigned request) {
+    if (!grid.tick || !grid.cpuRequests) return 0;
+    const auto i=grid.index(racer);
+    if (i<grid.count || i>=grid.fieldSize) return 0;
+    if (grid.replay) return (grid.events[i]&16)?1:2;
+    if (request) grid.events[i]|=16;
     return 0;
 }
 
@@ -406,6 +462,7 @@ void gridTick(unsigned list,unsigned caller) {
     if (grid.cupClock) {
         if (!grid.unloaded || online::setup.leg==3 || !grid.check()) return;
         ++online::setup.leg;
+        grid.gunners=0;
         grid.lapMask={};
         grid.tick=grid.previous=grid.ranks=grid.completeTicks=grid.cupClock=online::setup.finished=0;
         grid.unloaded=grid.replay=false;
@@ -422,18 +479,39 @@ void gridTick(unsigned list,unsigned caller) {
     if (game.host) {
         pose.present=false;
         pose.clashes=grid.events;
+        // The first pose has no preceding step. Advertise support in
+        // an unused CPU button so older hosts keep native AI behavior.
+        if (!grid.tick && grid.count<grid.fieldSize) pose.clashes[grid.count]|=16;
         grid.transform(pose,true);
     }
     const bool cupBreak=game.host && game.mode==online::Mode::grandPrix && !grid.previous && grid.completeTicks>=60;
-    const bool loading=online::setup.leg>1 && grid.tick<=online::Race::delay+1;
+    const bool loading=grid.tick<=game.inputDelay()+1;
     if (!exchange(game,grid.pads,grid.previous,true,cupBreak,loading)) return;
+    // The first delayed inputs still belong to the browser. Keep the
+    // loading board (and the host's cancel button) until every connected
+    // machine has actually submitted a sample from the new grid.
+    const auto delay=game.inputDelay();
+    if (grid.tick==delay) game.stage=online::Race::playing;
     if (game.betweenTracks(n)) {
         grid.cupClock=1;
         grid.pads={};
         grid.replay=false;
-        online::setup.finished=game.count;
+        online::setup.finished=game.activeCount();
         return;
     }
+    // The tail of the settings menu is not race input.
+    if (grid.tick<delay) grid.pads.fill(0x80808080ffff0000ull);
+    if (grid.tick==delay && grid.pads[0]>=online::Race::choice+online::Race::lanDelay &&
+        grid.pads[0]<online::Race::choice+online::Race::relayDelay)
+        grid.pads[0]=0x80808080ffff0000ull;
+    // Every machine hands over on the same numbered input, even when a
+    // disconnect arrives with different amounts of input still buffered.
+    if (game.departed.load()!=grid.autopilot && game.mode!=online::Mode::stunt) {
+        const auto applied=n>delay?n-delay:0;
+        for (unsigned i=1;i<game.count;++i)
+            if (!game.active(i) && applied>=game.stream(i).count.load()) grid.autopilot|=1u<<i;
+    }
+    input::turretMouse.replay(grid.pads);
     if (!game.host && pose.present && !grid.transform(pose,false)) {
         game.end(online::Race::mismatch);
         halt("Race grid changed");
@@ -443,7 +521,27 @@ void gridTick(unsigned list,unsigned caller) {
     grid.replay=!game.host && next.present;
     grid.events=grid.replay?next.clashes:online::GridPose::Clashes{};
     grid.syncWrecks(pose);
+    if (!grid.tick) grid.cpuRequests=grid.count<grid.fieldSize && pose.present &&
+                                      (pose.clashes[grid.count]&16);
     ++grid.tick;
+    static const bool traceGrid=std::getenv("PS2_GRID_TRACE")!=nullptr;
+    if (traceGrid && !game.host) {
+        const auto ro=grid.read(0x50d8f0);
+        unsigned cars[online::capacity]{};
+        if (!pose.present) std::fprintf(stderr,"[sync] tick %u missing host pose\n",grid.tick);
+        for (unsigned i=0;pose.present && i<grid.fieldSize;++i) {
+            cars[i]=grid.read(grid.read(ro+0x10+4*i)+0x1c);
+            for (unsigned j=0;j<i;++j) {
+                const bool local=cars[i]==cars[j];
+                const bool shared=!std::memcmp(pose.values.data()+i*online::GridPose::stride,
+                                               pose.values.data()+j*online::GridPose::stride,
+                                               online::GridPose::stride*sizeof(unsigned));
+                if (local!=shared)
+                    std::fprintf(stderr,"[sync] tick %u pair %u %u host %d guest %d events %u %u\n",
+                                 grid.tick,j,i,shared,local,pose.clashes[j],pose.clashes[i]);
+            }
+        }
+    }
     grid.previous=grid.tick%30?0:grid.check();
     if (!(grid.tick%30)) std::fprintf(stderr,"[grid] %u tick %u check %08x\n",unsigned(g_frames),grid.tick,grid.previous);
 }

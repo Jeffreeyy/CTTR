@@ -55,6 +55,23 @@ void onlineView() {
         assert(!std::memcmp(label.data(),unchanged.data(),sizeof(label)));
 
         int base=(seat-1)*224;
+        // The feedback fan pastes a half-resolution sample from the
+        // preceding split frame over the current full camera at speed.
+        struct Context {
+            struct { Clip in; } scissor;
+            struct { int OFX,OFY; } XYOFFSET;
+            struct { unsigned FBP,FBW; } FRAME;
+            struct { unsigned TBP0; } TEX0;
+        } ctx{{{0,base,641,base+225}},{left,top},{0x46,10},{0x2bc0}};
+        struct { unsigned PRIM; bool TME,FST,ABE; } prim{5,true,false,true};
+        assert(online::speedBlur(ctx,prim));
+        ctx.TEX0.TBP0=0x2e40; // shadow resolve
+        assert(!online::speedBlur(ctx,prim));
+        ctx={{{0,base/2,321,base/2+113}},{0,0},{0x15e,5},{0x8c0}};
+        prim={4,true,false,false};
+        assert(online::speedBlur(ctx,prim));
+        ctx.FRAME.FBP=0x174; // separate glow chain
+        assert(!online::speedBlur(ctx,prim));
         // Two nearby opponents can have coincident projections. Their
         // text stacks above the cars, but markers stay put.
         online::NameTags tags;
@@ -309,6 +326,11 @@ void overlays() {
     auto title=quad(205,30,435,60);
     layout(title.data(),title.size(),left,top);
     assert(title[0].XYZ.X+title[1].XYZ.X==2*(left+320*16));
+    setDrawable(2560,1080); // both edges land on half-steps at 50% HUD
+    title=quad(205,30,435,60);
+    layout(title.data(),title.size(),left,top);
+    assert(title[0].XYZ.X+title[1].XYZ.X==2*(left+320*16));
+    setDrawable(configuredView().width,configuredView().height);
 }
 
 // Each tile arrives in a separate draw on the same HUD plane.

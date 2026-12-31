@@ -13,6 +13,7 @@
 #include "GS/Renderers/DX12/D3D12ShaderCache.h"
 #include "Host.h"
 #include "ShaderCacheVersion.h"
+#include "player/runtime/src/platform/hitch.hpp"
 
 #include "common/Console.h"
 #include "common/BitUtils.h"
@@ -3633,7 +3634,11 @@ const ID3D12PipelineState* GSDevice12::GetTFXPipeline(const PipelineSelector& p)
 	if (it != m_tfx_pipelines.end())
 		return it->second.get();
 
+	namespace hitch = cttr::machine::hitch;
+	const auto start = hitch::on() ? hitch::Clock::now() : hitch::Clock::time_point{};
 	ComPtr<ID3D12PipelineState> pipeline(CreateTFXPipeline(p));
+	if (hitch::on() && hitch::ms_since(start) > hitch::threshold_ms() / 3)
+		std::fprintf(stderr, "[hitch] D3D12 TFX pipeline creation %.2f ms\n", hitch::ms_since(start));
 	it = m_tfx_pipelines.emplace(p, std::move(pipeline)).first;
 	return it->second.get();
 }

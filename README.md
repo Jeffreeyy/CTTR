@@ -15,7 +15,7 @@ Windows requires an x64 CPU with SSE4.1. The default renderer uses Direct3D 12. 
 | Action | On foot | In a race |
 | --- | --- | --- |
 | Move | W A S D | W / S for throttle and brake, A / D to steer |
-| Look or aim | Mouse | Mouse as gunner offline, keys or stick online |
+| Look or aim | Mouse | Mouse as gunner, including Battle Arena and online play |
 | Jump or clash | Space | Space or right click |
 | Attack | Left click to spin | Left click to fire |
 | Interact | E | E to swap roles |
@@ -27,6 +27,8 @@ Windows requires an x64 CPU with SSE4.1. The default renderer uses Direct3D 12. 
 Play online or over LAN with two to eight people using the same Windows release on every PC. Open **Multiplayer → Online / LAN** from the main menu or **Pause → Multiplayer** during play. Set your nickname and host or join with an eight-digit room code.
 
 Only the host can choose **Race**, **Grand Prix**, **Battle Arena** or **Stunt Arena** under **Game mode**. Open your driver and car row for **Character Select**, confirm your picks and select **Ready up**. Changing the mode clears everyone's ready marks and keeps their picks. After the match, ready up again for a rematch in the same room. See [multiplayer](docs/MULTIPLAYER.md) for rules, controls and custom servers.
+
+The lobby, match and standings share one window. Only the host can cancel loading or end a match for the room. If a guest leaves, everyone else can keep playing. Gunner mouse aim works online, including vertical movement for ground targets.
 
 ## Build a release
 

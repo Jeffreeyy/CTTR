@@ -147,7 +147,7 @@ int Launch::prepare(int& argc, char**& argv) try {
             const auto& game=*online::game;
             if (!online::validMode(game.mode) || game.seat>=game.count || game.count>online::capacity) return 1;
             const auto title=std::string(online::modeName(game.mode))+" - "+game.racers[game.seat].name+
-                (game.host?" (Host)":"")+" - F10 cancels for everyone";
+                (game.host?" (Host)":"");
             machine::os::set_env("PS2_WINDOW_TITLE",title);
             continue;
         }

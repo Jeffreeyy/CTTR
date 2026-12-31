@@ -95,4 +95,6 @@ For local dependency archives, `player/package.py` accepts `--sdl` with an SDL 2
 
 Run `ctest --test-dir build/portable --output-on-failure` to repeat Windows unit tests. Use the full build command for installed package and setup checks. [Performance tests](PERFORMANCE.md) use a separate generated profile. The [multiplayer guide](MULTIPLAYER.md) covers local server checks.
 
+On Windows, the `match_surface` test starts a hidden SDL player and attaches two successive match surfaces. It checks Win32 parentage, client size after a resize, visibility during loading and host controls, and survival of the original window after each match. Keep the player linked with the pinned static SDL version and repeat the keyboard and mouse focus checks when updating SDL.
+
 Close running builds before clearing generated files. `build/` holds replaceable intermediates and downloaded tools. `out/` holds final packages and players. Preserve any personal files you added to those folders. Keep `ISO/`, `local/`, `saves/` and the per-user profile when rebuilding or upgrading.

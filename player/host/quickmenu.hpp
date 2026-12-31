@@ -15,7 +15,7 @@ enum class Command {
     none, resume, save, load, look, renderer, scale, sharp_2d, overscan, widescreen, fullscreen, quit,
     settings, graphics, accessibility, input, race_keys, pad_keys, preferences, mix,
     multiplayer, network, hostRoom, startRace, endRace, enterCode, joinRoom, pasteCode, clearCode, copyCode, ready, leaveRoom,
-    nickname, saveName, garage, confirmPick, roomOptions, returnToLobby, modes, confirmMode,
+    nickname, saveName, garage, confirmPick, roomOptions, returnToLobby, modes, confirmMode, resumeRace,
     change_keys,
     key_edit,      // keys page: the highlighted line waits for a key (capturing() is true from now on)
     display, sound, pad, goBack, adjust, player, ldead, rdead, lsens, rsens, trigger, invertL, invertR, vibrate,
@@ -44,6 +44,7 @@ struct Values {
     bool multiplayer = false;
     bool lan = false;
     bool configured = false;
+    bool matchControls = false;
     cttr::online::Status lobby;
     cttr::garage::Selection preview;
     cttr::garage::Panel modePanel;
@@ -65,6 +66,8 @@ public:
     bool editing_digit() const { return entering_code() && selected_==0; }
     void focus_code() { if (entering_code()) selected_=0; }
     bool on_lobby() const { return page_==Page::online; }
+    bool loading_match() const { return on_lobby() && racing_; }
+    void reset_match_focus() { selected_=0; cancel_armed_=false; }
     void show_results(const cttr::online::Race& race);
     void clear_results() { results_={}; }
     bool showing_results() const { return on_lobby() && results_.count && !racing_; }
@@ -136,7 +139,7 @@ private:
         std::array<Row,cttr::online::capacity> rows{};
         unsigned count=0;
     } results_;
-    bool racing_=false;
+    bool racing_=false, match_controls_=false, cancel_armed_=false;
     cttr::online::Phase lastPhase_=cttr::online::Phase::offline;
     std::vector<std::pair<Page,int>> parents_;
     std::array<int,7> slots_{};

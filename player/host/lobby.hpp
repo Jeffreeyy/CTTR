@@ -109,7 +109,7 @@ struct Status {
     }
 };
 
-inline bool update(Status& state,std::string_view message) {
+inline bool update(Status& state,std::string_view message,Race* race=nullptr) {
     if (message.size()<31 || !message.starts_with("GRID ") || !validCode(message.substr(5,8)) ||
         message[13]!=' ' || message[15]!=' ' || message[14]<'0' || message[14]>'7' ||
         (!state.code.empty() && state.code!=message.substr(5,8))) return false;
@@ -146,7 +146,17 @@ inline bool update(Status& state,std::string_view message) {
         m={std::string(token.substr(3)),unsigned(token[1]-'0'),unsigned(token[2]-'0'),token[0]=='1',country};
         for (unsigned j=0;j<i;++j) if (next.members[j].name==m.name) return false;
     }
-    if (!next.members[0] || !next.members[slot] || (!state.match.empty() && state.members!=next.members)) return false;
+    if (!next.members[0] || !next.members[slot]) return false;
+    if (!state.match.empty() && state.members!=next.members) {
+        // A running room may only shrink. WebSockets guarantee that a
+        // departure arrives after the last input for that assigned seat.
+        if (!race) return false;
+        for (unsigned i=0;i<capacity;++i)
+            if (next.members[i] && next.members[i]!=state.members[i]) return false;
+        for (unsigned i=1;i<race->count;++i)
+            if (std::none_of(next.members.begin(),next.members.end(),
+                [&](const Member& m){return m.name==race->racers[i].name;})) race->drop(i);
+    }
     state=std::move(next);
     return true;
 }

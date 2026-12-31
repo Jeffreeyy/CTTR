@@ -19,6 +19,7 @@
 #endif
 #include <SDL.h>
 #include <SDL_syswm.h>
+#include "match_surface.hpp"
 #ifdef __APPLE__
 #include <SDL_metal.h>
 #include <mach/mach.h>
@@ -221,11 +222,18 @@ cttr::pause::Shortcut g_shortcut;
 std::atomic<bool> g_focus_hold{false};
 #ifdef _WIN32
 cttr::online::RaceWindow g_race_window;
+cttr::online::MatchSurface g_surface;
 bool g_in_race=false;
+std::atomic<bool> g_match_audio{false};
+Uint32 g_result_guard=0;
 #endif
 std::string g_key_note;  // the keys page's message line: what the last change did
 Uint32 g_menu_opened_ticks = 0;
 bool g_block_input[4] = {};
+// A mouse click or key tap can begin and end between network samples.
+// Retain the press through a single host menu sample.
+unsigned g_browser_button=0;
+Uint32 g_browser_until=0;
 int g_stick_step[4] = {};  // the left stick moving the highlight: -1 up, 1 down, 0 near the middle
 // The inner resolution (PS2_SCALE): the one of this run, and the one keys.ini holds for the next start (the menu changes that one).
 int g_scale_now = 1, g_scale_next = 1;
@@ -817,7 +825,7 @@ void read_keyboard(std::uint16_t &pressed, std::uint8_t &lx, std::uint8_t &ly, s
         }
     };
     const bool front=g_pc.paused || (g_pc.enabled() && g_pc.mode==cttr::input::Mode::menus);
-    const bool gunner=!cttr::online::game && g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive.load();
+    const bool gunner=g_pc.turret() && g_pc.mouseAllowed() && cttr::input::gunnerActive.load();
     if (front) {
         if (!down(keymap::kMouseLeft)) g_pc_click=false;
         if ((!g_pc_click && down(keymap::kMouseLeft)) || down(SDL_SCANCODE_RETURN) || down(SDL_SCANCODE_KP_ENTER)) pressed|=kCross;
@@ -984,6 +992,18 @@ void poll_port(int port) {
             open_menu(lobby?"Multiplayer":"Settings",true,false,lobby);
         }
     }
+    if (const auto& game=cttr::online::game; game && game->ownerWindow) {
+        // The native host board owns these controls. Do not send its
+        // navigation to the hidden track menu or to the car.
+        pressed&=~kStart;
+        if (game->controlsOpen || !game->surfaceVisible) {
+            g_block_input[port]=true;
+            g_browser_button=0;
+        } else if (!port && game->stage==cttr::online::Race::browser &&
+                   (SDL_GetWindowFlags(g_window)&SDL_WINDOW_INPUT_FOCUS) &&
+                   !SDL_TICKS_PASSED(SDL_GetTicks(),g_browser_until))
+            pressed|=g_browser_button;
+    }
     if (g_menu.is_open()) g_block_input[port] = true;
     if (g_block_input[port]) {
         if (!pressed) g_block_input[port] = false;  // all let go: from the next pass on the game gets this port again
@@ -1066,6 +1086,12 @@ void cycle_look(int step = 1) {
 // --- the quick menu ---
 
 void toggle_fullscreen() {
+#ifdef _WIN32
+    if (auto& game=cttr::online::game; game && game->ownerWindow) {
+        game->toggleFullscreen=true;
+        return;
+    }
+#endif
     const bool full = SDL_GetWindowFlags(g_window) & SDL_WINDOW_FULLSCREEN;
     SDL_SetWindowFullscreen(g_window, full ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
 }
@@ -1107,8 +1133,14 @@ void publish_menu() {
     quickmenu::Values v;
 #ifdef _WIN32
     v.multiplayer=true;
+    v.matchControls=g_race_window.link && g_race_window.link->controlsOpen.load();
 #endif
     v.lobby=g_room;
+#ifdef _WIN32
+    // STOP can reach the room a few frames after the final acknowledgement.
+    if (g_race_window.link && g_race_window.link->reason==cttr::online::Race::ended &&
+        g_race_window.link->standings) v.lobby.match.clear();
+#endif
     static cttr::garage::Catalog catalog;
     if (g_menu.choosing_mode() && g_room.canChooseMode()) {
         v.modePanel=catalog.modePanel(cttr::machine::os::path(cttr::machine::g_options.disc_path),
@@ -1188,6 +1220,14 @@ void refresh_room() {
 #ifdef _WIN32
     using cttr::online::Race;
     auto& race=g_race_window;
+    // Warm up the standings behind the last race frame. Redrawing the
+    // lobby only after process exit used to flash the stale setup page.
+    if (race.link && race.link->reason==Race::ended && race.link->standings &&
+        g_room.phase==cttr::online::Phase::room && !g_menu.showing_results()) {
+        g_focus_hold=false;
+        g_menu.show_results(*race.link);
+        redraw=true;
+    }
     if (race.exited()) {
         const auto why=race.link->reason.load();
         const bool complete=why==Race::ended && race.link->standings.load() &&
@@ -1196,16 +1236,18 @@ void refresh_room() {
             if (!g_menu.is_open() && cttr::board::selection.load()!=cttr::board::Selection::away)
                 open_menu("Match results",false,true);
             g_menu.show_results(*race.link);
+            g_result_guard=SDL_GetTicks()+350;
             std::fprintf(stderr,"[race] final standings %08x, %u racers\n",
                          race.link->standings.load(),race.link->count);
         }
         race.link.reset();
         g_in_race=false;
+        g_match_audio=false;
         g_focus_hold=false;
-        if (cttr::machine::os::env("PS2_WINDOW_HIDDEN")!="1") {
-            SDL_ShowWindow(g_window);
-            SDL_RaiseWindow(g_window);
-        }
+        g_speed_start=0;
+        refresh_title();
+        SDL_ShowCursor(SDL_ENABLE);
+        g_board_wheel=false;
         g_room_note=complete?"":why==Race::mismatch?"Match out of sync":why==Race::timeout?"Other player timed out":
                     why==Race::failed?"Match could not start":"Match ended";
         g_room_note_until=SDL_GetTicks()+5000;
@@ -1218,13 +1260,20 @@ void refresh_room() {
             std::wstring exe(32768,L'\0');
             exe.resize(GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size())));
             const auto& config=cttr::machine::g_options;
-            if (!race.launch(link,exe,cttr::machine::os::path(config.disc_path),
-                             cttr::machine::os::path(config.game_dir),L"",
-                             (SDL_GetWindowFlags(g_window)&SDL_WINDOW_FULLSCREEN)!=0)) {
+            const auto owner=cttr::online::windowHandle(g_window);
+            if (!owner || !race.launch(link,exe,cttr::machine::os::path(config.disc_path),
+                             cttr::machine::os::path(config.game_dir),L"",owner)) {
                 link->end(Race::failed);
                 g_room_note="Match could not start";
                 g_room_note_until=SDL_GetTicks()+5000;
             } else {
+                // A ready guest may have backed out to the Multiplayer
+                // board or pause screen while the host pressed Start.
+                if (!g_menu.is_open())
+                    open_menu("Match setup",true,cttr::board::selection.load()!=cttr::board::Selection::away,true);
+                else if (!g_menu.on_lobby())
+                    g_menu.open_lobby(g_menu.on_board());
+                g_board_wheel=false;
                 std::fprintf(stderr,"[race] preparing player %u of %u\n",link->seat+1,link->count);
             }
             redraw=true;
@@ -1232,21 +1281,45 @@ void refresh_room() {
     }
     if (race.link && !race.link->reason) {
         const auto frame=race.link->frame.load();
+        const auto stage=race.link->stage.load();
+        // The match continues behind the host's Resume board. Drain the
+        // original player's audio queue without mixing in its menu music.
+        g_match_audio=stage==Race::browser || stage==Race::playing;
         const auto note=frame<cttr::online::barrier?
-            "Loading - "+std::to_string(frame*100/cttr::online::barrier)+"%":"Waiting for players";
+            "Loading - "+std::to_string(frame*100/cttr::online::barrier)+"%":
+            stage==Race::loading?"Loading "+std::string(cttr::online::modeName(race.link->mode)):"Waiting for players";
         if (note!=g_room_note) {
             g_room_note=note;
             g_room_note_until=SDL_GetTicks()+5000;
             redraw=true;
         }
-        if (!g_in_race && race.link->available() && frame>=cttr::online::barrier) {
-            g_in_race=true;
-            g_focus_hold=true;
-            SDL_HideWindow(g_window);
+        if (race.link->toggleFullscreen.exchange(false)) toggle_fullscreen();
+        const bool showing=race.link->surfaceVisible;
+        static Uint32 nextTitle=0;
+        if (showing && (!g_in_race || SDL_TICKS_PASSED(SDL_GetTicks(),nextTitle))) {
+            // The lobby clock is paused. Report the active swap chain's
+            // actual frame rate and notices in the original title bar.
+            wchar_t title[384]{};
+            const auto surface=reinterpret_cast<HWND>(race.link->surfaceWindow.load());
+            if (GetWindowTextW(surface,title,int(std::size(title))))
+                SetWindowTextW(cttr::online::windowHandle(g_window),title);
+            nextTitle=SDL_GetTicks()+500;
+        }
+        if (showing!=g_in_race) {
+            g_in_race=showing;
+            g_focus_hold=showing;
+            g_board_wheel=false;
+            g_menu.reset_match_focus();
+            if (!showing) {
+                g_speed_start=0;
+                refresh_title();
+                SDL_ShowCursor(SDL_ENABLE);
+            }
+            redraw=true;
         }
     }
 #endif
-    if (!g_room_note.empty() && Sint32(SDL_GetTicks()-g_room_note_until)>=0) {
+    if (g_room.match.empty() && !g_room_note.empty() && Sint32(SDL_GetTicks()-g_room_note_until)>=0) {
         g_room_note.clear();
         redraw=true;
     }
@@ -1425,7 +1498,14 @@ void menu_command(quickmenu::Command c, int step) {
         break;
     case Command::startRace: g_online.start(); break;
     case Command::confirmMode: g_online.chooseMode(g_menu.draftMode); break;
-    case Command::endRace: g_online.stopRace(); break;
+    case Command::endRace:
+        if (g_room.host && !g_room.slot && !g_room.match.empty()) g_online.stopRace();
+        break;
+    case Command::resumeRace:
+#ifdef _WIN32
+        if (g_race_window.link) g_race_window.link->controlsOpen=false;
+#endif
+        break;
     case Command::nickname:
         g_menu.draftName=g_nickname;
         if (!g_nickname.empty()) g_menu.nameGrid.cell=quickmenu::Menu::NameGrid::done;
@@ -1695,6 +1775,14 @@ bool menu_event(const SDL_Event &e) {
         }
         return false;
     }
+    if (g_menu.loading_match()) {
+        // Back dismisses a question, never the lobby or the match itself.
+        if ((e.type==SDL_KEYDOWN && (is_menu_key(e.key.keysym.scancode) ||
+             e.key.keysym.scancode==SDL_SCANCODE_F5 || e.key.keysym.scancode==SDL_SCANCODE_F8 ||
+             e.key.keysym.scancode==SDL_SCANCODE_F9)) ||
+            (e.type==SDL_CONTROLLERBUTTONDOWN && (e.cbutton.button==SDL_CONTROLLER_BUTTON_START ||
+             e.cbutton.button==SDL_CONTROLLER_BUTTON_GUIDE))) return true;
+    }
     const auto side = [](int step) {
         if (g_menu.choosing_mode()) {
             g_menu.move_mode(step,0);
@@ -1843,7 +1931,7 @@ bool menu_event(const SDL_Event &e) {
             SDL_GetWindowSize(g_window,&w,&h);
             const auto aspect=cttr::view().ratio();
             menu_command(g_menu.choosing_mode()?g_menu.click_mode(x,y,w,h,aspect):g_menu.click_preview(x,y,w,h,aspect),1);
-        } else if (e.button.button == SDL_BUTTON_LEFT && (g_board_wheel || menu_pointer_select()))
+        } else if (e.button.button == SDL_BUTTON_LEFT && ((g_board_wheel && !g_menu.loading_match()) || menu_pointer_select()))
             menu_command(g_menu.choose(), g_menu.click_step());
         else if (e.button.button == SDL_BUTTON_RIGHT) back("the right mouse button");
         return true;
@@ -1916,15 +2004,7 @@ void poll() {
     if (auto& game=cttr::online::game) {
         static HANDLE parent=OpenProcess(SYNCHRONIZE,FALSE,game->parent);
         if (!parent || WaitForSingleObject(parent,0)!=WAIT_TIMEOUT) game->end();
-        static bool showing=false;
-        if (!showing && game->available() && game->frame>=cttr::online::barrier) {
-            showing=true;
-            if (cttr::machine::os::env("PS2_WINDOW_HIDDEN")!="1") {
-                SDL_ShowWindow(g_window);
-                SDL_RaiseWindow(g_window);
-                apply_mouse_mode();
-            }
-        }
+        g_surface.update(*game,g_window);
     }
 #endif
     if (!g_menu.is_open()) {
@@ -2004,11 +2084,10 @@ void poll() {
             close_menu("the window was closed");
         }
 #ifdef _WIN32
-        if (g_in_race) continue;
-        if (g_race_window.link && e.type==SDL_KEYDOWN && e.key.keysym.scancode==SDL_SCANCODE_F10) {
-            g_online.stopRace();
-            continue;
-        }
+        if (g_in_race && !(e.type==SDL_WINDOWEVENT &&
+            (e.window.event==SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event==SDL_WINDOWEVENT_DISPLAY_CHANGED))) continue;
+        if (g_menu.showing_results() && g_result_guard && !SDL_TICKS_PASSED(SDL_GetTicks(),g_result_guard) &&
+            (e.type==SDL_KEYDOWN || e.type==SDL_CONTROLLERBUTTONDOWN || e.type==SDL_MOUSEBUTTONDOWN)) continue;
 #endif
         if (e.type==SDL_WINDOWEVENT) {
             if (e.window.event==SDL_WINDOWEVENT_FOCUS_GAINED) g_focus_hold=false;
@@ -2019,22 +2098,30 @@ void poll() {
         track_input(e);
         if (cttr::online::game) {
             // Local state loads, quick menus and input edits would break lockstep.
-            if (e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_F10)
-                cttr::online::game->end();
+            auto& game=*cttr::online::game;
+            if (game.host && game.stage==cttr::online::Race::browser && game.surfaceVisible &&
+                ((e.type==SDL_KEYDOWN && !e.key.repeat && (e.key.keysym.scancode==SDL_SCANCODE_RETURN ||
+                  e.key.keysym.scancode==SDL_SCANCODE_KP_ENTER || e.key.keysym.scancode==SDL_SCANCODE_BACKSPACE)) ||
+                 (e.type==SDL_MOUSEBUTTONDOWN && !g_pc.released && (e.button.button==SDL_BUTTON_LEFT ||
+                  e.button.button==SDL_BUTTON_RIGHT)))) {
+                const bool back=e.type==SDL_KEYDOWN?e.key.keysym.scancode==SDL_SCANCODE_BACKSPACE:
+                                                   e.button.button==SDL_BUTTON_RIGHT;
+                g_browser_button=back?kTriangle:kCross;
+                g_browser_until=SDL_GetTicks()+65;
+            }
+            if (game.host && game.surfaceVisible &&
+                ((e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_ESCAPE) ||
+                 (e.type==SDL_CONTROLLERBUTTONDOWN && e.cbutton.button==SDL_CONTROLLER_BUTTON_START)))
+                game.controlsOpen=true;
             if (e.type==SDL_KEYDOWN && !e.key.repeat && e.key.keysym.scancode==SDL_SCANCODE_F11)
                 toggle_fullscreen();
-            if (e.type==SDL_CONTROLLERBUTTONDOWN && e.cbutton.button==SDL_CONTROLLER_BUTTON_START) {
-                auto* pad=SDL_GameControllerFromInstanceID(e.cbutton.which);
-                if (pad && SDL_GameControllerGetButton(pad,SDL_CONTROLLER_BUTTON_BACK))
-                    cttr::online::game->end();
-            }
-            if (e.type==SDL_KEYDOWN || e.type==SDL_KEYUP) continue;
+            if ((e.type==SDL_KEYDOWN || e.type==SDL_KEYUP) && e.key.keysym.scancode!=SDL_SCANCODE_F3) continue;
         } else if (menu_event(e)) continue;
         if (e.type == SDL_KEYDOWN && e.key.keysym.scancode == SDL_SCANCODE_F11 && !e.key.repeat) toggle_fullscreen();
         // F1 the quick menu (menu_event), F5 quick save, F8 quick load, F9 "something is wrong here" (the game's own buttons: keys.ini,
         // host/keymap.cpp); an optional help key opens the in-game binding editor
         if (e.type == SDL_KEYDOWN && !e.key.repeat) {
-            if (is_help_key(e.key.keysym.scancode)) {
+            if (!cttr::online::game && is_help_key(e.key.keysym.scancode)) {
                 menu_shortcut(cttr::pause::Shortcut::bindings);
                 continue;
             }
@@ -2113,6 +2200,9 @@ void poll() {
                          or_unknown(SDL_JoystickNameForIndex(e.jdevice.which)));
     }
     window_stage("reading the controllers");
+#ifdef _WIN32
+    if (g_in_race) return;
+#endif
     const auto after_events = cttr::machine::hitch::on() ? cttr::machine::hitch::Clock::now() : cttr::machine::hitch::Clock::time_point{};
     for (int port = 0; port < cttr::machine::pad_count(); ++port) poll_port(port);
     show_notice();
@@ -2555,6 +2645,9 @@ void audio_callback(void *, Uint8 *stream, int length) {
     }
     cttr::machine::crash::test_poll(cttr::machine::crash::Thread::Sound);
     g_pipe->render(reinterpret_cast<std::int16_t *>(stream), static_cast<std::size_t>(length) / 4, audio_seconds(), mix_beep);
+#ifdef _WIN32
+    if (g_match_audio.load()) std::memset(stream,0,length);
+#endif
     cttr::live::attenuate(reinterpret_cast<short*>(stream),length/2);
 }
 
@@ -2705,6 +2798,9 @@ bool open_window(bool fullscreen) {
     const bool hidden = cttr::machine::os::env("PS2_WINDOW_HIDDEN") == "1";  // for tests while somebody works on the PC: the window is never shown
     const bool waiting=bool(cttr::online::game);
     if (hidden || waiting) flags |= SDL_WINDOW_HIDDEN;
+#ifdef _WIN32
+    if (waiting && cttr::online::game->ownerWindow) flags=cttr::online::surfaceFlags;
+#endif
     g_game_title = cttr::machine::os::env("PS2_WINDOW_TITLE");
     const std::string initial_title = g_game_title.empty() ? g_speed_title : g_game_title + "   |   " + g_speed_title;
     // A hidden timing run should exercise the requested swap chain as well
@@ -2734,6 +2830,12 @@ bool open_window(bool fullscreen) {
         std::fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return false;
     }
+#ifdef _WIN32
+    if (waiting && !g_surface.attach(*cttr::online::game,g_window)) {
+        std::fprintf(stderr,"[race] unable to attach to player window (%lu)\n",GetLastError());
+        return false;
+    }
+#endif
     int pixel_width=0,pixel_height=0;
     SDL_GetWindowSizeInPixels(g_window,&pixel_width,&pixel_height);
     cttr::setDrawable(pixel_width,pixel_height);
@@ -3035,6 +3137,18 @@ int run_window(const std::function<int()> &emulate) {
         if (idle) waits().idle.store(waits().idle.load() + WaitLog::ms(t1));
     }
     emulation.join();
+#ifdef _WIN32
+    if (const auto& game=cttr::online::game; game && game->ownerWindow &&
+        game->reason==cttr::online::Race::ended && game->standings) {
+        // Keep the last frame in the client area while the original board
+        // restarts. Pump messages so moving or resizing the window is safe.
+        const auto until=SDL_GetTicks()+240;
+        while (!SDL_TICKS_PASSED(SDL_GetTicks(),until)) {
+            SDL_PumpEvents();
+            SDL_Delay(8);
+        }
+    }
+#endif
     g_online.leave();
     finish_audio();  // Stop callbacks once their producer exits, before GPU teardown.
     cttr::machine::gs::close_backend();

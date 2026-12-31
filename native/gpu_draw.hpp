@@ -134,13 +134,17 @@ inline void draw(GSDevice& device, GSTexture* target, GSTexture* depth) {
     if(view().trace)
         std::fprintf(stderr,"[viewport] buffer=%dx%d projection=%dx%d\n",w,h,w,viewport);
     pending=std::move(atlas);
-    static bool logged=false;
-    if (view().trace || !logged)
+    // The fly-in camera can see the track before it sees the grid.
+    // Report the first live split-screen vehicle rig as well.
+    static bool logged=false,loggedGrid=false;
+    const bool grid=pose.panel && pose.count;
+    if (view().trace || !logged || (grid && !loggedGrid))
         std::fprintf(stderr,"[gpu-world] target=%dx%d triangles=%u history=%u lights=%u maps=%d level=%s static=%u outside=%u actors=%u proxy=%u rigs=%u wheels=%u projection=%s\n",
                      w,h,triangles,mesh.retained,scene.count,int(scene.maps),pose.level,mesh.submitted,mesh.outsideCount(pose),pose.count,mesh.actorFaces,
                      unsigned(std::count_if(pose.actors,pose.actors+pose.count,[](auto& a){return a.animated;})),
                      pose.count?pose.actors[0].wheelCount:0u,projectOnDevice ? "gpu" : "cpu");
     logged=true;
+    loggedGrid|=grid;
 }
 inline bool apply(GSDevice& device, GSTexture* target) {
     auto atlas=std::move(pending);

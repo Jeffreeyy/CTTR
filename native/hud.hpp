@@ -325,7 +325,9 @@ inline void layout(Vertex* vertices, unsigned count, int left, int top, int heig
         for (unsigned i=first;i<first+step;++i) {
             auto& p=vertices[i].XYZ;
             const int vertical=group.y==2 ? (p.Y<cy ? -1 : 1) : group.y;
-            p.X=static_cast<unsigned>(cx+shift+(int(p.X)-cx)*sx+.5f);
+            // Round around the anchor. Rounding absolute coordinates
+            // biases both ends of a centered quad right at half-steps.
+            p.X=cx+int(std::round(shift+(int(p.X)-cx)*sx));
             p.Y=static_cast<unsigned>(cy+vertical*height*8*(1.f-scale)+(int(p.Y)-cy)*scale+.5f);
         }
     }

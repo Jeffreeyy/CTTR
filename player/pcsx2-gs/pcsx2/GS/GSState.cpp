@@ -2616,8 +2616,11 @@ void GSState::FlushPrim()
 		const GSVector4i original_clip = m_context->scissor.in;
 		using cttr::online::RaceDraw;
 		RaceDraw raceDraw = RaceDraw::common;
-		if (cttr::online::game && m_context->FRAME.FBW == 10 &&
-			cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::splitRace)
+		const bool onlineRace = cttr::online::game &&
+			cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::splitRace;
+		if (onlineRace && cttr::online::speedBlur(*m_context, *PRIM))
+			raceDraw = RaceDraw::hidden;
+		else if (onlineRace && m_context->FRAME.FBW == 10)
 		{
 			const int seat = cttr::online::game->host ? 1 : 2;
 			const int left = m_context->XYOFFSET.OFX, top = m_context->XYOFFSET.OFY;
@@ -2694,13 +2697,17 @@ void GSState::FlushPrim()
 					cttr::layout(vtx_buff.buff, vtx_buff.tail, left, top, height, button >= 0);
 			}
 		}
-		m_vt.Update(vtx_buff.buff, idx_buff.buff, vtx_buff.tail, idx_buff.tail, GSUtil::GetPrimClass(PRIM->PRIM));
+		// Hidden online draws still consume the original register writes
+		// and strip restarts. They need no vertex bounds or texel rounding.
+		if (raceDraw != RaceDraw::hidden)
+			m_vt.Update(vtx_buff.buff, idx_buff.buff, vtx_buff.tail, idx_buff.tail, GSUtil::GetPrimClass(PRIM->PRIM));
 
 		// Texel coordinate rounding
 		// Helps Manhunt (lights shining through objects).
 		// Can help with some alignment issues when upscaling too, and is for both Software and Hardware renderers.
 		// Sometimes hardware doesn't get affected, likely due to the difference in how GPU's handle textures (Persona minimap).
-		if (PRIM->TME && (GSUtil::GetPrimClass(PRIM->PRIM) == GS_PRIM_CLASS::GS_SPRITE_CLASS || m_vt.m_eq.z))
+		if (raceDraw != RaceDraw::hidden && PRIM->TME &&
+			(GSUtil::GetPrimClass(PRIM->PRIM) == GS_PRIM_CLASS::GS_SPRITE_CLASS || m_vt.m_eq.z))
 		{
 			if (!PRIM->FST) // STQ's
 			{

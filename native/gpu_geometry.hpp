@@ -208,7 +208,7 @@ struct Geometry {
                 if(actor.wheelCount>=4) {
                     for(unsigned k=0;k<actor.wheelCount;++k) {
                         Vec d=actor.axle[k]*.22f;
-                        float r=k==4?.82f:.56f;
+                        float r=actor.wheelCount==5 && k==4?.82f:.56f;
                         section(actor.wheel[k]-d,actor.wheel[k]+d,r,r);
                     }
                 } else for(float x:{-1.f,1.f}) for(float z:{-1.94f,1.56f})

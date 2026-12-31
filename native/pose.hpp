@@ -5,7 +5,20 @@
 #include <cmath>
 
 namespace cttr {
-inline unsigned cameraOwner=0;
+// The EE submits the upper camera followed by the lower camera. Both
+// setters run on the game thread, well before the copied display list
+// reaches the drawing thread. Pick the host's first or guest's last.
+struct CameraSelection {
+    unsigned owner=0, panel=0;
+    std::uint64_t field=UINT64_MAX;
+    void submit(unsigned object,unsigned half,std::uint64_t stamp) {
+        if (half==1 && panel==1 && field==stamp) return;
+        owner=object;
+        panel=half;
+        field=stamp;
+    }
+};
+inline CameraSelection cameraSelection;
 inline bool worldMode() {
     static bool on=[] {
         auto s=std::getenv("CTTR_WORLD"), r=std::getenv("CTTR_RENDER");
@@ -36,7 +49,8 @@ struct Actor {
     // Pelvis, spine, neck, nose, jaw, ears, paired arm and leg chains.
     // Bind-space landmarks are copied with the pose, never EE pointers.
     static constexpr unsigned joints=23;
-    Vec joint[joints]{},wheel[5]{},axle[5]{};
+    static constexpr unsigned maxWheels=6;
+    Vec joint[joints]{},wheel[maxWheels]{},axle[maxWheels]{};
     unsigned wheelCount=0;
     bool animated=false;
     Vec point(Vec v) const {return center+right*v.x+up*v.y+forward*v.z;}
@@ -44,12 +58,30 @@ struct Actor {
         Vec q=v-center;
         return {q.dot(right),q.dot(up),q.dot(forward)};
     }
+    // Keep an entire tire strip on its suspension when rotation moves
+    // the tread farther than a reliable UV match can follow.
+    int wheelAt(Vec v) const {
+        int best=-1;
+        float distance=1;
+        for(unsigned j=0;j<wheelCount;++j) {
+            const auto d=v-wheel[j];
+            const float side=d.dot(axle[j]);
+            const float radius=wheelCount==5 && j==4?.94f:.71f;
+            if(std::abs(side)>.39f || d.dot(d)-side*side>radius*radius) continue;
+            if(d.dot(d)<distance) {best=int(j);distance=d.dot(d);}
+        }
+        return best;
+    }
 };
 struct Pose {
     Vec right,up,forward,eye;
     float fx,fy;
     char level[32]{};
     bool race=false,merging=false;
+    // Packet coordinates are centered in a half-height scissor. Keep the
+    // unexpanded projection while reconstructing and resampling the list.
+    unsigned panel=0;
+    int centerY() const { return 32768+(panel==1?-1792:panel==2?1792:0); }
     unsigned count=0;
     Actor actors[16]{};
     // Sampled by the game thread, alongside the exact camera that was
@@ -126,6 +158,7 @@ struct OrbitArc {
 inline thread_local Pose drawingPose{};
 #include "actors.hpp"
 inline Pose snapshot(const unsigned char* ram) {
+    const unsigned cameraOwner=cameraSelection.owner;
     if (!captureCamera() || !cameraOwner || cameraOwner>0x1ffff00) return {};
     unsigned p=0,vt=0;
     std::memcpy(&p,ram+cameraOwner+124,4);
@@ -149,8 +182,13 @@ inline Pose snapshot(const unsigned char* ram) {
         path+=11;
         unsigned n=0;
         while (n<sizeof(o.level) && ((path[n]>='a' && path[n]<='z') ||
-               (path[n]>='0' && path[n]<='9') || path[n]=='_')) ++n;
-        if (!n || n==sizeof(o.level) || std::memcmp(path+n,"/track_english.p3d",19)) return false;
+               (path[n]>='0' && path[n]<='9') || path[n]=='_' || path[n]=='A' || path[n]=='B')) ++n;
+        if (!n || n==sizeof(o.level)) return false;
+        if (cameraSelection.panel) {
+            if (input::classify(ram+at)!=input::Mode::splitRace) return false;
+            o.panel=cameraSelection.panel;
+            o.fy*=.5f;
+        } else if (std::memcmp(path+n,"/track_english.p3d",19)) return false;
         std::memcpy(o.level,path,n);
         return true;
     };
@@ -165,6 +203,8 @@ inline Pose snapshot(const unsigned char* ram) {
             if (!offset) retry=14;
         }
     }
+    // Do not reconstruct a mixed scene while the archive is changing.
+    if (cameraSelection.panel && !o.panel) return {};
     // Carry the phase with the display list. The window can already be
     // receiving gunner input when the GS finishes the last merge picture.
     o.race=input::levelMode(o.level)==input::Mode::race;
@@ -172,7 +212,7 @@ inline Pose snapshot(const unsigned char* ram) {
         o.mouseCamera=input::orbit.owner;
         o.mousePan=input::orbit.fast!=0;
     }
-    o.merging=o.race && input::playerRaceState(ram).phase==3;
+    o.merging=o.race && input::localRaceState(ram).phase==3;
     if (!worldMode() && !o.race) return o;
     static ActorRegistry registry;
     if (*o.level) registry.capture(ram,o);

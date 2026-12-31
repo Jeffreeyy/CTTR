@@ -7,10 +7,12 @@
 #include "race_window.hpp"
 #include <fstream>
 #include <iterator>
+#include <vector>
 #endif
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 
 using namespace cttr::online;
 using namespace std::chrono_literals;
@@ -218,7 +220,22 @@ static void integration(const char* server) {
     std::puts("All eight clients agreed on totals 380 1400 2240 3000 1410 1500 1200 700.");
     std::puts("Eight acknowledged standings, same-room return and eight-seat rematch passed.");
     launch();
+    clients[7].stopRace();
+    assert(!links[7]->reason && !links[0]->reason);
+    // Drop a middle seat before sending any inputs. The following
+    // players' assigned seats and queued controller samples must not move.
     clients[4].leave();
+    for (unsigned i=0;i<capacity;i++) if (i!=4) {
+        waitFor(clients[i],[&](const Status& s){return s.match==match && s.size()==7 && !s.members[4];});
+        assert(links[i]->activeCount()==7 && !links[i]->active(4) && links[i]->seat==i);
+        links[i]->local.push({0x4000+i,123});
+    }
+    for (unsigned i=0;i<capacity;i++) if (i!=4) {
+        Pads pads{};
+        waitFor(clients[i],[&](const Status&){return links[i]->gather(0,pads);});
+        for (unsigned j=0;j<capacity;++j) assert(pads[j]==(j==4?0x8080808000000000ull:0x4000+j));
+    }
+    host.stopRace();
     for (unsigned i=0;i<capacity;i++) if (i!=4)
         waitFor(clients[i],[](const Status& s){return s.match.empty() && s.size()==7 && !s.ready();});
     for (unsigned i=0;i<capacity;i++) if (i!=4) clients[i].toggle();
@@ -227,11 +244,22 @@ static void integration(const char* server) {
     waitFor(clients[7],[](const Status& s){return !s.match.empty();});
     auto last=clients[7].race();
     assert(last && last->count==7 && last->seat==6 && std::string(last->racers[6].name)=="CAR7");
-    clients[7].stopRace();
+    for (unsigned i=1;i<capacity;i++) if (i!=4) clients[i].leave();
+    waitFor(host,[](const Status& s){return !s.match.empty() && s.size()==1;});
+    auto solo=host.race();
+    assert(solo && solo->activeCount()==1 && !solo->reason);
+    solo->local.push({0x4000,42});
+    Pads pads{};
+    assert(solo->gather(0,pads) && pads[0]==0x4000);
+    solo->publishFinish(1);
+    assert(solo->confirmed());
+    solo->end();
     waitFor(host,[](const Status& s){return s.match.empty() && !s.ready();});
+    clients[7].connect(server,initial.code,"CAR7");
+    waitFor(clients[7],room);
     host.leave();
     waitFor(clients[7],[](const Status& s){return s.error=="Host closed the room";});
-    std::puts("Eight seats, 2400 controller samples, six track boundaries, late departure and seven-seat restart passed.");
+    std::puts("Host-only cancel, guest departure, seven-seat restart and solo finish passed.");
 }
 
 #ifdef _WIN32
@@ -239,9 +267,9 @@ static void checkCup(const Race& game) {
     assert(game.roundsPosted.load()==game.cup.size());
     std::array<unsigned,capacity> total{};
     for (const auto& event:game.cup) {
-        assert(Race::validPlaces(event.places,game.count));
+        assert(Race::validPlaces(event.places,game.count,game.departed.load()));
         for (unsigned i=0;i<game.count;++i)
-            assert((event.lapMask[i]&0xe)==0xe); // actual crossings of laps 1, 2 and 3
+            if (game.active(i)) assert((event.lapMask[i]&0xe)==0xe); // laps 1, 2 and 3
         for (unsigned i=0;i<capacity;++i) {
             assert(event.awards[i]);
             total[i]+=event.awards[i]+event.bonuses[i];
@@ -257,25 +285,107 @@ static void checkCup(const Race& game) {
 
 constexpr const char* names[]={"ALEX","MILO","RILEY","DANI","AVA","FINN","JAMIE","SAM"};
 
+enum class MouseTest { off, turret, ground };
+static void battleMouse(const std::filesystem::path& profile,unsigned seat,MouseTest test,std::wstring& options) {
+    // Both seats start as gunners in separate teams. Leave --press behind
+    // after setup so the window's real input path can supply the buttons.
+    if (!seat) {
+        options+=L" --press 4700:cross:6 --press 4800:down:6 --press 4840:right:6";
+        if (test==MouseTest::ground)
+            options+=L" --press 4876:right:6 --press 4912:right:6 --press 4948:right:6";
+        options+=L" --press 5020:cross:6 --press 5210:cross:6 --press 5390:cross:6";
+    }
+    options+=L" --frame-at 4990 --frame-at 7110 --frame-at 7200 --frame-at 7390 --frame-at 7530";
+    const auto controls=profile/"controls",script=controls/"aim.txt";
+    assert(std::filesystem::create_directory(controls));
+    const int direction=seat?-1:1;
+    std::ofstream out(script);
+    out<<"6900 motion 0 x "<<direction*5<<" 30\n"
+       <<"6960 motion 0 y "<<direction*-6<<" 32\n"
+       <<"7040 motion 0 y "<<direction*7<<" 45\n"
+       <<"7130 motion 0 x "<<direction*-4<<" 30\n"
+       <<"7200 key 0 LMB 60\n"
+       <<"7330 motion 0 x "<<direction*6<<" 36\n"
+       <<"7420 motion 0 y "<<direction*-5<<" 32\n"
+       <<"7540 motion 0 y "<<direction*6<<" 45\n"
+       <<"7780 key 0 LMB 90\n"
+       <<"7900 key 0 F3 5\n7920 motion 0 x 123 15\n7980 key 0 F3 5\n"
+       <<"8020 motion 0 x 2 32\n8130 motion 0 y -6 35\n8310 key 0 I 24\n";
+    out.close();
+    assert(out && SetEnvironmentVariableW(L"CTTR_PC_CONTROLS",controls.c_str()));
+    assert(SetEnvironmentVariableW(L"PS2_PAD_SCRIPT",script.c_str()));
+    assert(SetEnvironmentVariableW(L"CTTR_ORBIT_TRACE",L"1"));
+}
+
+static std::vector<std::string> checkAim(const std::filesystem::path& profile,MouseTest test) {
+    // Compare the angles actually consumed by the two game instances,
+    // including the other player's turret and both signs of each axis.
+    unsigned horizontal=0,vertical=0;
+    std::vector<std::string> trace;
+    for (const auto& file:std::filesystem::directory_iterator(profile/"online"/"logs")) {
+        std::ifstream log(file.path());
+        std::string line;
+        while (std::getline(log,line)) {
+            if (!line.starts_with("[turret] ")) continue;
+            trace.push_back(line);
+            char axis[8]{};
+            float value=0;
+            unsigned seat=0;
+            assert(std::sscanf(line.c_str(),"[turret] %7[^=]=%f seat=%u",axis,&value,&seat)==3);
+            assert(seat==1 || seat==2);
+            const auto bit=1u<<(2*(seat-1)+(value>0));
+            const std::string_view kind=axis;
+            if (kind=="yaw") {
+                assert(std::abs(value)<.2f); // the large flick while released must be ignored
+                horizontal|=bit;
+            } else if (kind==(test==MouseTest::ground?"range":"pitch")) vertical|=bit;
+        }
+    }
+    assert(horizontal==15 && vertical==15);
+    return trace;
+}
+
 static void playMatch(Client* clients,const std::string& code,char** args,const char* guestExe,
-                      bool full,bool ultrawide,unsigned count,bool finish,Mode mode,bool rematch) {
+                      bool full,bool ultrawide,unsigned count,bool finish,Mode mode,bool rematch,bool dropGuest=false,
+                      MouseTest mouse=MouseTest::off) {
     namespace fs=std::filesystem;
     const auto base=rematch?fs::absolute(args[4])/"rematch":fs::absolute(args[4]);
     RaceWindow windows[capacity];
     fs::path profiles[capacity];
     // Give a driver time to recover after repeated misses at the ramp.
     // These limits belong to this scripted run, never to a live race.
-    const unsigned lastFrame=finish?(mode==Mode::grandPrix?180000:60000):full?28600:12200;
+    const unsigned lastFrame=mouse!=MouseTest::off?8900:finish?(mode==Mode::grandPrix?180000:60000):full?28600:12200;
+    const auto* perf=std::getenv("CTTR_LOBBY_PERF");
+    const bool timed=mouse==MouseTest::off && perf && std::string_view(perf)=="1";
+    if (timed) {
+        // The presentation timer requires a capped hardware-rendered run.
+        assert(SetEnvironmentVariableW(L"PS2_NO_LIMIT",L"0"));
+        assert(SetEnvironmentVariableW(L"CTTR_RENDER",L"1"));
+        assert(SetEnvironmentVariableW(L"CTTR_GEOMETRY",L"1"));
+    }
     for (unsigned i=0;i<count;++i) {
         auto& client=clients[i];
         waitFor(client,[](const Status& s){return !s.match.empty();});
         profiles[i]=base/(i==0?"host":i==1?"guest":"seat"+std::to_string(i+1));
         fs::create_directories(profiles[i]);
-        std::wstring options=L"--frames "+std::to_wstring(lastFrame)+L" --frames-dir \""+profiles[i].wstring()+
-            L"\" --frame-every 100000 --frame-at 4670 --frame-at 5450 --frame-at 5910 --frame-at 6150";
-        for (unsigned f=6400;f<lastFrame;f+=f>=10000?1000:300)
-            options+=L" --frame-at "+std::to_wstring(f);
+        std::wstring options=L"--frames "+std::to_wstring(lastFrame);
+        if (timed) {
+            // Separate paths keep the guest from truncating the host's log.
+            assert(SetEnvironmentVariableW(L"PS2_FRAME_LOG",(profiles[i]/"fields.txt").c_str()));
+            assert(SetEnvironmentVariableW(L"CTTR_PRESENT_LOG",(profiles[i]/"present.txt").c_str()));
+        } else {
+            // --frames-dir forces single-threaded play, unsuitable for timing.
+            options+=L" --frames-dir \""+profiles[i].wstring()+
+                L"\" --frame-every 100000 --frame-at 4670 --frame-at 5450 --frame-at 5910 --frame-at 6150";
+            for (unsigned f=6400;f<lastFrame;f+=f>=10000?1000:300)
+                options+=L" --frame-at "+std::to_wstring(f);
+        }
         assert(client.race()->mode==mode);
+        if (mouse!=MouseTest::off) {
+            battleMouse(profiles[i],i,mouse,options);
+            assert(windows[i].launch(client.race(),fs::absolute(i?guestExe:args[2]),fs::absolute(args[3]),profiles[i],options));
+            continue;
+        }
         // Guest tries to move the browser early. Only the host controls it.
         if (i) options+=L" --press 4390:left:10 --press 4490:cross:8 --press 4840:right:6";
         else {
@@ -311,9 +421,19 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
     }
     const auto until=std::chrono::steady_clock::now()+(finish?3600s:1800s);
     auto& a=*windows[0].link;
-    unsigned seen=0, high=0, checks=0;
+    if (dropGuest) {
+        // The last guest never starts its game. Disconnect it while
+        // everyone else is loading, before its first controller sample.
+        waitFor(clients[count],[&](const Status& s){return !s.match.empty() && a.frame.load()>100;});
+        clients[count].leave();
+        for (unsigned i=0;i<count;++i) {
+            waitFor(clients[i],[&](const Status& s){return !s.match.empty() && s.size()==count;});
+            assert(windows[i].link->activeCount()==count && !windows[i].link->active(count));
+        }
+    }
+    unsigned seen=0, high=0, checks=0, autopilotTicks=0;
     bool distinct=false, steering=false;
-    unsigned merges=0,drivers=0;
+    unsigned merges=0,drivers=0,fired=0;
     unsigned finished=0,breaks=0,posted[capacity]{};
     auto next=std::chrono::steady_clock::now();
     while (finished<count) {
@@ -351,9 +471,18 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
             }
             distinct|=(pads[0]&0x4000) && !(pads[1]&0x4000);
             steering|=bool(pads[1]&0x80);
+            if (mouse!=MouseTest::off)
+                for (unsigned i=0;i<count;++i)
+                    if ((pads[i]&0x2200)==0x200) fired|=1u<<i;
             if (a.local.at(seen).check) ++checks;
             const auto& pose=a.poses[seen%Stream::size];
             if (pose.present && checks>12) {
+                if (dropGuest && mode==Mode::race) {
+                    // The retired guest sent no controls. Its driver's
+                    // own autopilot must still take it off the start line.
+                    const auto* v=pose.values.data()+count*GridPose::stride;
+                    if (std::abs(std::bit_cast<float>(v[24]))>5) ++autopilotTicks;
+                }
                 for (unsigned i=0;i<count;++i) {
                     const auto* v=pose.values.data()+i*GridPose::stride;
                     if ((pads[i]&0x4000) && std::abs(std::bit_cast<float>(v[24]))>5) drivers|=1u<<i;
@@ -376,17 +505,26 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
         }
         std::this_thread::sleep_for(4ms);
     }
+    if (mouse!=MouseTest::off) {
+        assert(high+2>=lastFrame && checks>10 && fired==3);
+        assert(a.reason==Race::ended && windows[1].link->reason==Race::ended);
+        const auto trace=checkAim(profiles[0],mouse);
+        assert(trace==checkAim(profiles[1],mouse));
+        std::printf("Both gunners fired. Matched %zu turret updates across both clients.\n",trace.size());
+        return;
+    }
     std::printf("Moving racers %02x, racers seen sharing cars %02x\n",drivers,merges);
     std::fflush(stdout);
     assert(drivers==((1u<<count)-1));
+    if (dropGuest && mode==Mode::race) assert(autopilotTicks>=30);
     if (mode==Mode::battle || (count==capacity && mode!=Mode::stunt)) {
         // Battle pairs the first two seats with separate opponents.
         if (mode!=Mode::battle || count>=3) assert(merges);
     }
-    assert((finish || high+2>=lastFrame) && checks>10 && distinct && steering);
+    assert((finish || high+2>=lastFrame) && checks>10 && distinct && (count==1 || steering));
     if (finish) {
         const auto places=a.standings.load();
-        assert(a.confirmed() && Race::validPlaces(places,count));
+        assert(a.confirmed() && Race::validPlaces(places,a.count,a.departed.load()));
         if (mode==Mode::grandPrix) {
             assert(breaks==3);
             checkCup(a);
@@ -413,13 +551,14 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
     }
     for (unsigned i=0;i<count;++i) {
         assert(windows[i].link->reason==Race::ended);
-        assert(fs::exists(profiles[i]/"frame_04670.ppm") && fs::exists(profiles[i]/"frame_08500.ppm"));
+        if (timed) assert(fs::exists(profiles[i]/"fields.txt") && fs::exists(profiles[i]/"present.txt"));
+        else assert(fs::exists(profiles[i]/"frame_04670.ppm") && fs::exists(profiles[i]/"frame_08500.ppm"));
     }
 }
 
 // Optional disc-backed test. Each client owns a real connection, native
 // game process, controller and camera. No game data is needed for CTest.
-static void playTest(char** args,const char* guestExe,bool full,bool ultrawide,unsigned count,bool finish,Mode mode,bool playAgain) {
+static void playTest(char** args,const char* guestExe,bool full,bool ultrawide,unsigned count,bool finish,Mode mode,bool playAgain,bool dropGuest,MouseTest mouse) {
     assert(count>=2 && count<=capacity);
     Client clients[capacity];
     std::string code;
@@ -435,8 +574,8 @@ static void playTest(char** args,const char* guestExe,bool full,bool ultrawide,u
     }
     waitFor(clients[0],[](const Status& s){return s.canStart();});
     clients[0].start();
-    playMatch(clients,code,args,guestExe,full,ultrawide,count,finish,mode,false);
-    if (!finish) return;
+    playMatch(clients,code,args,guestExe,full,ultrawide,count-dropGuest,finish,mode,false,dropGuest,mouse);
+    if (!finish || dropGuest) return;
     for (unsigned i=0;i<count;++i) clients[i].toggle();
     waitFor(clients[0],[](const Status& s){return s.canStart();});
     clients[0].start();
@@ -516,13 +655,17 @@ static void checkStandings() {
 
 int main(int argc,char** argv) {
 #ifdef _WIN32
-    bool full=false,ultrawide=false,finish=false,playAgain=false;
+    bool full=false,ultrawide=false,finish=false,playAgain=false,dropGuest=false;
+    MouseTest mouse=MouseTest::off;
     Mode mode=Mode::race;
     unsigned count=2;
     while (argc>=6) {
         const std::string_view flag=argv[argc-1];
         if (flag=="--finish") finish=true;
         else if (flag=="--rematch") playAgain=finish=true;
+        else if (flag=="--drop-guest") dropGuest=true;
+        else if (flag=="--mouse=turret") mouse=MouseTest::turret;
+        else if (flag=="--mouse=ground") mouse=MouseTest::ground;
         else if (flag=="--mode=race") mode=Mode::race;
         else if (flag=="--mode=grand-prix") mode=Mode::grandPrix;
         else if (flag=="--mode=battle") mode=Mode::battle;
@@ -534,11 +677,15 @@ int main(int argc,char** argv) {
         --argc;
     }
     if (argc==5 || argc==6) {
-        if (playAgain && mode!=Mode::grandPrix) {
-            std::fputs("--rematch requires --mode=grand-prix\n",stderr);
+        if (playAgain && (mode!=Mode::grandPrix || dropGuest)) {
+            std::fputs("--rematch requires --mode=grand-prix and no --drop-guest\n",stderr);
             return 2;
         }
-        playTest(argv,argc==6?argv[5]:argv[2],full,ultrawide,count,finish,mode,playAgain);
+        if (mouse!=MouseTest::off && (mode!=Mode::battle || count!=2 || dropGuest || finish || full || ultrawide)) {
+            std::fputs("Use --mouse=turret or --mouse=ground with --players=2 --mode=battle alone\n",stderr);
+            return 2;
+        }
+        playTest(argv,argc==6?argv[5]:argv[2],full,ultrawide,count,finish,mode,playAgain,dropGuest,mouse);
         return 0;
     }
 #endif
@@ -547,6 +694,62 @@ int main(int argc,char** argv) {
     assert(Race::validPlaces(0x81,2));
     assert(!Race::validPlaces(0x123,2) && !Race::validPlaces(0x91,2));
     assert(!Race::validPlaces(0x1234567,8) && !Race::validPlaces(0,0));
+    {
+        auto match=std::make_unique<Race>();
+        match->host=true;
+        match->count=3;
+        match->drop(0);
+        match->drop(3);
+        assert(match->activeCount()==3);
+        match->local.push({1,1});
+        match->stream(1).push({2,1});
+        match->stream(2).push({3,1});
+        match->drop(1);
+        match->drop(1);
+        assert(match->activeCount()==2 && !match->active(1));
+        Pads pads{};
+        assert(match->gather(0,pads) && pads[1]==2);
+        match->local.push({4,2});
+        assert(!match->gather(1,pads));
+        match->stream(2).push({6,2});
+        assert(match->gather(1,pads) && pads[0]==4 && pads[1]==0x8080808000000000ull && pads[2]==6);
+        assert(Race::validPlaces(0x201,3,match->departed) && !Race::validPlaces(0x21,3,match->departed));
+        match->publishFinish(0x201);
+        assert(!match->confirmed());
+        match->acknowledgements=4;
+        assert(match->confirmed());
+    }
+    // Measure unequal clocks, the full stream wrap, a slow third peer,
+    // and a room containing an older guest that sends no echoes.
+    for (unsigned rtt:{18u,30u,31u,60u,61u,104u}) {
+        auto h=std::make_unique<Race>(), g=std::make_unique<Race>();
+        h->host=true;
+        g->seat=1;
+        h->delay=g->delay=Race::relayDelay;
+        constexpr unsigned start=220;
+        for (unsigned n=0;n<start;++n) {
+            h->local.push({},n*33);
+            g->stream(0).push({},90000+n*33);
+            const auto response=g->menuInput(0,90012+n*33);
+            h->stream(1).push({response,0},n*33+rtt+12);
+            h->stream(2).push({response,0},n*33+100);
+            if (n==15) assert(h->chooseDelay(n+1)==4);
+        }
+        const unsigned expected=rtt<=30?2:rtt<=60?3:4;
+        assert(h->chooseDelay(start)==expected);
+        h->count=3;
+        assert(h->chooseDelay(start)==4);
+        h->drop(2);
+        assert(h->chooseDelay(start)==expected);
+        const Input first{expected==4?0x80808080ffff0000ull:Race::choice+expected,0};
+        h->local.push(first);
+        g->stream(0).push(first);
+        h->startGrid(start);
+        g->startGrid(start);
+        assert(h->inputDelay()==expected && g->inputDelay()==expected);
+        for (unsigned i=0;i<64;i++) h->stream(1).push({0x80808080ffff0000ull,0});
+        assert(h->chooseDelay(start+64)==4);
+    }
     Race a,b;
     a.host=true;
     b.seat=1;

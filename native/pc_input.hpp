@@ -1,4 +1,5 @@
 #pragma once
+#include "../player/host/grid.hpp"
 #include <algorithm>
 #include <atomic>
 #include <bit>
@@ -70,7 +71,11 @@ struct RaceState {
     unsigned phase=0;
     bool gunner=false;
 };
-inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0) {
+// Offline player one is the first human. Online the grid index, including
+// seats without a local camera, identifies the person controlling the turret.
+inline constexpr unsigned firstHuman=~0u;
+inline unsigned localSeat=firstHuman; // EE thread only
+inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0,unsigned seat=firstHuman) {
     auto word=[&](unsigned at) {
         unsigned value;
         std::memcpy(&value,ram+at,4);
@@ -81,10 +86,13 @@ inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0) {
     if (!valid(roster)) return {};
     const unsigned count=word(roster+0x190);
     if (count>0x180/4) return {};
-    for (unsigned i=0;i<count;++i) {
+    for (unsigned i=seat==firstHuman?0:seat;i<count;++i) {
         const unsigned racer=word(roster+0x10+4*i);
         if (!valid(racer) || word(racer)!=0x53ad10) return {};
-        if (!word(racer+0x18)) continue;
+        if (!word(racer+0x18)) {
+            if (seat!=firstHuman) return {};
+            continue;
+        }
         if (turret) {
             const unsigned car=word(racer+0x1c);
             if (!valid(turret) || !valid(car) || car>0x1fffdf0 || word(car+0x20c)!=turret ||
@@ -97,12 +105,17 @@ inline RaceState playerRaceState(const unsigned char* ram,unsigned turret=0) {
     }
     return {};
 }
+inline RaceState localRaceState(const unsigned char* ram) {
+    return playerRaceState(ram,0,localSeat);
+}
 // Mouse counts are angular displacement. Consume them on the EE thread
 // after the game has accelerated the pad axes, before yaw wrap/pitch clamp.
-struct TurretMouse {
+struct AimAxes {
     std::atomic<float> yaw{},pitch{};
     std::atomic<bool> active{};
     void release() { active=false; yaw=0; pitch=0; }
+};
+struct TurretMouse : AimAxes {
     void stick(int x,int y) {
         // A connected pad can sit a few counts off center. Only hand
         // control back on a deliberate stick or mapped direction press.
@@ -115,29 +128,77 @@ struct TurretMouse {
         pitch.fetch_add(float(y)*k*(inverted&2?1:-1));
         active=true;
     }
-    bool owns(const unsigned char* ram,unsigned base) const {
-        return active && base && gunnerActive.load() && playerRaceState(ram,base).gunner;
+    // The local mouse is sampled once per numbered input, not per video
+    // field. Use the two stick pairs for signed ten-thousandths of a radian.
+    // SDL sends 255 for an idle or digital trigger and at least 1 for an
+    // analog press. Replace one full byte with zero as a reversible tag.
+    // Two zero bytes remain reserved for an empty or disconnected pad.
+    static constexpr std::uint64_t l2=0xff0000, r2=0xff000000;
+    std::uint64_t sample(std::uint64_t pad) {
+        if (!active || !gunnerActive) return pad;
+        const auto tag=(pad&l2)==l2?l2:r2;
+        if ((pad&tag)!=tag) {
+            release(); // Two analog triggers in use, stay on the controller.
+            return pad;
+        }
+        const auto pack=[](float f) {
+            return std::uint64_t(std::uint16_t(std::clamp(std::lround(10000.f*f),-32767L,32767L)));
+        };
+        const auto x=pack(std::remainder(yaw.exchange(0),6.28318530718f));
+        const auto y=pack(pitch.exchange(0));
+        return (pad&0xffffffffull&~tag)|(x<<32)|(y<<48);
+    }
+    // Both the sender and every other machine apply the same delayed
+    // sample. Neutralize the encoded stick bytes before game input reads.
+    AimAxes seats[online::capacity]{};
+    void replay(online::Pads& pads) {
+        for (unsigned i=0;i<pads.size();++i) {
+            auto& aim=seats[i];
+            auto& pad=pads[i];
+            if (bool(pad&l2)==bool(pad&r2)) {
+                aim.release();
+                continue;
+            }
+            aim.yaw=std::int16_t(pad>>32)*.0001f;
+            aim.pitch=std::int16_t(pad>>48)*.0001f;
+            aim.active=true;
+            pad=(pad&0xffffffffull)|((pad&l2)?r2:l2)|0x8080808000000000ull;
+        }
+    }
+    AimAxes* owner(const unsigned char* ram,unsigned base) {
+        if (!base) return nullptr;
+        if (localSeat==firstHuman)
+            return active && gunnerActive && playerRaceState(ram,base).gunner ? this : nullptr;
+        for (unsigned i=0;i<online::capacity;++i)
+            if (seats[i].active && playerRaceState(ram,base,i).gunner) return &seats[i];
+        return nullptr;
     }
     // The guest skips pitch updates on neutral input. Only open this
     // branch when there is mouse motion to apply before the pitch clamp.
-    unsigned pitchTest(const unsigned char* ram,unsigned base,unsigned pad) const {
-        if (!owns(ram,base)) return pad;
-        return pitch.load() ? std::bit_cast<unsigned>(1.f) : 0u;
+    unsigned pitchTest(const unsigned char* ram,unsigned base,unsigned pad) {
+        auto* aim=owner(ram,base);
+        if (!aim) return pad;
+        return aim->pitch.load() ? std::bit_cast<unsigned>(1.f) : 0u;
     }
-    void apply(unsigned char* ram,unsigned base,unsigned& delta,bool vertical) {
-        if (!owns(ram,base)) return;
+    void apply(unsigned char* ram,unsigned base,unsigned& delta,bool vertical,bool range=false) {
+        auto* aim=owner(ram,base);
+        if (!aim) return;
         // The pad delta already includes the game's response curve.
         // Replace it and hold aim through a stationary mouse, including
         // the one-second idle test at 0x2c5f98 immediately after yaw.
-        const float angle=(vertical?pitch:yaw).exchange(0);
-        delta=std::bit_cast<unsigned>(angle);
+        const float angle=(vertical?aim->pitch:aim->yaw).exchange(0);
+        // Drop weapons subtract the distance delta and clamp to 3..50.
+        // A 90-degree vertical sweep covers the entire targeting range.
+        delta=std::bit_cast<unsigned>(range ? -angle*(47.f/1.570796327f) : angle);
         std::memset(ram+base+0xfc,0,4);
         static const bool trace=std::getenv("CTTR_ORBIT_TRACE")!=nullptr;
-        if (trace && angle) std::fprintf(stderr,"[turret] %s=%.6f\n",vertical?"pitch":"yaw",angle);
+        if (trace && angle) std::fprintf(stderr,"[turret] %s=%.6f seat=%u\n",range?"range":vertical?"pitch":"yaw",
+                                        std::bit_cast<float>(delta),aim==this?1u:unsigned(aim-seats)+1);
     }
 };
 inline TurretMouse turretMouse;
-inline void update(const unsigned char* ram,bool interactive) {
+inline void update(const unsigned char* ram,bool interactive,unsigned seat=firstHuman) {
+    localSeat=seat;
     static const bool enabled=[]{
         const char* dir=std::getenv("CTTR_PC_CONTROLS");
         return (dir && *dir) || std::getenv("CTTR_VIEW")!=nullptr;
@@ -149,7 +210,7 @@ inline void update(const unsigned char* ram,bool interactive) {
     const Mode mode=level.read(ram);
     current.store(mode,std::memory_order_relaxed);
     if (!enabled) return;
-    const bool gunner=driving(mode) && playerRaceState(ram).gunner;
+    const bool gunner=driving(mode) && localRaceState(ram).gunner;
     if (!gunner) turretMouse.release();
     gunnerActive.store(gunner,std::memory_order_relaxed);
 }

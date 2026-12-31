@@ -17,11 +17,13 @@ unsigned gridTransition(unsigned,unsigned) { assert(false); return 0; }
 unsigned gridWrecked(unsigned) { assert(false); return 0; }
 unsigned gridPaused(unsigned) { assert(false); return 0; }
 unsigned gridGate(unsigned) { assert(false); return 0; }
+unsigned gridCpuClash(unsigned,unsigned) { assert(false); return 0; }
 unsigned gridTarget(unsigned) { assert(false); return 0; }
 void gridClaim(unsigned,unsigned) { assert(false); }
 void gridTick(unsigned,unsigned) { assert(false); }
 bool gridInput(unsigned,unsigned,unsigned&) { assert(false); return false; }
 unsigned gridController(unsigned,unsigned c,unsigned) { assert(false); return c; }
+unsigned gridAutopilot(unsigned c) { assert(false); return c; }
 bool gridLocal(unsigned) { assert(false); return false; }
 uint64_t frame_count() { return 0; }
 bool halted() { return false; }

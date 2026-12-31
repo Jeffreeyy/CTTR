@@ -31,11 +31,15 @@ struct RaceSetup {
     unsigned joinHint[2]{};
     bool released[2]{};
     bool committed=false;
-    std::u16string preparingGrid,finishHint;
+    std::u16string finishHint;
     unsigned finished=0;
     unsigned leg=1;
 
     void enter(Page next) {
+        // Hide the native two-pad setup as soon as its first widget is
+        // observed, before presenting that field. Only a verified grid
+        // can release the loading board.
+        if (game && (next==joining || next==drivers)) game->stage=Race::loading;
         if (page==next) return;
         page=next;
         joinClock=confirmation=0;
@@ -50,11 +54,11 @@ struct RaceSetup {
                           text.ends_with(u" CONTINUE") || text.ends_with(u" Continue"))) {
             if (!game) return nullptr;
             if (game->mode==Mode::stunt || game->mode==Mode::battle) return u"FINAL STANDINGS...";
-            if (finished==game->count)
+            if (finished==game->activeCount())
                 return game->mode==Mode::grandPrix && leg<3?u"NEXT TRACK...":u"FINAL STANDINGS...";
             finishHint=u"FINISHED  0 / 0";
             finishHint[10]=char16_t('0'+finished);
-            finishHint[14]=char16_t('0'+game->count);
+            finishHint[14]=char16_t('0'+game->activeCount());
             return finishHint.c_str();
         }
         if (widget==0xeb9630 && text==u"Grand Prix") {
@@ -81,39 +85,33 @@ struct RaceSetup {
         }
         if (widget==0xeb2ea0 && text==u"Number Of Players") {
             enter(joining);
-            return u"Joining Players";
+            return u" ";
         }
         if ((widget==0xeb1b20 || widget==0xeb2540) &&
             (text==u"PRESS \xb9 TO JOIN" || text==u"\xb9 USE NAME" || text==u"\xb9 READY")) {
             enter(joining);
             joinHint[widget==0xeb2540]=6;
-            return u"JOINING";
+            return u" ";
         }
         if (widget==0xebd610 && text==u"Character Select") {
             enter(drivers);
-            if (game && game->count>2) {
-                preparingGrid=u"Loading 0 racers";
-                preparingGrid[8]=char16_t('0'+game->count);
-                return preparingGrid.c_str();
-            }
-            return u"Preparing grid";
+            return u" ";
         }
         if (id==0x2999f329 && text==u"Proceed to game?") {
             if (!confirmation) confirmation=1;
-            return u"Using lobby picks";
+            return u" ";
         }
         if (page==drivers && confirmation) {
-            if (text==u"No" || text==u"NO") return u"..";
-            if (text==u"Yes" || text==u"YES") return u"GO";
+            if (text==u"No" || text==u"NO" || text==u"Yes" || text==u"YES") return u" ";
         }
         if (id==0xe8ed8787 && text==u"PLAYER") return page==drivers?u" ":u"HOST";
         if (id==0xe8ed8786 && text==u"2P") return page==drivers?u" ":u"GUEST";
         return nullptr;
     }
 
-    template<class Pad> bool apply(Pad* pads,bool onTrack) {
+    template<class Pad> void apply(Pad* pads,bool onTrack) {
         if (onTrack) enter(racing);
-        if (page==racing) return true;
+        if (page==racing) return;
         constexpr unsigned cross=1u<<14,triangle=1u<<12;
         for (int i=0;i<2;++i) {
             auto& pad=pads[i];
@@ -135,14 +133,17 @@ struct RaceSetup {
                 }
             } else {
                 if (!released[i]) pad.buttons&=~(cross|triangle);
-                // Back on the first shared screen returns to the lobby.
-                if (page==track && (pad.buttons&triangle)) return false;
+                // Back on the first shared screen opens the host controls.
+                // Never let an unconfirmed press terminate the match.
+                if (page==track && (pad.buttons&triangle)) {
+                    if (game && game->host) game->controlsOpen=true;
+                    pad.buttons&=~triangle;
+                }
             }
             if (joinHint[i]) --joinHint[i];
         }
         if (page==joining || page==drivers) ++joinClock;
         if (confirmation) ++confirmation;
-        return true;
     }
 };
 inline RaceSetup setup;

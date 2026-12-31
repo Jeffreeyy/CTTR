@@ -28,24 +28,42 @@ New rooms start in **Race**. Only the host can open the **Game mode** row above 
 - Browse the driver's three rotating cars with the same controls or click the orange arrows. Confirm the car to send both choices to the room and return to the roster. **Back** from a car returns to the portraits. **Back** from the portraits discards unconfirmed changes. The right side shows other players' confirmed choices in white or green for ready players.
 - The artwork, models and animations come from your own disc. All eight drivers and all 24 cars are available regardless of single-player progress. If a preview cannot load, use the same keys, controller or wheel to choose by name and number.
 - All players including the host choose **Ready up**. Choose **Mark not ready** to edit a selection. When all two to eight people are ready, the host selects **Start** followed by the mode name.
-- Everyone sees the same setup screens. Only the host controls the track, cup or arena browser and settings. Use the directions and confirm with Enter or the bottom face button. Back on the first shared screen returns everyone to the room. The game advances through local controller prompts automatically. Wait for the countdown.
-- Each player drives their own car in a full-window view. **F11** toggles fullscreen. Use **W** to accelerate, **A / D** to steer, **S** to brake, **Space** to clash or separate, **E** to swap roles and **left click** to fire. Use stick or keyboard aim when gunning. Direct mouse aim is disabled during network races. See [controls](CONTROLS.md).
+- The lobby, setup, match and standings share one window. Only the host controls the track, cup or arena browser and settings. Use the directions and confirm with Enter or the bottom face button. The loading board stays up while the game applies the lobby picks. You only choose your driver and car once.
+- Each player has their own full-window view. **F11** toggles fullscreen. Use **W** to accelerate, **A / D** to steer, **S** to brake, **Space** to clash or separate, **E** to swap roles and **left click** to fire. As gunner, aim with the mouse, stick or keys. Move the mouse up to place a ground target farther away and down to bring it closer. See [controls](CONTROLS.md).
 
 ## Finish and play again
 
-1. Keep the match window open. Race and Grand Prix wait for every human driver to finish each track, including racers a lap behind. In Grand Prix the host shares all eight placement payouts and knockout bonuses after each race. Everyone confirms the same amounts before the game advances through results and loads the next track automatically. In arenas keep playing until the points target or time limit ends the match.
+1. Race and Grand Prix wait for every connected human driver to finish each track, including racers a lap behind. In Grand Prix the host shares all eight placement payouts and knockout bonuses after each race. Everyone confirms the same amounts before the game advances through results and loads the next track automatically. In arenas keep playing until the points target or time limit ends the match.
 2. **Final standings** opens automatically. The host supplies the places from the game. Each nickname appears separately, including teammates who earned the same place. In a smaller room, computer racers can take places between the human drivers. Your personal result appears in green.
 3. Choose **Return to lobby** with Enter, left click or the bottom face button. Back also takes you to the room. Keep your room code, mode, nickname, driver and car. Everyone starts unready. The host can change modes before the group readies up again.
 
-**Canceling early affects the entire room.** F10, closing the race window, holding Back and pressing Start, or a disconnect stops the race. An unfinished race has no final table. Remaining players can ready up again. The room closes if its host leaves.
+**Only the host can cancel for everyone.** On the loading board select **Cancel loading**, then **Confirm for everyone**. During setup or play the host can press **Esc** or controller **Start** to open the board. Back on the first track, cup or arena screen also opens it. Choose **Resume** to continue or **End match** and confirm to return everyone to the lobby without standings. The match keeps running while the host uses this board. A guest who disconnects leaves the others playing. Closing the host's window closes the room.
 
 ## How synchronization works
 
 The temporary match process on each Windows PC enables the 15 race tracks, five cups, arenas, eight drivers, 24 cars and three speed settings without changing a player's normal saves. Quick saves and loads are disabled in this process. Each PC renders its own camera and HUD.
 
-Mode-aware clients use version 3 of the relay protocol and CTTR3 for LAN. Each actual mode change increments a revision so delayed ready messages from the previous selection cannot ready a player in the new mode. Use the updated relay for custom servers. Earlier online players can still use their own separate rooms on this relay.
+All players should use the same release. The Windows clients use the v3 relay routes with `X-CTTR-Netplay: 4` and CTTR4 for LAN. Each mode change increments a revision so delayed ready messages from the previous selection cannot ready a player in the new mode. The updated relay keeps earlier clients in separate rooms.
 
-The players exchange numbered controller samples at about 30 steps per second, including sticks, buttons and trigger pressures. A two-sample input buffer absorbs short delays. After loading, clients wait for the full native grid and use the same simulation timestep. The host also supplies vehicle orientation, position, velocity and spin at each step to keep camera-dependent impact effects from accumulating into different trajectories. The game checks race state periodically. A missing input stalls the race and a timeout or mismatch ends it. Network delay and slower PCs can affect the entire room. The host resolves clash eligibility, partners, merge timing, and driver and gunner changes. When all human drivers finish, the host sends the final places in one last numbered message. Guests acknowledge the same result before the host ends the match. The lobby connection stays open. Nicknames, selections, controls, results and car positions travel through the relay when playing online. Disc images, saves, video and audio stay on your PC.
+The players exchange numbered controller samples at about 30 steps per second, including sticks, buttons and trigger pressures. LAN uses two samples. Online play starts with four during setup. While the host chooses a track or arena, guests echo the last host sample in their unused menu input. The host subtracts each guest's turnaround time to measure round trips without synchronizing clocks or sending extra messages.
+
+At the first grid the host picks a common gameplay buffer using the slowest guest's 95th percentile from up to 64 recent echoes. The buffer stays fixed through the match, including all three tracks of a cup. The host keeps four samples when any guest supplies fewer than 24 usable echoes or lacks support. An older host also keeps four. A change in latency during a match can still cause stalls.
+
+| Round trip | Gameplay buffer | Additional delay over LAN |
+|---|---:|---:|
+| Up to 30 ms | 2 samples | None |
+| Above 30 through 60 ms | 3 samples | About 33 ms |
+| Above 60 ms or insufficient data | 4 samples | About 67 ms |
+
+After loading, clients wait for the full native grid and use the same simulation timestep. The host supplies vehicle orientation, position, velocity and spin at each step to keep camera-dependent impact effects from accumulating into different trajectories. The host also resolves clash eligibility, partners, merge timing and driver and gunner changes. Network delay and slower PCs can still affect the entire room.
+
+Use the same player version throughout a room. Starting with 0.2.2, the host also sends each computer driver's decision to request a clash. Guests still run the native pairing and separation actions. Earlier hosts leave those requests to each PC. For diagnostic runs, set `PS2_GRID_TRACE=1` on a guest to log missing vehicle updates and disagreements about which drivers share a car. This does not disable the normal simulation checks.
+
+On LAN and the updated relay, only the host can cancel for everyone. If a guest leaves during loading or play, the other players keep their original grid positions and controls. After the last received sample the game takes over the missing driver in Race, Grand Prix and Battle Arena. The CPU also handles a vacant turret when the level has a valid targeting profile. Otherwise the turret stays idle. Stunt Arena has no CPU drivers, so the controls are released. A disconnected guest's car can still appear on the course. The room skips that guest when waiting for finishers and displaying final standings. Even a lone host can continue.
+
+Older v3 relays stop the shared session on any disconnect. A host left alone can continue locally, but keeping multiple players together requires the updated relay.
+
+When all remaining human drivers finish, the host sends the final places in one last numbered message. Guests acknowledge the result before the host ends the match. The lobby connection stays open. Nicknames, selections, controls, results and car positions travel through the relay when playing online. Disc images, saves, video and audio stay on your PC.
 
 ### LAN
 
@@ -84,7 +102,7 @@ Install Node.js 22.19 or later. Run these PowerShell commands from the repositor
 
 Sign in to the intended account and check the account and Worker name before publishing. The final command creates or updates `cttr-lobby` at the account's [workers.dev address](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/). It prints the PowerShell command to set `CTTR_LOBBY_URL`. Share that command with your players. Deployment leaves installed copies and future builds unchanged. Keep your Wrangler credentials and accelerated builds private.
 
-The Worker limits connection attempts to 30 per minute per source IP per Cloudflare location and caps each connection at 120 commands per ten seconds in the lobby and 450 messages per ten seconds during a race. At full speed an eight-player race uses about 43,200 Durable Object request units per hour for inputs alone, before heartbeats and room setup. These [edge limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) are approximate. Clients send a heartbeat every 15 seconds. The server checks for stale sockets whenever a room is accessed. After a network loss, allow about a minute for the seat to clear.
+The Worker limits connection attempts to 30 per minute per source IP per Cloudflare location and caps each connection at 120 commands per ten seconds in the lobby and 450 messages per ten seconds during a race. At full speed an eight-player race uses about 43,200 Durable Object request units per hour for inputs alone, before heartbeats and room setup. These [edge limits](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/) are approximate. Clients send a heartbeat every 15 seconds in the lobby and every three seconds during a match. The server checks for stale sockets whenever a room is accessed. After a network loss, the updated relay allows ten seconds without traffic during a match and 65 seconds in the lobby. A LAN host drops a silent guest after seven seconds.
 
 ## Verify the protocol without opening the game
 
@@ -103,7 +121,7 @@ try {
 }
 ```
 
-After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. The eight-seat test sends three track boundaries and a final table twice in the same Grand Prix room. It replays different knockout credits recorded on two cameras, verifies the same eight running totals on every client and checks acknowledgements, retained picks, cleared ready marks and fresh match state. This tests the network protocol only. Gameplay and lap checks require the disc-backed run below.
+After deployment, the same standalone check accepts `wss://` followed by the deployed hostname as its argument. It creates temporary rooms on that server. The eight-seat test sends three track boundaries and a final table twice in the same Grand Prix room. It replays different knockout credits recorded on two cameras, verifies the same eight running totals on every client and checks acknowledgements, retained picks, cleared ready marks and fresh match state. It then verifies host-only cancellation, a missing middle seat, a seven-player restart and a host finishing alone. This tests the network protocol only. Gameplay and lap checks require the disc-backed run below.
 
 To develop locally, run `npm.cmd run dev` in `lobby/` and set `CTTR_LOBBY_URL` to `ws://127.0.0.1:8787`. This is the only supported plaintext WebSocket endpoint.
 
@@ -133,6 +151,17 @@ $env:PS2_SCALE = '2'
 Append `--mode=race` (default), `--mode=grand-prix`, `--mode=battle` or `--mode=stunt`. Use a fresh output directory for each run. Replace `loopback` with the server's public `wss://` address to test the live relay. Leave the normal speed limit enabled for online tests. To check a different Windows build on the guest side, insert its `CTTR.exe` path before the flags. Use `--wide-guest` to test an ultrawide guest at 1280×540 with 80% HUD size against the 960×540 host.
 
 Add `--full` for a longer timed drive or `--finish` to test finishing, agreeing on results, returning to the same room and starting another match. The fixed driving script can get stuck. Finish tests stop after 60,000 fields (180,000 for Grand Prix) or one hour. A run with eight accelerated players on one PC can take about half an hour. Live races have no finish deadline. Close the test shell afterwards to discard the hidden-window and muted-audio settings.
+
+Add `--drop-guest` to disconnect the final guest during loading before they submit any input. In Race the test checks that the missing driver's autopilot takes the car off the start line. With `--players=2 --mode=stunt --drop-guest --finish`, the host plays through the arena timer and reports the result alone. This check skips the rematch.
+
+### Verify Battle Arena mouse aim
+
+Use the hidden-window settings above and fresh output folders. Both players start as gunners on different teams. The scripts move their mice in opposite directions, fire with left click, release capture with F3, move while released and resume with F3. The tests compare the turret updates consumed by both machines and check both directions of each axis. The first run tests regular elevation and the second tests ground marker distance.
+
+```powershell
+./build/private/cttr_lobby.exe loopback ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/turret --players=2 --mode=battle --mouse=turret
+./build/private/cttr_lobby.exe loopback ./out/private/CTTR.exe 'ISO/Crash Tag Team Racing (USA).iso' ./build/online-test/ground --players=2 --mode=battle --mouse=ground
+```
 
 ### Verify a Grand Prix and rematch
 

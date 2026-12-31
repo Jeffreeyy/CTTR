@@ -154,10 +154,10 @@ void Menu::enter(Page next) {
 void Menu::show_results(const cttr::online::Race& race) {
     clear_results();
     const auto ranks=race.standings.load();
-    if (!cttr::online::Race::validPlaces(ranks,race.count) || race.seat>=race.count) return;
+    if (!cttr::online::Race::validPlaces(ranks,race.count,race.departed.load()) || race.seat>=race.count) return;
     for (unsigned place=1;place<=cttr::online::capacity;++place) {
         for (unsigned i=0;i<race.count;++i) {
-            if (cttr::online::Race::place(ranks,i)==place)
+            if (race.active(i) && cttr::online::Race::place(ranks,i)==place)
                 results_.rows[results_.count++]={place,race.racers[i].name,i==race.seat};
         }
     }
@@ -168,6 +168,7 @@ void Menu::show_results(const cttr::online::Race& race) {
 }
 
 bool Menu::back() {
+    if (loading_match()) { reset_match_focus(); return true; }
     if (in_garage() && choice.cars) { choice.cars=false; return true; }
     if (showing_results()) { clear_results(); selected_=top_=0; return true; }
     if (parents_.empty()) return false;
@@ -189,6 +190,7 @@ void Menu::open(bool shortcuts) {
 }
 
 void Menu::move(int delta) {
+    cancel_armed_=false;
     if (choosing_mode()) { move_mode(0,delta); return; }
     if (in_garage()) {
         if (choice.locked) return;
@@ -231,6 +233,10 @@ Command Menu::choose() {
     const auto& row=rows_[selected_];
     const Command c=row.command;
     switch (c) {
+    case Command::endRace:
+        if (!cancel_armed_) { cancel_armed_=true; return Command::none; }
+        reset_match_focus();
+        return c;
     case Command::returnToLobby: clear_results(); selected_=top_=0; return Command::none;
     case Command::goBack: return back()?Command::none:Command::resume;
     case Command::settings: enter(Page::settings); break;

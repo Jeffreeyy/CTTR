@@ -59,8 +59,8 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
     }
 
     const auto prefix=room.code.substr(0,4);
-    const auto find="CTTR3 FIND "+prefix, here="CTTR3 HERE "+prefix;
-    const auto key="CTTR3 "+room.code+" ";
+    const auto find="CTTR4 FIND "+prefix, here="CTTR4 HERE "+prefix;
+    const auto key="CTTR4 "+room.code+" ";
     struct Peer {
         sockaddr_in address{};
         Clock::time_point seen{};
@@ -77,9 +77,29 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
     std::string ended;
     unsigned sent[capacity]{},revision=0;
     Member wanted;
+    // Keep the launch roster intact for assigning network seat numbers,
+    // including peers who have yet to receive their first match snapshot.
+    auto roster=[&] {
+        Status current=room;
+        if (link) {
+            unsigned seat=0;
+            for (auto& m:current.members) if (m && !link->active(seat++)) m={};
+        }
+        return current;
+    };
+    auto leaveSlot=[&](unsigned slot) {
+        if (link) {
+            unsigned seat=0;
+            for (unsigned i=0;i<slot;++i) seat+=bool(room.members[i]);
+            link->drop(seat);
+        } else room.members[slot]={};
+        peers[slot]={};
+        nextSend={};
+    };
     auto finish=[&] {
         if (!link) return;
         ended=room.match;
+        room=roster();
         link->end();
         link.reset();
         room.reset();
@@ -95,10 +115,12 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
         return true;
     };
     auto send=[&](unsigned i,const std::string& msg) {
-        channel.send(peers[i].address,key+msg);
+        if (peers[i].address.sin_port) channel.send(peers[i].address,key+msg);
     };
     auto sendState=[&](unsigned i) {
         send(i,room.snapshot(i)+" "+(room.match.empty()?"-":room.match)+" "+std::to_string(peers[i].revision));
+        if (link) for (unsigned s=1;s<link->count;++s) if (!link->active(s))
+            send(i,"LEFT "+room.match+" "+char('0'+s)+" "+std::to_string(link->stream(s).count.load()));
     };
     auto number=[](std::string_view token,unsigned& n) {
         auto result=std::from_chars(token.data(),token.data()+token.size(),n);
@@ -107,12 +129,8 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
     while (true) {
         const auto now=Clock::now();
         if (room.host) {
-            for (unsigned i=1;i<capacity;++i) if (room.members[i] && now-peers[i].seen>7s) {
-                finish();
-                peers[i]={};
-                room.members[i]={};
-                nextSend={};
-            }
+            for (unsigned i=1;i<capacity;++i)
+                if (peers[i].address.sin_port && now-peers[i].seen>7s) leaveSlot(i);
         } else if (room.slot==capacity ? now-started>5s : now-peers[0].seen>7s)
             return room.slot==capacity?"LAN room not found":"Lost LAN host";
         {
@@ -124,7 +142,10 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
                 return {};
             }
             if (link && link->reason) {
-                if (!room.host) send(0,"END "+room.match);
+                if (!room.host) {
+                    send(0,"EXIT");
+                    return "Left the match";
+                }
                 finish();
             }
             if (mode_>=0) {
@@ -158,7 +179,8 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
                 }
             }
             race_=link;
-            if (room!=state_) { state_=room; dirty_=true; }
+            auto current=roster();
+            if (current!=state_) { state_=std::move(current); dirty_=true; }
         }
         // Repeat the last eight samples of each controller. The host
         // forwards assigned seat numbers based on the source socket.
@@ -197,7 +219,6 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
                 channel.send(address(INADDR_LOOPBACK,port),find);
                 if (!loopback) channel.send(address(INADDR_BROADCAST,port),find);
             } else {
-                if (!ended.empty() && !link) send(0,"END "+ended);
                 send(0,std::string("SET ")+char('0'+wanted.ready)+char('0'+wanted.driver)+
                        char('0'+wanted.car)+" "+std::to_string(revision)+" "+std::to_string(room.modeRevision));
             }
@@ -262,13 +283,16 @@ std::string Client::lan(unsigned generation,Status room,bool loopback) {
             for (size_t j=5;j<msg.size();j+=bytes)
                 if (link->receive(msg.substr(j,bytes),room.match,origin)) peers[slot].seen=now;
         } else if (msg=="EXIT") {
-            finish();
             if (!room.host) return "Host closed the room";
-            peers[slot]={};
-            room.members[slot]={};
-            nextSend={};
-        } else if (room.host && msg.starts_with("END ") && link && msg.substr(4)==room.match) {
-            finish();
+            leaveSlot(slot);
+        } else if (!room.host && link && msg.starts_with("LEFT ") && msg.size()>=17 &&
+                   msg.substr(5,8)==room.match && msg[13]==' ' && msg[15]==' ') {
+            // Until the last input is in order, keep requesting the same
+            // stream. Both the departure and the final pads are repeated.
+            unsigned end;
+            const unsigned seat=msg[14]-'0';
+            if (seat<link->count && number(msg.substr(16),end) && link->stream(seat).count.load()==end)
+                link->drop(seat);
         } else if (room.host && msg.starts_with("SET ") && msg.size()>=9 && msg[7]==' ' &&
                    (msg[4]=='0'||msg[4]=='1') && msg[5]>='0' && msg[5]<='7' && msg[6]>='0' && msg[6]<='2') {
             unsigned rev,modeRevision;

@@ -13,6 +13,22 @@ struct ActorRegistry {
             if(a<0x600000 || a>0x1fffb00 || (a&15)) return 0u;
             return word(a)==0x53e030 || word(a)==0x56ec08 ? a:0u;
         };
+        // A clash leaves the old solo colliders in memory beside the
+        // combined model. Only the roster's live car owns the turret,
+        // wheels and shadow. Both members of a team reference that car.
+        auto valid=[](unsigned p){return p>=0x600000 && p<=0x1fff000 && !(p&3);};
+        unsigned active[8]{},count=0;
+        if(out.race && out.panel) {
+            const auto roster=word(0x50d8f0);
+            const auto n=valid(roster)?word(roster+0x190):0;
+            if(n && n<=8) for(unsigned i=0;i<n;++i) {
+                const auto racer=word(roster+0x10+4*i);
+                const auto car=valid(racer) && word(racer)==0x53ad10 ? word(racer+28):0;
+                const auto chassis=valid(car) && word(car)==0x53e030 ? word(car+0x114):0;
+                const auto collider=valid(chassis) && word(chassis+0x64)==car ? word(chassis+0x68):0;
+                if(valid(collider) && owner(collider)==car) active[count++]=collider;
+            }
+        }
         // Full pass on entry, then 1 MiB per field to find new spawns.
         // Keep the discovery rate of two 512 KiB scans while validating
         // the live actors and extracting their joints only once.
@@ -24,31 +40,30 @@ struct ActorRegistry {
         constexpr unsigned start=0x600000,end=0x2000000-256,slice=0x100000;
         unsigned limit=changed?end:start+(cursor+1)*slice;
         if(limit>end) limit=end;
-        for(unsigned p=start+cursor*slice;p<limit && used<64;p+=16) {
+        for(unsigned p=start+cursor*slice;!count && p<limit && used<64;p+=16) {
             if(!owner(p)) continue;
             unsigned j=0;
             while(j<used && slots[j]!=p) ++j;
             if(j==used) slots[used++]=p;
         }
-        cursor=limit==end?0:cursor+1;
+        if(!count) cursor=limit==end?0:cursor+1;
         out.count=0;
-        for(unsigned j=0;j<used;) {
-            unsigned p=slots[j],id=owner(p);
-            if(!id) {slots[j]=slots[--used];continue;}
+        for(unsigned j=0;j<(count?count:used);) {
+            unsigned p=count?active[j]:slots[j],id=owner(p);
+            if(!id) {if(count) ++j; else slots[j]=slots[--used];continue;}
             ++j;
             if(out.count>=16 || out.find(id)) continue;
             Vec lo=vec(p+8),hi=vec(p+20),size=hi-lo;
-            if(!(size.x>.2f && size.y>.2f && size.z>.2f && size.dot(size)<144)) continue;
+            if(!count && !(size.x>.2f && size.y>.2f && size.z>.2f && size.dot(size)<144)) continue;
             Actor a{id,word(id)==0x53e030,(lo+hi)*.5f,{1,0,0},{0,1,0},{0,0,1}};
             if(a.kart) {
                 if(word(id+8)!=0x53e018 || word(id+12)!=0x53e000 || word(id+0x160)!=0x3f800000) continue;
                 a.right=vec(id+0x124);a.up=vec(id+0x134);a.forward=vec(id+0x144);
                 Vec center=vec(id+0x154),delta=center-a.center;
-                if(!(delta.dot(delta)<9 && std::abs(a.right.cross(a.up).dot(a.forward)-1)<.02f &&
+                if(!((count || delta.dot(delta)<9) && std::abs(a.right.cross(a.up).dot(a.forward)-1)<.02f &&
                      std::abs(a.forward.dot(a.forward)-1)<.02f && std::abs(a.up.dot(a.up)-1)<.02f)) continue;
                 a.center=center;
             }
-            auto valid=[](unsigned p){return p>=0x600000 && p<=0x1fff000 && !(p&3);};
             unsigned rig=0;
             if(a.kart) {
                 // Follow the racer to its actual driver. Reject unused cars
@@ -62,7 +77,7 @@ struct ActorRegistry {
                 unsigned physics=word(id+0x114);
                 if(valid(physics) && word(physics+0x64)==id) {
                     unsigned wheels=word(physics+0x138);
-                    if(wheels<=5) for(unsigned k=0;k<wheels;++k) {
+                    if(wheels<=Actor::maxWheels) for(unsigned k=0;k<wheels;++k) {
                         unsigned w=word(physics+0x120+k*4);
                         if(!valid(w) || word(w+0x50)!=w+0x5c) continue;
                         Vec v=a.relative(vec(w+0x8c)),axis=vec(w+0x5c);

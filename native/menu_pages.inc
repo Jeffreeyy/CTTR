@@ -39,7 +39,8 @@ void Menu::populate(const Values& v) {
         add(C::input,"Input",">");
     } else if (page_==Page::online) {
         const bool racing=!room.match.empty();
-        if (room.phase!=lastPhase_ || racing!=racing_) selected_=0;
+        if (room.phase!=lastPhase_ || racing!=racing_ || match_controls_!=v.matchControls) reset_match_focus();
+        match_controls_=v.matchControls;
         racing_=racing;
         lastPhase_=room.phase;
         if (room.phase==Phase::room && showing_results()) {
@@ -57,8 +58,13 @@ void Menu::populate(const Values& v) {
             title_=room.host?"CREATING LOBBY":"JOINING LOBBY";
             add(C::leaveRoom,"Cancel");
         } else if (!room.match.empty()) {
-            title_=std::string(cttr::online::modeName(room.mode))+" setup";
-            add(C::endRace,"End match");
+            title_=std::string(cttr::online::modeName(room.mode))+(match_controls_?"":" setup");
+            if (match_controls_) add(C::resumeRace,"Resume");
+            else add(C::none,v.lobbyNote.empty()?"Loading":v.lobbyNote);
+            if (room.host && room.slot==0) {
+                add(C::endRace,cancel_armed_?"Confirm for everyone":match_controls_?"End match":"Cancel loading");
+            } else cancel_armed_=false;
+            return;
         } else {
             title_=cttr::online::grouped(room.code)+"    "+std::to_string(room.size())+"/8";
             if (room.canStart()) add(C::startRace,std::string("Start ")+cttr::online::modeName(room.mode));

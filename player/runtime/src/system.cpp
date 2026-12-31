@@ -1,4 +1,5 @@
 #include "dmac.hpp"
+#include "platform/hitch.hpp"
 #include "saves.hpp"
 #include "gs/gif.hpp"
 #include "vif.hpp"
@@ -398,7 +399,7 @@ void vblank() {
     latch_pads();
     quick::frame_check();
     apply_patches(false);
-    cttr::input::update(g_ram,cttr::prompts::interactive.load());
+    cttr::input::update(g_ram,cttr::prompts::interactive.load(),online::game?online::game->seat:input::firstHuman);
     cttr::input::orbit.tick();
     cttr::prompts::tick();
     track_words();

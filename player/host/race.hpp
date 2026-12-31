@@ -5,6 +5,7 @@
 #include <bit>
 #include <cmath>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
@@ -16,11 +17,13 @@ unsigned gridTransition(unsigned action,unsigned event);
 unsigned gridWrecked(unsigned car);
 unsigned gridPaused(unsigned action);
 unsigned gridGate(unsigned racer);
+unsigned gridCpuClash(unsigned racer,unsigned request);
 unsigned gridTarget(unsigned action);
 void gridClaim(unsigned action,unsigned target);
 void gridTick(unsigned list,unsigned caller);
 bool gridInput(unsigned port,unsigned action,unsigned& result);
 unsigned gridController(unsigned player,unsigned controller,unsigned caller);
+unsigned gridAutopilot(unsigned component);
 bool gridLocal(unsigned caller);
 extern unsigned gridStep;
 }
@@ -39,7 +42,8 @@ struct GridPose {
     std::array<unsigned,words> values{};
     // Bit 5 records the current wreck state. The remaining bits
     // describe the preceding native simulation step.
-    // Bit 4 permits a clash press. The low nibble identifies a 1-based
+    // Bit 4 permits a human press or carries a CPU clash request.
+    // The low nibble identifies a 1-based
     // partner, completion of the approach (9) or a team action (10-12).
     using Clashes=std::array<unsigned char,capacity>;
     Clashes clashes{};
@@ -124,17 +128,31 @@ struct CupRound {
 struct Stream {
     static constexpr unsigned size=128;
     Input data[size]{};
+    // Published with count, like the input. Each clock is local to one PC.
+    unsigned stamp[size]{};
+    static unsigned now() {
+        using namespace std::chrono;
+        return unsigned(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+    }
     std::atomic<unsigned> count{};
     Input at(unsigned n) const { return data[n%size]; }
-    void push(Input input) {
+    void push(Input input,unsigned ms=now()) {
         const auto i=count.load();
         data[i%size]=input;
+        stamp[i%size]=ms;
         count.store(i+1);
     }
 };
 static_assert(std::atomic<unsigned>::is_always_lock_free);
 struct Race {
-    static constexpr unsigned delay=2; // at 30 samples/sec
+    // At 30 samples/sec the guest's one-step lookahead for host clash
+    // events leaves just one step of RTT budget on a two-step buffer.
+    static constexpr unsigned lanDelay=2, relayDelay=4;
+    unsigned delay=lanDelay;
+    // Keep the receive window fixed. Only the simulation thread sets the
+    // agreed playback delay, once before the grid begins to drive.
+    unsigned playback=0;
+    unsigned inputDelay() const { return playback?playback:delay; }
     enum { running, ended, timeout, mismatch, failed };
     std::atomic<unsigned> reason{};
     Stream local, remote, extra[capacity-2];
@@ -143,6 +161,14 @@ struct Race {
     unsigned seat=0, count=2;
     Mode mode=Mode::race;
     Pick racers[capacity]{};
+    // A seat is never reassigned during a match. The transport publishes
+    // a departure after delivering that player's final numbered input.
+    std::atomic<unsigned> departed{};
+    void drop(unsigned i) {
+        if (i && i<count && i!=seat) departed.fetch_or(1u<<i);
+    }
+    bool active(unsigned i) const { return i<count && !(departed.load()&(1u<<i)); }
+    unsigned activeCount() const { return count-std::popcount(departed.load()); }
     // The final sample is ordered with the inputs and keyed by match ID.
     // It has no pose, a reserved check and a tagged payload. The host
     // publishes one place per occupied seat. Guests echo that exact result
@@ -159,7 +185,7 @@ struct Race {
     // Each ordered result sample carries two pairs of 16-bit payouts.
     // Four samples fit the existing receive window, including UDP retries.
     static constexpr unsigned cupParts=capacity/2, payoutTag=0x47505000;
-    static_assert(cupParts<=delay+2);
+    static_assert(cupParts<=lanDelay+2);
     static Input payoutPart(const CupRound& round,unsigned leg,unsigned part) {
         const auto pair=[&](unsigned i) {
             return std::uint64_t(round.awards[i])|(std::uint64_t(round.bonuses[i])<<16);
@@ -176,12 +202,12 @@ struct Race {
     static constexpr std::uint64_t finishPrefix=0x4354545200000000ull;
     std::atomic<unsigned> standings{}, acknowledgements{};
     static unsigned place(unsigned ranks,unsigned i) { return (ranks>>(4*i))&15u; }
-    static bool validPlaces(unsigned ranks,unsigned size) {
+    static bool validPlaces(unsigned ranks,unsigned size,unsigned absent=0) {
         if (size<2 || size>capacity) return false;
         for (unsigned i=0;i<capacity;++i) {
             unsigned rank=place(ranks,i);
             // Computer drivers in small rooms can take the other places.
-            if (i>=size ? rank!=0 : rank<1 || rank>capacity) return false;
+            if (i>=size ? rank!=0 : (!rank && !(absent&(1u<<i))) || rank>capacity) return false;
         }
         return true;
     }
@@ -191,7 +217,7 @@ struct Race {
         local.push({finishPrefix|ranks,finishTag});
     }
     bool confirmed() const {
-        return host && standings.load() && (acknowledgements.load()|1u)==(1u<<count)-1;
+        return host && standings.load() && (acknowledgements.load()|departed.load()|1u)==(1u<<count)-1;
     }
     Stream& stream(unsigned i) {
         if (i==seat) return local;
@@ -200,8 +226,54 @@ struct Race {
     }
     unsigned available() {
         unsigned n=local.count.load();
-        for (unsigned i=0;i<count;++i) n=std::min(n,stream(i).count.load());
+        const unsigned absent=departed.load();
+        for (unsigned i=0;i<count;++i)
+            if (!(absent&(1u<<i))) n=std::min(n,stream(i).count.load());
         return n;
+    }
+    // During the browser only pad zero is used. Guests echo the index
+    // of the latest host input and their local turnaround in milliseconds.
+    // No extra packets, clock alignment or relay changes are required.
+    static constexpr std::uint64_t echo=0xc71e000000000000ull;
+    static constexpr std::uint64_t choice=0x43545452d1000000ull;
+    std::uint64_t menuInput(std::uint64_t pad,unsigned ms) {
+        if (host || delay!=relayDelay) return pad;
+        auto& src=stream(0);
+        const auto count=src.count.load();
+        if (!count) return pad;
+        const unsigned n=count-1;
+        return echo|(std::uint64_t(n)<<16)|std::min(ms-src.stamp[n%Stream::size],65535u);
+    }
+    unsigned chooseDelay(unsigned n) {
+        if (delay!=relayDelay) return delay;
+        unsigned required=lanDelay;
+        for (unsigned i=1;i<count;++i) {
+            if (!active(i)) continue;
+            auto& guest=stream(i);
+            unsigned samples[64], used=0;
+            const auto end=std::min(n,guest.count.load());
+            for (unsigned k=end>64?end-64:0;k<end;++k) {
+                const auto pad=guest.at(k).pad;
+                const unsigned ack=unsigned(pad>>16);
+                if (pad>>48!=echo>>48 || ack>=n || n-ack>Stream::size) continue;
+                const unsigned elapsed=guest.stamp[k%Stream::size]-local.stamp[ack%Stream::size];
+                const unsigned turnaround=pad&65535;
+                if (elapsed>=turnaround) samples[used++]=elapsed-turnaround;
+            }
+            if (used<24) return relayDelay; // short setup or older guest
+            std::sort(samples,samples+used);
+            const unsigned p95=samples[used-1-used/20];
+            required=std::max(required,p95<=30?2u:p95<=60?3u:relayDelay);
+        }
+        return required;
+    }
+    void startGrid(unsigned n) {
+        playback=delay;
+        if (delay!=relayDelay) return;
+        const auto decision=stream(0).at(n).pad;
+        if (decision>=choice+lanDelay && decision<choice+relayDelay)
+            playback=unsigned(decision-choice);
+        std::fprintf(stderr,"[grid] online input delay %u samples\n",playback);
     }
     bool gather(unsigned n,Pads& pads) {
         if (n>=available()) return false;
@@ -209,6 +281,12 @@ struct Race {
         const bool payout=payoutSample(n);
         const auto check=intermission?0:local.at(n).check;
         for (unsigned i=0;i<count;++i) {
+            // Preserve any inputs already accepted before a disconnect.
+            // A released pad has both sticks centered, not at full tilt.
+            if (!active(i) && n>=stream(i).count.load()) {
+                pads[i]=payout?0:0x8080808000000000ull;
+                continue;
+            }
             const auto v=stream(i).at(n);
             if (!i && intermission) { pads[i]=0; continue; }
             if (v.check!=check || (payout && v.pad!=local.at(n).pad)) { end(mismatch);return false; }
@@ -220,6 +298,13 @@ struct Race {
     std::array<CupRound,3> cup{};
     std::atomic<unsigned> roundsPosted{};
     unsigned parent=0;
+    // Local to this PC. Never transmitted in the input stream. The original
+    // player window owns the frame, taskbar entry, and fullscreen state.
+    std::uintptr_t ownerWindow=0;
+    std::atomic<std::uintptr_t> surfaceWindow{};
+    enum Stage : unsigned { boot, browser, loading, playing };
+    std::atomic<unsigned> stage{boot};
+    std::atomic<bool> controlsOpen{}, surfaceVisible{}, toggleFullscreen{};
     bool host=false;
     char name[64]{};
 
@@ -240,7 +325,7 @@ struct Race {
 
     bool receive(std::string_view packet,const std::string& id,unsigned source=capacity) {
         if (source==capacity) source=seat?0:1;
-        if (source>=count || source==seat) return false;
+        if (!active(source) || source==seat) return false;
         auto& incoming=stream(source);
         if ((packet.size()!=packetSize && (source!=0 || packet.size()!=frameSize)) || !packet.starts_with("I ") || packet.substr(2,8)!=id ||
             packet[10]!=' ' || packet[19]!=' ' || packet[36]!=' ') return false;
@@ -257,7 +342,7 @@ struct Race {
         if (!source && !poses[n%Stream::size].parse(packet.substr(packetSize))) return false;
         if (item.check==finishTag && (item.pad>>32)==(finishPrefix>>32) && packet.size()==packetSize) {
             unsigned ranks=unsigned(item.pad);
-            if (!validPlaces(ranks,count)) return false;
+            if (!validPlaces(ranks,count,departed.load())) return false;
             if (!source) {
                 if (standings.load()) return false;
                 standings.store(ranks);
@@ -288,7 +373,9 @@ inline std::shared_ptr<Race> game;
 inline constexpr float raceAspect=16.f/9;
 // The first synchronized screen is the selected mode's level or cup browser.
 inline constexpr unsigned barrier=4380;
-inline bool preparing() { return game && game->frame.load()<barrier; }
+inline bool preparing() {
+    return game && (game->frame.load()<barrier || game->stage==Race::loading);
+}
 
 #ifdef _WIN32
 std::shared_ptr<Race> createRace(bool host);

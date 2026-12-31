@@ -6,7 +6,7 @@ The player switches layouts automatically when it loads an on-foot level or a dr
 | --- | --- | --- |
 | W / S | Move forward / back | Accelerate / brake and reverse |
 | A / D | Move left / right | Steer |
-| Mouse motion | Turn and pitch the camera | Aim turret directly as gunner |
+| Mouse motion | Turn and pitch the camera | Aim the turret or set drop distance as gunner |
 | Space | Jump, press again to double jump | Clash |
 | Left click | Spin | Fire weapon or turret |
 | Right click | Zoom in first person | Clash |
@@ -40,7 +40,8 @@ Open **Settings → Input** from the pause menu or press **F1 → Settings → I
 - **Direct** sends mouse counts to the on-foot orbit before the game calculates the camera position, collision and visibility. At 100% sensitivity each count changes the angle by 0.0024 radians. Wall collision still shortens the boom. A shorter position filter during mouse movement keeps turns responsive.
 - **Auto recenter** is off by default. Switch it on for the game's following behavior. R, middle click, manual stick input or releasing capture lets the game control the camera again. The right-stick mode is available for compatibility. Cameras outside the on-foot orbit use the game's stick input.
 - **FOV offset** adds −15 to +25 degrees to the game lens, including the original zoom changes. **Camera distance** scales the on-foot orbit from 75% to 150%. The lens offset is saved per profile.
-- **Gunner mouse aim** turns the turret directly while you are the gunner. Move right to aim right and up to aim up. The turret holds its angle when you stop moving the mouse. Move the left stick or press a mapped aim key to resume stick controls. Left click fires the turret. Sensitivity and Reverse X/Y apply. At 100% sensitivity each mouse count changes the angle by 0.0024 radians, independent of the stick dead zone and acceleration. Swapping back restores driving controls. Middle mouse is an optional left-stick override while driving. Turn this setting off to disable both automatic gunner controls and the manual override.
+- **Gunner mouse aim** works offline, online and on LAN, including Battle Arena. Move right to aim right and up to aim up. For a weapon with a ground marker, move up to place it farther away or down to bring it closer. Stop moving to hold the target. Left click fires. Move the left stick or use A/D and I/K to return to stick controls. Swapping back to the driver restores steering.
+- Sensitivity and Reverse X/Y apply to both kinds of aiming. At 100% sensitivity each mouse count turns the turret by 0.0024 radians, independent of stick dead zone and acceleration. Online players receive each gunner’s movement with the same delay as other race inputs. Middle mouse is an optional left-stick override while driving. Turn off **Gunner mouse aim** to disable automatic aiming and the manual override.
 
 On foot, perpendicular movement keys such as W+A send full deflection on both axes. Opposite keys on one axis cancel each other. Relative mouse motion ignores display scaling and system pointer acceleration. The camera eases back to its walking response after a turn.
 
@@ -70,7 +71,7 @@ Press **Esc** or **Start** during play and select **Settings** on the original p
 - Open your driver and car row. In **Character Select**, use the arrow keys, WASD, D-pad, left stick or mouse wheel to browse. Enter, Space or the bottom face button confirms the driver, then the car. You can also click a portrait, click the highlighted driver to advance, use the car arrows and click the car to confirm. Back returns to the driver, then cancels the draft. Once everyone chooses **Ready up**, the host starts the selected mode and chooses the track, cup or arena and its settings.
 - Each player has a full-window camera. Use **W** to accelerate, **A / D** to steer and **S** to brake. **F11** toggles fullscreen. Local quick saves, quick loads and settings are unavailable during a network race.
 - After finishing, wait for the other players. **Final standings** shows the places and nicknames. Select **Return to lobby** or press Back to rejoin the same room. Ready up again for the next race.
-- **F10**, closing the race window or holding **Back** and pressing **Start** cancels the race for everyone.
+- Only the host sees **Cancel loading**. During setup or play the host can press **Esc** or controller **Start** and choose **Resume** or **End match**. Cancellation always requires **Confirm for everyone**. The match keeps running while this menu is open.
 
 The native renderer follows the window or fullscreen aspect ratio. The [launch resolution](BUILDING.md#source-launcher) sets the maximum render dimensions. HUD size keeps the radar, counters and race gauges near the sides. The title and pause menus keep their own size. Videos scale uniformly to fill the window and crop at the edges.
 
@@ -120,4 +121,4 @@ b = cross
 | trigger_deadzone | 0–90 | Percent of travel ignored before activating a trigger. The remaining range controls pressure when mapped to L2 or R2. |
 | vibration | 0–100 | Percent strength for both motors on supported hardware |
 
-Omitted settings use the existing behavior. The legacy keyboard layout is kept in `local/player-profile/keys.ini`. Use F1 for the quick menu and keyboard bindings. During an online race, Back + Start leaves the race. During ordinary play, Guide and Back + Start open the quick menu. For devices SDL does not recognize, add an SDL2 mapping to `gamecontrollerdb.txt` beside `CTTR.exe`.
+Omitted settings use the existing behavior. The legacy keyboard layout is kept in `local/player-profile/keys.ini`. Use F1 for the quick menu and keyboard bindings. During ordinary play, Guide and Back + Start open the quick menu. For devices SDL does not recognize, add an SDL2 mapping to `gamecontrollerdb.txt` beside `CTTR.exe`.

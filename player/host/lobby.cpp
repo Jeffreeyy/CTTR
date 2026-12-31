@@ -75,7 +75,7 @@ void Client::chooseMode(Mode mode) {
 
 void Client::stopRace() {
     std::lock_guard lock(mutex_);
-    if (race_) race_->end();
+    if (race_ && state_.host) race_->end();
     changed_.notify_all();
 }
 
@@ -202,7 +202,7 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_REDIRECT_POLICY,&redirects,sizeof(redirects)) ||
         !WinHttpSetOption(request.get(),WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET,nullptr,0))
         return "Cannot open lobby server";
-    std::wstring headers=L"X-CTTR-Netplay: 3\r\nX-CTTR-Flags: 1\r\n";
+    std::wstring headers=L"X-CTTR-Netplay: 4\r\nX-CTTR-Flags: 1\r\n";
     if (validName(joining.nickname)) headers+=L"X-CTTR-Name: "+std::wstring(joining.nickname.begin(),joining.nickname.end())+L"\r\n";
     if (!joining.host) headers+=L"X-CTTR-Code: "+std::wstring(joining.code.begin(),joining.code.end())+L"\r\n";
     DWORD status=0,size=sizeof(status);
@@ -214,6 +214,7 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
     if (status==409 && !joining.host) return "Room is full";
     if (status==423) return "Match already started";
     if (status==422) return "Nickname already in room";
+    if (status==426) return "Use the same player version";
     if (status==429 || status==503) return "Server busy - try later";
     if (status!=101) return "Lobby server unavailable";
     const auto ws=owned(WinHttpWebSocketCompleteUpgrade(request.get(),0));
@@ -221,10 +222,11 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
     DWORD timeout=1000;
     WinHttpSetOption(ws.get(),WINHTTP_OPTION_WEB_SOCKET_CLOSE_TIMEOUT,&timeout,sizeof(timeout));
 
-    bool finished=false, stopping=false;
+    bool finished=false, stopping=false, pendingStop=false, solo=false;
     unsigned sent=0;
     std::string error="Connection lost";
     auto deadline=Clock::now()+10s;
+    auto ping=Clock::now()+15s;
     std::thread reader([&] {
         char buffer[Race::frameSize+1];
         DWORD used=0;
@@ -244,8 +246,10 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
                 state_.match=message.substr(5);
                 race_=prepareRace(state_);
                 if (!race_) { error="Cannot create race"; break; }
+                race_->delay=Race::relayDelay;
                 sent=0;
                 stopping=false;
+                ping=Clock::now()+3s;
                 toggle_=false;
                 changed_.notify_all();
             } else if ((message.size()==Race::packetSize+1 || message.size()==Race::frameSize+1) && message[0]>='0' && message[0]<='7') {
@@ -254,9 +258,29 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
                 used=0;
                 continue;
             } else if (race_ && message=="STOP "+state_.match) {
-                resetRace();
-                state_.reset();
-            } else if (!update(state_,message)) {
+                if (state_.host && !race_->reason) {
+                    // Legacy v3 relays send STOP followed by an unready
+                    // roster on a broken connection. Keep a lone host
+                    // playing locally without sending stale match inputs.
+                    pendingStop=stopping=true;
+                } else {
+                    resetRace();
+                    state_.reset();
+                }
+            } else if ((pendingStop || solo) && message.starts_with("GRID ")) {
+                Status room=state_;
+                room.match.clear();
+                if (!update(room,message)) { error="Invalid room"; break; }
+                if (pendingStop) {
+                    pendingStop=false;
+                    solo=room.size()==1;
+                    if (solo) {
+                        for (unsigned i=1;i<race_->count;++i) race_->drop(i);
+                    } else resetRace();
+                }
+                if (solo) room.match=state_.match;
+                state_=std::move(room);
+            } else if (!update(state_,message,race_.get())) {
                 error=message=="CLOSED"?"Host closed the room":"Unexpected lobby response";
                 break;
             }
@@ -270,7 +294,6 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         changed_.notify_all();
     });
     std::unique_lock lock(mutex_);
-    auto ping=Clock::now()+15s;
     while (!finished && generation==generation_) {
         const auto wake=std::min(ping,deadline);
         if (race_) changed_.wait_until(lock,std::min(wake,Clock::now()+2ms));
@@ -279,9 +302,18 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
         const auto now=Clock::now();
         if (now>=deadline) { error="Lobby timed out"; break; }
         std::string command;
-        if (race_ && race_->reason && !stopping) {
+        if (solo && race_->reason) {
+            solo=false;
+            resetRace();
+            dirty_=true;
+            continue;
+        } else if (race_ && race_->reason && !stopping) {
+            if (!state_.host) { error="Left the match"; break; }
             stopping=true;
             command="STOP "+state_.match;
+        } else if (now>=ping) {
+            command="PING";
+            ping=now+(race_ && !solo?3s:15s);
         } else if (race_ && !stopping && sent<race_->local.count.load()) {
             if (race_->local.count.load()-sent>Stream::size/2) { error="Race connection slow"; break; }
             command=race_->message(state_.match,sent++);
@@ -303,9 +335,6 @@ std::string Client::session(unsigned generation,const std::string& endpoint,cons
             toggle_=false;
             if (toggleRevision_!=state_.modeRevision) continue;
             command=std::string(state_.ready()?"READY 0 ":"READY 1 ")+std::to_string(toggleRevision_);
-        } else if (now>=ping) {
-            command="PING";
-            ping=now+15s;
         } else continue;
         lock.unlock();
         const auto result=WinHttpWebSocketSend(ws.get(),WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE,

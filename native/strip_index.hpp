@@ -3,6 +3,19 @@
 #include <vector>
 
 namespace cttr::render {
+template<class Quad>
+inline bool billboard(const Quad* packet,unsigned n) {
+    if (n!=4 && (!n || n%6)) return false;
+    const unsigned q=unsigned(packet[1].half[1]);
+    // Separate VU lanes can round the same reciprocal depth a few
+    // representable floats apart. Keep an entire glyph run together.
+    for(unsigned i=1;i<n;++i) {
+        const unsigned r=unsigned(packet[1+3*i].half[1]);
+        if((r>q?r-q:q-r)>4) return false;
+    }
+    return true;
+}
+
 // A turret can turn with the camera while the chassis turns underneath.
 // Only trust that motion when the entire matched strip stays within three
 // native pixels of its prior screen position at nearly the same depth.
@@ -52,6 +65,7 @@ public:
                 for (int j = heads[bucket(id)]; j >= 0; j = nodes[j].next) {
                     const auto &strip = nodes[j];
                     if (strip.key != id) continue;
+                    if(before[strip.first].kart!=after[i].kart) continue;
                     float score = 0;
                     for (unsigned k : {0u, n/3, 2*n/3, n-1}) {
                         const auto &a = before[strip.first+k];

@@ -5,8 +5,8 @@
 #include <windows.h>
 
 namespace cttr::online {
-// A separate game instance gives all players an identical cold boot, while
-// the lobby window retains its own game, saves, and network connection.
+// Only the deterministic machine and its render surface are disposable.
+// The desktop player owns the sole top-level window for the entire session.
 class RaceWindow {
     HANDLE process_=nullptr;
     std::filesystem::path saves_;
@@ -15,7 +15,7 @@ public:
 
     bool launch(std::shared_ptr<Race> session,const std::filesystem::path& exe,
                 const std::filesystem::path& disc,const std::filesystem::path& profile,
-                const std::wstring& options=L"",bool fullscreen=false) {
+                const std::wstring& options=L"",HWND owner=nullptr) {
         namespace fs=std::filesystem;
         if (!session || process_) return false;
         const auto dir=profile/"online";
@@ -26,8 +26,9 @@ public:
         saves_=dir/session->name;
         if (!fs::create_directory(saves_,ec)) return false;
         const auto name=saves_.filename().wstring();
+        session->ownerWindow=reinterpret_cast<std::uintptr_t>(owner);
         std::wstring command=L"\""+exe.wstring()+L"\" --race "+name+
-            (fullscreen?L" --fullscreen":L" --window")+L" --rtc 1700000000"
+            L" --window --rtc 1700000000"
             L" --ntsc --language en --no-record --disc \""+disc.wstring()+
             L"\" --game-dir \""+dir.wstring()+L"\" --save-dir \""+saves_.wstring()+L"\" "+options;
         STARTUPINFOW start{};

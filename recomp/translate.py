@@ -33,6 +33,11 @@ HOOKS = {
                   0x192108,0x1921BC,0x192260,0x1922A0)},
     0x18F4D8: (0x8C50001C, 'if(auto gate=gridGate(c.r[2].w[0])){{set32(c.r[16],ld32(c.r[2].w[0]+28));set32(c.r[4],c.r[18].w[0]);set32(c.r[2],gate-1);c.pc=gate==1?0x18f534:0x18f4e4;{redirect}}}{original}'),
     0x18D15C: (0x8E6200E0, 'if(auto target=gridTarget(c.r[19].w[0])){{set32(c.r[2],target);c.pc=target==1?0x18d694:0x18d678;{redirect}}}{original}'),
+    # 141028 handles the AI component. Record its request after the
+    # host's eligibility checks. Guests use the same native button path
+    # with s2 already pointing to the racer's clash controller.
+    0x14108C: (0x8C50001C, 'if(auto gate=gridCpuClash(c.r[2].w[0],0)){{c.pc=gate==1?0x1410e8:0x141134;{redirect}}}{original}'),
+    0x1410DC: (0x8E820014, 'if(ld32(c.r[20].w[0]+20))gridCpuClash(ld32(c.r[18].w[0]+56),1);{original}'),
     # Resolve the approach distance and team actions on the same tick.
     0x18D9D8: (0x269600F0, 'if(auto event=gridTransition(c.r[20].w[0],0)){{set32(c.r[22],c.r[20].w[0]+0xf0);c.pc=event==9?0x18da00:0x18daec;{redirect}}}{original}'),
     0x18DADC: (0x24030003, 'gridTransition(c.r[20].w[0],9);{original}'),
@@ -43,6 +48,9 @@ HOOKS = {
     0x1D3D60: (0x27BDFF60, 'if(cttr::waitForMenuField(c,g_ram)){unwind}gridTick(c.r[4].w[0],c.r[31].w[0]);{original}'),
     0x1D3D98: (0x00448023, 'set32(c.r[16],gridStep?(gridStep+500)/1000:c.r[2].w[0]-c.r[4].w[0]);'),
     0x1D3DC0: (0x8E350130, '{original}if(gridStep)set32(c.r[19],gridStep);'),
+    # Both phases of a racer's controller update must switch together.
+    **{pc: (0x27BDFFF0, 'if(gridStep)set32(c.r[4],gridAutopilot(c.r[4].w[0]));{original}')
+       for pc in (0x1FF4D8,0x1FF510)},
     0x23E8DC: (0x8C82008C, 'set32(c.r[2],gridLocal(c.r[31].w[0])?1:ld32(c.r[4].w[0]+0x8c));'),
     0x23E994: (0x8C8200A4, 'set32(c.r[2],gridController(c.r[4].w[0],ld32(c.r[4].w[0]+0xa4),c.r[31].w[0]));'),
     # Continue as soon as the save scan finishes. Skip only its success
@@ -65,7 +73,10 @@ HOOKS = {
     0x26591C: (0x0040982D, 'if(cttr::saves::selectFiles(c,g_ram)){redirect}{original}'),
     0x2C5D88: (0x4600B005, 'cttr::input::turretMouse.apply(g_ram,c.r[19].w[0],c.f[22],false);{original}'),
     0x2C63E8: (0xC60000DC, 'c.f[0]=cttr::input::turretMouse.pitchTest(g_ram,c.r[16].w[0],ld32(c.r[16].w[0]+0xdc));'),
-    0x2C6540: (0xC6010034, 'cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),
+    # Weapon type 1 uses a ground marker, not elevation. Its second
+    # update reads the vertical stick again and subtracts a range delta.
+    0x2C6540: (0xC6010034, 'if(c.r[2].w[0]!=1)cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),
+    0x2CBF38: (0x460018C1, 'cttr::input::turretMouse.apply(g_ram,c.r[3].w[0],c.f[0],true,true);{original}'),
     0x2D919C: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D919Cu,c.r[18].w[0],c.f[21]);'),
     0x2D91C0: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D91C0u,c.r[18].w[0],c.f[21]);'),
     0x2D9AC8: (0x46000346, 'c.f[13]=cttr::cameraAspect(c.f[0]);'),

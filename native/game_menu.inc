@@ -163,6 +163,22 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
         entry_count_=page_size_=1;
         return sheet;
     }
+    if (loading_match()) {
+        sheet.text[Sheet::title]=title_;
+        sheet.text[1]="You - "+v.lobby.members[v.lobby.slot].name;
+        sheet.text[3]=rows_[0].label;
+        sheet.selected=selected_?6:3;
+        if (match_controls_) slots_[3]=0;
+        if (rows_.size()==2) {
+            slots_[6]=1;
+            sheet.text[6]=rows_[1].label;
+            if (cancel_armed_) sheet.text[5]="Return everyone to lobby?";
+        }
+        entry_count_=page_size_=count();
+        for (auto& text:sheet.text)
+            for (auto& c:text) if (c>='a' && c<='z') c-=32;
+        return sheet;
+    }
     const int entries=bindings?int(key_lines_.size()):count()-(on_shortcuts()?0:1);
     const int capacity=bindings?5:6;
     page_size_=capacity;
@@ -268,10 +284,6 @@ cttr::pause::Sheet Menu::game_page(const Values& v,cttr::glyph::Layout* icons) {
                 if (showPicks) sheet.text[4]+=" - "+cttr::online::grouped(room.code);
                 else if (room.canChooseMode()) line(3,3,rows_[3].label);
                 else sheet.text[3]=std::string("Game mode - ")+cttr::online::modeName(room.mode);
-            } else {
-                sheet.text[1]="You - "+room.members[room.slot].name;
-                sheet.text[2]="F10 cancels for everyone";
-                sheet.text[5]=v.lobbyNote;
             }
         } else if (room.phase==cttr::online::Phase::offline) {
             sheet.text[4]=v.lan?"Same local network":v.configured?"Private room - 8 players":"Online unavailable";
@@ -314,7 +326,7 @@ void Menu::turn_page(int step) {
 
 bool Menu::pick_row(int slot,int direction) {
     if (!is_open() || capturing_ || slot<0 || slot>=int(slots_.size()) || slots_[slot]<0) return false;
-    if (selected_!=slots_[slot]) quit_armed_=defaults_armed_=false;
+    if (selected_!=slots_[slot]) quit_armed_=defaults_armed_=cancel_armed_=false;
     selected_=slots_[slot];
     click_step_=direction;
     return true;

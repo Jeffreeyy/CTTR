@@ -8,6 +8,23 @@ namespace cttr::online {
 // this client. Changes are local to the graphics processor.
 enum class RaceDraw { common, local, hidden };
 
+// Speed blur stores two 320 x 112 history images, then draws a fan
+// sampling the preceding field. That image is already a full-window
+// render online. Expanding one half again pastes a magnified view over
+// the local camera. Suppress only the history copies and their composite.
+template<class Context,class Primitive>
+bool speedBlur(const Context& ctx,const Primitive& prim) {
+    if (!prim.TME || prim.FST) return false;
+    const auto& clip=ctx.scissor.in;
+    if (clip.x) return false;
+    if (prim.PRIM==4 && ctx.FRAME.FBW==5 && ctx.FRAME.FBP==0x15e &&
+        ctx.TEX0.TBP0==0x8c0 && !ctx.XYOFFSET.OFX && !ctx.XYOFFSET.OFY)
+        return clip.z==321 && (clip.y==0 || clip.y==112) && clip.w==clip.y+113;
+    return prim.PRIM==5 && prim.ABE && ctx.FRAME.FBW==10 && ctx.FRAME.FBP==0x46 &&
+           ctx.TEX0.TBP0==0x2bc0 && clip.z==641 && (clip.y==0 || clip.y==224) &&
+           clip.w==clip.y+225;
+}
+
 // Online sessions use a fixed lens in the simulation. Match the sign,
 // rotating drivers and vehicles to the native menu's local UI scale.
 // HUD text and the flat background already pass through cttr::layout.

@@ -13,7 +13,8 @@ The interpreter edition starts without setup and can run slowly.
 Open Settings via pause, F1 or Guide. F11 toggles fullscreen. F3 releases
 the mouse. On foot, use WASD, Space to jump, E to interact and left click
 to spin. Race with W/S and A/D. Space clashes, E swaps roles and left
-click fires. Move the mouse to aim as gunner offline.
+click fires. Move the mouse to aim as gunner, including in Battle Arena.
+For ground targets, move up to aim farther away and down to aim closer.
 
 On Windows, open Multiplayer > Online / LAN or Pause > Multiplayer. Use
 the same release on each PC. Type a nickname or use the name grid and
@@ -27,7 +28,11 @@ Confirm the driver, then the car. Back goes one step back. Choose Ready up
 in the lobby. The host starts the match and picks the track, cup or arena.
 Grand Prix adds placement payouts and knockout bonuses over three races.
 The host shares the totals with everyone after each race.
-F10 ends the match for everyone. Online play uses keyboard or controller aim.
+The lobby, match and results share one window. Your lobby picks carry over.
+Only the host can choose Cancel loading. During setup or play, the host
+can press Esc or controller Start and choose Resume or End match.
+Confirm for everyone returns the group to the lobby. If a guest leaves,
+the remaining players can keep playing.
 CTTR.exe includes a default server. For a custom server, set
 CTTR_LOBBY_URL on every PC before launching.
 

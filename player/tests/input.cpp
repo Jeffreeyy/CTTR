@@ -1,5 +1,6 @@
 #include "native/orbit.hpp"
 #include "native/prompts.hpp"
+#include "player/host/race.hpp"
 #include <cassert>
 #include <fstream>
 #include <vector>
@@ -123,7 +124,91 @@ int main(int argc,char** argv) {
     aim.move(1,1,2.4,0);
     aim.release();
     assert(!aim.active && !aim.yaw && !aim.pitch);
+    // Drop targeting subtracts the stick delta from distance. Up places
+    // farther away, down comes closer and a stationary mouse holds still.
+    for (int invert:{0,2}) {
+        aim.move(0,-100,2.4,invert);
+        aim.apply(ram.data(),turret,dy,true,true);
+        const float range=std::bit_cast<float>(dy);
+        assert(invert ? range>7 : range<-7);
+        aim.apply(ram.data(),turret,dy,true,true);
+        assert(std::bit_cast<float>(dy)==0);
+        aim.move(0,100,2.4,invert);
+        aim.apply(ram.data(),turret,dy,true,true);
+        assert(std::bit_cast<float>(dy)==-range);
+    }
+
+    // Battle can pair two humans with different partners. Exercise the
+    // real input packet and ensure a guest aims independently of seat one.
+    constexpr unsigned otherCar=car+0x1000, otherTurret=turret+0x1000;
+    constexpr unsigned otherRole=role+0x1000;
+    word(ai+0x18,1); word(ai+0x14,otherRole); word(ai+0xf4,clash);
+    word(ai+0x1c,otherCar); word(otherCar+0x20c,otherTurret);
+    word(otherTurret+0x24,ai); word(otherTurret+0x28,otherCar);
+    localSeat=1;
+    assert(localRaceState(ram.data()).gunner && !playerRaceState(ram.data()).gunner);
+    assert(!playerRaceState(ram.data(),turret,0).gunner && !playerRaceState(ram.data(),turret,2).gunner);
+    word(otherRole+0x24,1);
+    constexpr std::uint64_t fire=0x80808080ffff0200ull;
+    constexpr std::uint64_t analog=0x80808080ff470300ull;
+    TurretMouse hostAim;
+    hostAim.move(-42,65,2.4,0);
+    aim.move(16,-12,2.4,0);
+    cttr::online::Race host,guest;
+    guest.seat=1;
+    host.local.push({hostAim.sample(fire),0});
+    guest.local.push({aim.sample(analog),0});
+    assert(!aim.yaw && !aim.pitch && !hostAim.yaw && !hostAim.pitch);
+    assert(host.receive(guest.message("12345678",0),"12345678"));
+    assert(guest.receive(host.message("12345678",0),"12345678"));
+    cttr::online::Pads hostPads{},guestPads{};
+    assert(host.gather(0,hostPads) && guest.gather(0,guestPads) && hostPads==guestPads);
+    // Local gunner input can be disabled or already queued for a later
+    // sample. Only the shared axes govern this update on either peer.
     gunnerActive=false;
+    aim.move(40,50,2.4,0);
+    for (unsigned i:{0u,1u}) {
+        localSeat=i;
+        auto& pending=i?aim:hostAim;
+        auto& pads=i?guestPads:hostPads;
+        pads[2]=0x8080808000000000ull;
+        pending.replay(pads);
+        assert(pads[0]==fire && pads[1]==analog && pads[2]==0x8080808000000000ull);
+        pending.apply(ram.data(),otherTurret,dx,false);
+        pending.apply(ram.data(),otherTurret,dy,true);
+        assert(std::abs(std::bit_cast<float>(dx)+.1008f)<1e-6f);
+        assert(std::abs(std::bit_cast<float>(dy)+.156f)<1e-6f);
+        assert(pending.pitchTest(ram.data(),turret,0));
+        pending.apply(ram.data(),turret,dx,false);
+        pending.apply(ram.data(),turret,dy,true,true);
+        assert(std::abs(std::bit_cast<float>(dx)-.0384f)<1e-6f);
+        assert(std::abs(std::bit_cast<float>(dy)+.0288f*47/1.570796327f)<1e-6f);
+        assert(!pending.pitchTest(ram.data(),turret,pad));
+        pending.apply(ram.data(),turret,dx,false);
+        assert(dx==0);
+        pending.replay(pads);
+        assert(pending.pitchTest(ram.data(),turret,pad)==pad);
+    }
+    assert(aim.yaw && aim.pitch);
+    // A seat near the end of the grid keeps its identity with holes,
+    // including role changes and switching back to analog controls.
+    word(roster+0x190,8); word(roster+0x14,0); word(roster+0x10+4*7,player);
+    localSeat=7;
+    gunnerActive=true;
+    assert(localRaceState(ram.data()).gunner);
+    cttr::online::Pads last{};
+    last[7]=aim.sample(fire);
+    aim.replay(last);
+    assert(last[7]==fire && aim.pitchTest(ram.data(),turret,0));
+    word(role+0x24,0);
+    assert(!localRaceState(ram.data()).gunner && !aim.pitchTest(ram.data(),turret,0));
+    word(role+0x24,1);
+    constexpr std::uint64_t bothAnalog=0x1870a39542470300ull;
+    assert(aim.sample(bothAnalog)==bothAnalog && !aim.active);
+    gunnerActive=false;
+    word(roster+0x190,2); word(roster+0x14,player);
+    localSeat=firstHuman;
+    word(ai+0x18,0);
     word(player+0xf4,0xfffffff0); assert(!playerRaceState(ram.data()).gunner);
     word(widget,0x574de0); word(widget+0x8c,at);
     auto check=[&](std::u16string src,std::u16string expected) {

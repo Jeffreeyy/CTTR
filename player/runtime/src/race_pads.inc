@@ -60,9 +60,19 @@ bool exchange(online::Race& game,online::Pads& pads,unsigned check=0,bool syncPo
     using Clock=std::chrono::steady_clock;
     const auto n=game.local.count.load();
     if (finishRace(game)) return false;
-    game.local.push(cupBreak?online::Race::cupBreak:online::Input{physicalPad,check});
-    const auto target=n>online::Race::delay?n-online::Race::delay:0;
-    const auto deadline=Clock::now()+(n==0?600s:loading?120s:15s);
+    auto sample=syncPose?input::turretMouse.sample(physicalPad):game.menuInput(physicalPad,online::Stream::now());
+    // The first grid input is still behind the loading board. Use that
+    // neutral slot to announce a shorter delay to capable guests.
+    const bool first=syncPose && !game.playback;
+    if (first && game.host && game.delay==online::Race::relayDelay) {
+        const auto steps=game.chooseDelay(n);
+        if (steps<game.delay) sample=online::Race::choice+steps;
+    }
+    game.local.push(cupBreak?online::Race::cupBreak:online::Input{sample,check});
+    const auto delay=game.inputDelay();
+    const auto target=n>delay?n-delay:0;
+    const auto started=Clock::now();
+    const auto deadline=started+(n==0?600s:loading?120s:15s);
     auto waitingForPose=[&] {
         return syncPose && !game.host && game.stream(0).count.load()<=n+1 && !game.betweenTracks(n);
     };
@@ -70,8 +80,12 @@ bool exchange(online::Race& game,online::Pads& pads,unsigned check=0,bool syncPo
         if (Clock::now()>deadline) game.end(online::Race::timeout);
         else std::this_thread::sleep_for(1ms);
     }
+    if (hitch::on() && hitch::ms_since(started)>hitch::threshold_ms()/3)
+        std::fprintf(stderr,"[hitch] network wait %.2f ms at field %u input %u delay %u\n",
+                     hitch::ms_since(started),unsigned(g_frames),n,delay);
     if (finishRace(game)) return false;
     if (game.reason) halt("Race ended");
+    if (first && !game.reason && !halted()) game.startGrid(n);
     return !game.reason && !halted();
 }
 
@@ -84,15 +98,18 @@ void racePads(online::Race& game, PadSample* pads) {
     pads[0].connected=pads[1].connected=true;
     if (game.reason) { halt("Race ended"); return; }
     if (frame<online::barrier) { setupRace(frame,pads); return; }
+    if (game.stage==online::Race::boot) game.stage=online::Race::browser;
     if (gridLive) {
         if (!finishRace(game) && game.mode==online::Mode::grandPrix) cupPads(game,pads);
         return;
     }
     static online::Pads menu{};
-    if (!(frame&1) && !exchange(game,menu)) return;
-    decodePad(pads[0],menu[0]);
-    if (!online::setup.apply(pads,input::current.load()==input::Mode::splitRace)) {
-        game.end();
-        halt("Returned to lobby");
+    // The local controller prompts require no shared decisions. Run them
+    // off the network clock, just like cold boot. The first grid update
+    // synchronizes the machines again without flooding the relay.
+    if (game.stage!=online::Race::loading) {
+        if (!(frame&1) && !exchange(game,menu)) return;
+        decodePad(pads[0],menu[0]);
     }
+    online::setup.apply(pads,input::current.load()==input::Mode::splitRace);
 }

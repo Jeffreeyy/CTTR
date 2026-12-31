@@ -78,7 +78,11 @@ inline bool waitForMenuField(cttr::machine::Cpu& c,const unsigned char* ram) {
 // intact. This runs before the game constructs visibility and draw lists.
 inline unsigned camera(unsigned pc, unsigned object, unsigned viewport) {
     cameraField=cttr::machine::frame_count();
-    if (captureCamera()) cameraOwner=object;
+    if (captureCamera()) {
+        const unsigned panel=online::game && std::bit_cast<float>(viewport)==.5f ?
+            (online::game->host?1u:2u) : 0u;
+        cameraSelection.submit(object,panel,cameraField);
+    }
     const auto& v = view();
     const float factor=lensExpansion(v);
     if (v.trace)

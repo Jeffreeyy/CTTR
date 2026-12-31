@@ -115,6 +115,24 @@ struct Cube {
         return faces[face].compare(q,.04f*q.z+.04f*q.z*q.z);
     }
 };
+// Split-screen lists alternate cameras several times for the sky, track,
+// vehicles and effects. Each switch has a packed A+D write to SCISSOR_1.
+// Track only complete register packets, never texture or vertex payloads.
+struct RacePass {
+    unsigned panel=0;
+    template<class Quad>
+    void registers(const Quad* packet,unsigned count) {
+        if (count<2 || packet->half[1]!=0xe || packet->half[0]>>60!=1 ||
+            (packet->half[0]&0x7fff)!=count-1 || ((packet->half[0]>>58)&3)) return;
+        for (unsigned i=1;i<count;++i) {
+            if (packet[i].half[1]!=0x40) continue;
+            const auto clip=packet[i].half[0];
+            panel=clip==(639ull<<16 | 223ull<<48) ? 1 :
+                  clip==(639ull<<16 | 224ull<<32 | 447ull<<48) ? 2 : 0;
+        }
+    }
+};
+
 // The game submits a winding mask between opaque scenery and the
 // character pass. Use the same boundary for animation and shadow casters.
 template<class Frame,class Command>
@@ -207,6 +225,13 @@ struct Scene {
         if (gpu::enabled()) mesh.start(std::strcmp(pose.level,frame.pose.level)!=0 || !pose.fx || !frame.pose.fx || travel.dot(travel)>100 ||
                                      pose.forward.dot(frame.pose.forward)<.8f);
         pose=frame.pose;
+        // The hardware draws have already passed through worldView when
+        // we reconstruct a light or read the full-window depth surface.
+        // build() below still reads the original half-height packets.
+        if (pose.panel) {
+            pose.fx*=2.f*online::raceAspect/view().ratio();
+            pose.fy*=2.f;
+        }
         if (!pose.fx || (!maps && !foot)) return;
         if (count) {
             auto power=[](Lamp l){return l.color.dot(l.color)*l.radius*l.radius;};
@@ -237,6 +262,7 @@ struct Scene {
         // third vertex suppresses the triangle, including strip restarts.
         bool actors=false;
         for(const auto& cmd:frame.commands) {
+            if (!cmd.local) continue;
             if ((foot || pose.race) && volumePacket(frame,cmd)) {
                 // In a race the rear-view pass follows the shadow mask.
                 // Its vertices are in a different camera space.
@@ -257,7 +283,7 @@ struct Scene {
                 float q=std::bit_cast<float>(unsigned(v[0].half[1]));
                 // Exclude HUD, distant sky, fades and translucent effects.
                 if (!(q>.009f && q<1.f) || ((v[1].half[1]>>32)&255)!=128) {valid=0;continue;}
-                Vec c=pose.position(int(xy&65535)-32768,int((xy>>32)&65535)-32768,q);
+                Vec c=frame.pose.position(int(xy&65535)-32768,int((xy>>32)&65535)-frame.pose.centerY(),q);
                 if (++valid>=3 && !(zf&(1ull<<47))) {
                     if (actors && characters.size()<32768) characters.push_back({a,b,c});
                     if (hardware) {

@@ -4,6 +4,108 @@
 using namespace cttr;
 using namespace cttr::world;
 
+static void onlineProjection() {
+    // Sky and track alternate between seats. The shadow resolve writes
+    // a separate scissor and must not switch the camera for the next strip.
+    struct Quad { std::uint64_t half[2]; };
+    Quad packet[]={{{0x1000000000008002ull,0xe}},{{0,0x18}},{{0xdf0000027f0000ull,0x40}}};
+    RacePass pass;
+    pass.registers(packet,3);
+    assert(pass.panel==1);
+    packet[2]={{0x1bf00e0027f0000ull,0x41}};
+    pass.registers(packet,3);
+    assert(pass.panel==1);
+    packet[2].half[1]=0x40;
+    pass.registers(packet,2); // truncated
+    assert(pass.panel==1);
+    pass.registers(packet,3);
+    assert(pass.panel==2);
+    packet[2].half[0]=0x1bf0000027f0000ull;
+    pass.registers(packet,3);
+    assert(!pass.panel);
+
+    for (unsigned panel:{1u,2u}) {
+        CameraSelection selected;
+        selected.submit(7,panel,1);
+        selected.submit(8,panel,1);
+        assert(selected.owner==6+panel);
+        selected.submit(20,panel,3);
+        selected.submit(21,panel,3);
+        assert(selected.owner==19+panel);
+        selected.submit(42,0,3);
+        assert(selected.owner==42 && !selected.panel);
+
+        Pose packetCamera{{1,0,0},{0,1,0},{0,0,1},{5,1,4},.36f,.625f};
+        packetCamera.panel=panel;
+        const int y=panel==1?31000:34584;
+        const auto before=packetCamera.position(96,y-packetCamera.centerY(),.1f);
+        Pose projected=packetCamera;
+        projected.fx*=2.f;
+        projected.fy*=2.f;
+        const auto error=projected.position(192,48,.1f)-before;
+        assert(error.dot(error)<1e-8f);
+    }
+}
+
+static void combinedVehicle() {
+    std::vector<unsigned char> ram(0x2000000);
+    auto word=[&](unsigned at,unsigned n){std::memcpy(ram.data()+at,&n,4);};
+    constexpr unsigned roster=0x600000,car=0x650000;
+    word(0x50d8f0,roster);
+    word(roster+0x190,2);
+    for(unsigned i=0;i<2;++i) {
+        const unsigned racer=0x610000+i*0x1000;
+        const unsigned model=car+i*0x1000;
+        const unsigned physics=0x670000+i*0x1000;
+        const unsigned collider=0x690000+i*0x1000;
+        word(roster+16+4*i,racer);
+        word(racer,0x53ad10);
+        word(racer+28,model);
+        word(model,0x53e030);
+        word(model+8,0x53e018);
+        word(model+12,0x53e000);
+        for(unsigned j=0;j<4;j++) word(model+0x124+j*20,0x3f800000);
+        word(model+0x114,physics);
+        word(physics+0x64,model);
+        word(physics+0x68,collider);
+        word(collider,0x58d200);
+        word(collider+72,model);
+    }
+    ActorRegistry registry;
+    Pose frame{};
+    frame.race=true;
+    frame.panel=2;
+    registry.capture(ram.data(),frame);
+    assert(frame.count==2);
+    word(0x610000+28,car+0x1000);
+    registry.capture(ram.data(),frame);
+    assert(frame.count==1 && frame.find(car+0x1000) && !frame.find(car));
+    word(0x610000+28,car);
+    registry.capture(ram.data(),frame);
+    assert(frame.count==2);
+}
+
+static void wheelMotion() {
+    Actor a{};
+    a.wheelCount=5;
+    for(int j=0;j<5;++j) {
+        a.wheel[j]={float(j%2)*2-1,-.4f,float(j/2)*3-2};
+        a.axle[j]={1,0,0};
+    }
+    assert(a.wheelAt({-1.1f,.2f,-2})==0);
+    assert(a.wheelAt({1.2f,-.5f,1})==3);
+    assert(a.wheelAt({0,-.4f,1})==-1);
+    assert(a.wheelAt({1,.4f,1})==-1);
+    assert(a.wheelAt({-1,.4f,4})==4);
+    a.wheelCount=6;
+    a.wheel[5]={1,-.4f,4};
+    a.axle[5]={1,0,0};
+    assert(a.wheelAt({1,-.4f,4})==5);
+    assert(a.wheelAt({-1,.4f,4})==-1);
+    a.wheelCount=0;
+    assert(a.wheelAt({1,-.4f,1})==-1);
+}
+
 static void shadowVolumes() {
     struct Vertex {
         struct { unsigned char R,G,B,A; float Q; } RGBAQ;
@@ -172,6 +274,9 @@ static void parallelCasters() {
 }
 
 int main() {
+    combinedVehicle();
+    wheelMotion();
+    onlineProjection();
     shadowBatches();
     parallelCasters();
     staticCasters();
