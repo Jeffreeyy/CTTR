@@ -77,6 +77,12 @@ HOOKS = {
     # update reads the vertical stick again and subtracts a range delta.
     0x2C6540: (0xC6010034, 'if(c.r[2].w[0]!=1)cttr::input::turretMouse.apply(g_ram,c.r[16].w[0],c.f[20],true);{original}'),
     0x2CBF38: (0x460018C1, 'cttr::input::turretMouse.apply(g_ram,c.r[3].w[0],c.f[0],true,true);{original}'),
+    # Static prop fade bands and the selected single/multiplayer software cutoff.
+    0x24738C: (0xC64C5444, 'c.f[12]=cttr::raceDistance(ld32(c.r[18].w[0]+0x5444));'),
+    0x259970: (0xDFBF0000, 'c.f[0]=cttr::raceDistance(c.f[0]);{original}'),
+    # Pure3D shadow mesh setup, before generating the clipped winding mask.
+    0x3657DC: (0xC620006C, 'c.f[0]=cttr::contactDepth(ld32(c.r[17].w[0]+0x6c),ld32(c.r[17].w[0]));'),
+    0x365D90: (0xC640006C, 'c.f[0]=cttr::contactDepth(ld32(c.r[18].w[0]+0x6c),ld32(c.r[18].w[0]));'),
     0x2D919C: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D919Cu,c.r[18].w[0],c.f[21]);'),
     0x2D91C0: (0x3C013F80, 'c.r[1].sd[0]=cttr::camera(0x2D91C0u,c.r[18].w[0],c.f[21]);'),
     0x2D9AC8: (0x46000346, 'c.f[13]=cttr::cameraAspect(c.f[0]);'),

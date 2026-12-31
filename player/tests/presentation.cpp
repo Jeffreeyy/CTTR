@@ -191,16 +191,21 @@ int main() {
         display::ParkCadence cadence;
         auto start=now, last=now;
         int frames=0;
+        long long simulated=0;
         for (int i=0;i<30000;++i) {
             const int us=i%3==0 ? 16684 : 16683;
             const int n=cadence.plan(hz,start,us);
             assert(n>=4 && n<=6);
             for (int j=1;j<=n;++j) {
                 auto at=cadence.target(j);
+                const auto t=cadence.fraction(j);
+                assert(t>0 && t<=1.f);
+                assert(std::abs(simulated+2.0*us*t-(frames+1)*1e6/hz)<.01);
                 if (frames) assert(std::abs(duration_cast<nanoseconds>(at-last-cadence.interval).count())<10);
                 last=at;
                 ++frames;
             }
+            simulated+=2*us;
             start+=microseconds(2*us);
         }
         assert(frames==1001*hz);

@@ -8,10 +8,9 @@ namespace cttr::online {
 // this client. Changes are local to the graphics processor.
 enum class RaceDraw { common, local, hidden };
 
-// Speed blur stores two 320 x 112 history images, then draws a fan
-// sampling the preceding field. That image is already a full-window
-// render online. Expanding one half again pastes a magnified view over
-// the local camera. Suppress only the history copies and their composite.
+// Speed blur pastes a previous 320x224 image (two 320x112 views in
+// split screen) over the high-resolution scene. Omit only this feedback
+// chain. The glow and shadow passes use different buffers and primitives.
 template<class Context,class Primitive>
 bool speedBlur(const Context& ctx,const Primitive& prim) {
     if (!prim.TME || prim.FST) return false;
@@ -19,10 +18,11 @@ bool speedBlur(const Context& ctx,const Primitive& prim) {
     if (clip.x) return false;
     if (prim.PRIM==4 && ctx.FRAME.FBW==5 && ctx.FRAME.FBP==0x15e &&
         ctx.TEX0.TBP0==0x8c0 && !ctx.XYOFFSET.OFX && !ctx.XYOFFSET.OFY)
-        return clip.z==321 && (clip.y==0 || clip.y==112) && clip.w==clip.y+113;
+        return clip.z==321 && ((clip.y==0 && clip.w==225) ||
+               ((clip.y==0 || clip.y==112) && clip.w==clip.y+113));
     return prim.PRIM==5 && prim.ABE && ctx.FRAME.FBW==10 && ctx.FRAME.FBP==0x46 &&
-           ctx.TEX0.TBP0==0x2bc0 && clip.z==641 && (clip.y==0 || clip.y==224) &&
-           clip.w==clip.y+225;
+           ctx.TEX0.TBP0==0x2bc0 && clip.z==641 && ((clip.y==0 && clip.w==449) ||
+           ((clip.y==0 || clip.y==224) && clip.w==clip.y+225));
 }
 
 // Online sessions use a fixed lens in the simulation. Match the sign,
@@ -227,6 +227,8 @@ RaceDraw raceHud(Vertex* vertices,unsigned count,int left,int top,int seat,int t
             std::abs(int(a.Y)-top-224*16)<4*16 && std::abs(int(b.Y)-top-224*16)<4*16) {
             if (count==6) return RaceDraw::hidden;
             for (int i=1;i<6;++i) vertices[i].XYZ=a;
+            // The first curved panel can share the split-screen divider.
+            if (raceMatte(vertices+6,count-6,left,top)) return RaceDraw::local;
         }
         return RaceDraw::common;
     }

@@ -2618,7 +2618,8 @@ void GSState::FlushPrim()
 		RaceDraw raceDraw = RaceDraw::common;
 		const bool onlineRace = cttr::online::game &&
 			cttr::input::current.load(std::memory_order_relaxed) == cttr::input::Mode::splitRace;
-		if (onlineRace && cttr::online::speedBlur(*m_context, *PRIM))
+		if (cttr::input::driving(cttr::input::current.load(std::memory_order_relaxed)) &&
+			cttr::online::speedBlur(*m_context, *PRIM))
 			raceDraw = RaceDraw::hidden;
 		else if (onlineRace && m_context->FRAME.FBW == 10)
 		{
@@ -2693,7 +2694,8 @@ void GSState::FlushPrim()
 					cttr::movie::layoutTile(vtx_buff.buff, vtx_buff.tail, left, top, output.expansion()) : 0;
 				if (lines)
 					cttr::movie::submitted = lines;
-				else
+				else if (!(texture.TW == 3 && texture.TH == 3 &&
+					cttr::raceMatte(vtx_buff.buff, vtx_buff.tail, left, top)))
 					cttr::layout(vtx_buff.buff, vtx_buff.tail, left, top, height, button >= 0);
 			}
 		}

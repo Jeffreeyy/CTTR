@@ -171,8 +171,9 @@ struct Race {
     unsigned activeCount() const { return count-std::popcount(departed.load()); }
     // The final sample is ordered with the inputs and keyed by match ID.
     // It has no pose, a reserved check and a tagged payload. The host
-    // publishes one place per occupied seat. Guests echo that exact result
-    // before the host releases the room. LAN repeats these like any sample.
+    // publishes the full Race field or the participating seats for other
+    // modes. Guests echo the exact result before the host releases
+    // the room. LAN repeats these like any sample.
     static constexpr unsigned finishTag=0x46534c54;
     // An ordered host marker pauses the input clock during native cup
     // results and loading. It replaces a sample with no scheduled check.
@@ -210,6 +211,16 @@ struct Race {
             if (i>=size ? rank!=0 : (!rank && !(absent&(1u<<i))) || rank>capacity) return false;
         }
         return true;
+    }
+    // Race uses the spare four-bit slots in the existing result packet.
+    // Accept compact results from an older host. Never treat missing
+    // drivers as part of the controller stream or acknowledgement mask.
+    std::atomic<unsigned> cpuDrivers{}; // local grid, driver index + 1
+    bool fullField(unsigned ranks) const {
+        return mode==Mode::race && validPlaces(ranks,capacity);
+    }
+    bool validFinish(unsigned ranks) const {
+        return validPlaces(ranks,count,departed.load()) || fullField(ranks);
     }
     void publishFinish(unsigned ranks) {
         standings.store(ranks);
@@ -342,7 +353,7 @@ struct Race {
         if (!source && !poses[n%Stream::size].parse(packet.substr(packetSize))) return false;
         if (item.check==finishTag && (item.pad>>32)==(finishPrefix>>32) && packet.size()==packetSize) {
             unsigned ranks=unsigned(item.pad);
-            if (!validPlaces(ranks,count,departed.load())) return false;
+            if (!validFinish(ranks)) return false;
             if (!source) {
                 if (standings.load()) return false;
                 standings.store(ranks);

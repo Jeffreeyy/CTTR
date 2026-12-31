@@ -30,6 +30,8 @@ Only the host can choose **Race**, **Grand Prix**, **Battle Arena** or **Stunt A
 
 The lobby, match and standings share one window. Only the host can cancel loading or end a match for the room. If a guest leaves, everyone else can keep playing. Gunner mouse aim works online, including vertical movement for ground targets.
 
+In **Race**, the flyover runs automatically. The results show the whole field, including computer drivers and guests whose cars the computer took over. Choose **Return to lobby** when you're done. See the [race rendering and results report](docs/RACE-RENDERING.md) for the widescreen, boost, visibility and motion changes.
+
 ## Build a release
 
 In GitHub, open **Actions → Build Windows release → Run workflow**. Choose the latest published release or the selected branch or tag. Download the ZIP from the run's **Artifacts**. The workflow never publishes a release.

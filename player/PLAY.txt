@@ -33,6 +33,10 @@ Only the host can choose Cancel loading. During setup or play, the host
 can press Esc or controller Start and choose Resume or End match.
 Confirm for everyone returns the group to the lobby. If a guest leaves,
 the remaining players can keep playing.
+Online and LAN flyovers run automatically. Race shows all eight places
+after the last connected player finishes. CPU marks computer drivers and
+AI marks guest cars taken over by the computer. Choose Return to lobby
+or press Back when you're done reading the results.
 CTTR.exe includes a default server. For a custom server, set
 CTTR_LOBBY_URL on every PC before launching.
 

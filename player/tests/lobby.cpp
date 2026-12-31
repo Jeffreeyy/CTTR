@@ -403,7 +403,7 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
             options+=L" --press "+std::to_wstring(f+160)+L":r1:16";
         }
         options+=L" --press "+std::to_wstring(8660+i*10)+(i%2?L":left:18":L":right:20");
-        if (finish && mode==Mode::grandPrix) {
+        if (finish && (mode==Mode::grandPrix || (mode==Mode::race && dropGuest))) {
             // Keep driving after the first circuit. Periodic steering,
             // weapon and clash inputs help recover from missed ramps.
             for (unsigned f=12500+i*107;f<lastFrame;f+=907) {
@@ -524,7 +524,11 @@ static void playMatch(Client* clients,const std::string& code,char** args,const 
     assert((finish || high+2>=lastFrame) && checks>10 && distinct && (count==1 || steering));
     if (finish) {
         const auto places=a.standings.load();
-        assert(a.confirmed() && Race::validPlaces(places,a.count,a.departed.load()));
+        assert(a.confirmed() && a.validFinish(places));
+        if (mode==Mode::race) {
+            assert(a.fullField(places));
+            std::printf("Race order %08x, CPU drivers %08x\n",places,a.cpuDrivers.load());
+        }
         if (mode==Mode::grandPrix) {
             assert(breaks==3);
             checkCup(a);
@@ -714,6 +718,12 @@ int main(int argc,char** argv) {
         match->stream(2).push({6,2});
         assert(match->gather(1,pads) && pads[0]==4 && pads[1]==0x8080808000000000ull && pads[2]==6);
         assert(Race::validPlaces(0x201,3,match->departed) && !Race::validPlaces(0x21,3,match->departed));
+        assert(match->validFinish(0x201) && !match->fullField(0x201));
+        assert(match->fullField(0x76543211) && match->validFinish(0x76543211));
+        assert(!match->validFinish(0x96543211) && !match->validFinish(0x76540211));
+        match->mode=Mode::grandPrix;
+        assert(!match->validFinish(0x76543211));
+        match->mode=Mode::race;
         match->publishFinish(0x201);
         assert(!match->confirmed());
         match->acknowledgements=4;

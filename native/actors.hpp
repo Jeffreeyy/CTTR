@@ -18,7 +18,7 @@ struct ActorRegistry {
         // wheels and shadow. Both members of a team reference that car.
         auto valid=[](unsigned p){return p>=0x600000 && p<=0x1fff000 && !(p&3);};
         unsigned active[8]{},count=0;
-        if(out.race && out.panel) {
+        if(out.race) {
             const auto roster=word(0x50d8f0);
             const auto n=valid(roster)?word(roster+0x190):0;
             if(n && n<=8) for(unsigned i=0;i<n;++i) {

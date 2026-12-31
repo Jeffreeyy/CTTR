@@ -22,6 +22,24 @@ inline float lensExpansion(const View& v) {
     return online::game ? online::raceAspect*.75f : v.expansion();
 }
 
+// Read the US engine's distances at the point of use. Keep the saved
+// manager state, mirror far plane, projection and depth precision intact.
+inline unsigned raceDistance(unsigned bits) {
+    const auto distance=std::bit_cast<float>(bits);
+    if (!input::driving(input::current.load(std::memory_order_relaxed)) ||
+        !(distance>=25 && distance<1600)) return bits;
+    return std::bit_cast<unsigned>(1600.f);
+}
+
+// The stock vehicle contact mesh extrudes ten units along the light,
+// reaching the track below a jump and stretching across banks. Shorten
+// the extrusion before clipping so both caps and all sides stay closed.
+inline unsigned contactDepth(unsigned bits,unsigned mesh) {
+    if (mesh!=0x57d270 || bits!=std::bit_cast<unsigned>(10.f) ||
+        !input::driving(input::current.load(std::memory_order_relaxed))) return bits;
+    return std::bit_cast<unsigned>(1.5f);
+}
+
 // The front end sets its lens directly, bypassing the world camera.
 // Adjust only the device arguments, leaving the animated lens untouched.
 inline void frontLens(const unsigned char* ram, unsigned farPlane, unsigned& fov, unsigned& aspect) {

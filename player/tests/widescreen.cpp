@@ -65,10 +65,14 @@ void onlineView() {
         } ctx{{{0,base,641,base+225}},{left,top},{0x46,10},{0x2bc0}};
         struct { unsigned PRIM; bool TME,FST,ABE; } prim{5,true,false,true};
         assert(online::speedBlur(ctx,prim));
+        ctx.scissor.in={0,0,641,449};
+        assert(online::speedBlur(ctx,prim));
         ctx.TEX0.TBP0=0x2e40; // shadow resolve
         assert(!online::speedBlur(ctx,prim));
         ctx={{{0,base/2,321,base/2+113}},{0,0},{0x15e,5},{0x8c0}};
         prim={4,true,false,false};
+        assert(online::speedBlur(ctx,prim));
+        ctx.scissor.in={0,0,321,225};
         assert(online::speedBlur(ctx,prim));
         ctx.FRAME.FBP=0x174; // separate glow chain
         assert(!online::speedBlur(ctx,prim));
@@ -111,6 +115,26 @@ void onlineView() {
         };
         auto divider=quad(0,222,640,226);
         assert(hud(divider,3)==RaceDraw::hidden);
+        std::array<Vertex,54> panels{};
+        std::copy(divider.begin(),divider.end(),panels.begin());
+        for (int i=0;i<8;i++) {
+            auto section=quad(-20+i*85,337,65+i*85,480);
+            std::copy(section.begin(),section.end(),panels.begin()+6+i*6);
+        }
+        const auto mode=input::current.load();
+        input::current=input::Mode::splitRace;
+        assert(hud(panels,3)==RaceDraw::local && panels[6].XYZ.X==left-20*16);
+        input::current=input::Mode::race;
+        assert(raceMatte(panels.data()+6,48,left,top));
+        const auto ten=std::bit_cast<unsigned>(10.f);
+        assert(std::bit_cast<float>(contactDepth(ten,0x57d270))==1.5f);
+        assert(contactDepth(ten,0)==ten);
+        const auto distance=std::bit_cast<unsigned>(250.f);
+        assert(std::bit_cast<float>(raceDistance(distance))==1600.f);
+        input::current=input::Mode::foot;
+        assert(!raceMatte(panels.data()+6,48,left,top));
+        assert(contactDepth(ten,0x57d270)==ten && raceDistance(distance)==distance);
+        input::current=mode;
         auto preview=quad(0,340,640,448);
         std::array<Vertex,12> mixed{};
         std::copy(divider.begin(),divider.end(),mixed.begin());

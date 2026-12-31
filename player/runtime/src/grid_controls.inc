@@ -155,8 +155,22 @@ struct GridControls {
     // Only the host commits places, including ties for a shared finish.
     unsigned ranks=0, completeTicks=0;
     std::array<unsigned,online::capacity> lapMask{};
-    unsigned cupClock=0;
+    unsigned cupClock=0, lastOrder=0;
     bool unloaded=false;
+    void rememberDrivers(online::Race& game) const {
+        unsigned drivers=0;
+        const auto ro=read(0x50d8f0);
+        for (unsigned i=count;i<fieldSize;++i) {
+            const auto racer=read(ro+0x10+i*4);
+            if (index(racer)!=i) continue;
+            const auto name=read(racer+0xfc);
+            if (name<0x600000 || name>0x1ffffe0) continue;
+            for (unsigned j=0;j<std::size(online::characters);++j)
+                if (!std::strncmp(reinterpret_cast<const char*>(g_ram+name),online::characters[j],32))
+                    drivers|=(j+1)<<(4*i);
+        }
+        game.cpuDrivers.store(drivers);
+    }
     bool checkFinish(online::Race& game) {
         if (game.mode==online::Mode::stunt || game.mode==online::Mode::battle) {
             if (!ranks) ranks=online::arenaPlaces(game.mode,count,[this](unsigned p){return read(p);});
@@ -168,9 +182,12 @@ struct GridControls {
             return false;
         }
         const auto ro=read(0x50d8f0);
+        // Freeze each actual crossing. Once the last human finishes,
+        // score the remaining AI at its live position, including takeovers.
         unsigned done=0;
-        for (unsigned i=0;i<count;++i) {
-            if (!game.active(i)) continue;
+        const bool race=game.mode==online::Mode::race;
+        for (unsigned i=0;i<(race?fieldSize:count);++i) {
+            if (!race && !game.active(i)) continue;
             if (!online::Race::place(ranks,i)) {
                 const auto r=read(ro+0x10+i*4);
                 const auto stats=read(r+0x2c);
@@ -181,11 +198,14 @@ struct GridControls {
                 const auto place=progress&255u;
                 const auto completed=(progress>>8)&255;
                 if (game.mode==online::Mode::grandPrix && completed<32) lapMask[i]|=1u<<completed;
-                if (!laps || completed<laps || !place || place>online::capacity) continue;
+                if (!laps || !place || place>online::capacity) continue;
+                // Keep the last valid place through respawns and teardown.
+                lastOrder=(lastOrder & ~(15u<<(4*i))) | (place<<(4*i));
+                if (completed<laps) continue;
                 ranks|=place<<(4*i);
                 std::fprintf(stderr,"[finish] seat %u place %u at tick %u\n",i+1,place,tick);
             }
-            ++done;
+            if (game.active(i)) ++done;
         }
         online::setup.finished=done;
         if (game.mode==online::Mode::grandPrix) {
@@ -193,8 +213,13 @@ struct GridControls {
             return false;
         }
         // Leave the final driver time to see their finish animation.
-        if (game.host && done==game.activeCount() && ++completeTicks==60) {
-            game.publishFinish(ranks);
+        if (game.host && done==game.activeCount() && ++completeTicks>=60) {
+            // If a non-participant never supplied valid race stats, fall
+            // back to the original compact result after a short grace.
+            const bool full=game.fullField(lastOrder);
+            if (!full && completeTicks<120) return false;
+            const auto seats=0xffffffffu >> (4*(online::capacity-count));
+            game.publishFinish(full ? lastOrder : ranks & seats);
             return finishRace(game);
         }
         return false;
@@ -473,6 +498,7 @@ void gridTick(unsigned list,unsigned caller) {
     // Different views can take different numbers of updates to load.
     // Wait for a complete native grid before advancing the race clock.
     if (!grid.tick && !grid.check()) return;
+    if (!grid.tick && game.mode==online::Mode::race) grid.rememberDrivers(game);
     if (grid.checkFinish(game)) return;
     const auto n=game.local.count.load();
     auto& pose=game.poses[n%online::Stream::size];

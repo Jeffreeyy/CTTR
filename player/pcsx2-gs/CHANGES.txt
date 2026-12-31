@@ -88,6 +88,10 @@ CTTR changes
   (GPL-3.0-or-later) and are applied in runtime/src/gs/pcsx2/profile.cpp. CTTR omits the multi-game
   database and the original import scripts.
 
+CTTR race rendering
+  GSState.cpp keeps curved flyover borders on the full canvas and skips the low-resolution
+  speed blur copy and overlay for both single and split race views.
+
 CTTR input prompts
   GSState.cpp widens identified binding quads for alternate inputs.
   Race-start button sprites stay with the centered status text in widescreen.

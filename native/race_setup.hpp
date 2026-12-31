@@ -50,6 +50,10 @@ struct RaceSetup {
     // Everyone advances through the same native screens. Only the host
     // supplies the settings, independent of the local choice of camera.
     const char16_t* observe(unsigned widget,unsigned id,std::u16string_view text) {
+        // A synchronized match consumes pad samples at the grid. The
+        // earlier native skip action would advance only one machine.
+        if (text==u"\xb9 Start Now" || text==u"\xb9 START NOW" ||
+            text==u"Start Now" || text==u"START NOW") return u" ";
         if (committed && (text==u"CONTINUE" || text==u"Continue" ||
                           text.ends_with(u" CONTINUE") || text.ends_with(u" Continue"))) {
             if (!game) return nullptr;

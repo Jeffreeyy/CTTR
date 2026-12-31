@@ -47,6 +47,9 @@ static cttr::OrbitArc orbitArc;
 static bool hasReplay=false,useEarlier=false;
 struct Command { int path; unsigned start, count; bool local=true; };
 struct Frame {
+    // Grow on demand. A populated two-camera track can exceed the old
+    // 16 MiB list and force a mid-picture flush, losing motion history.
+    static constexpr unsigned maxQuads=4*1024*1024, maxCommands=256*1024;
     std::vector<Quad> data;
     std::vector<Command> commands;
     void clear() { data.clear(); commands.clear(); }
@@ -103,6 +106,7 @@ struct Vertex {
     unsigned offset;
     // Keep ownership across both pictures. Shared wheel and weapon
     // materials alone do not identify which vehicle submitted a strip.
+    static constexpr unsigned road=~0u; // not a guest vehicle address
     unsigned kart;
     unsigned z, slot;
     int next;
@@ -127,7 +131,9 @@ static unsigned collect(const Frame& frame, std::vector<Vertex>& out) {
     karts.clear();
     const bool racing=frame.pose.race && !frame.pose.merging;
     out.clear();
+    cttr::render::RaceSurface surface;
     for (const auto& c : frame.commands) {
+        if (racing && c.path==2) surface.registers(frame.data.data()+c.start,c.count);
         if (!c.local) continue;
         // Only the clash close-up submits more vehicle parts after the
         // mask. A normal race switches cameras for the rear-view pass.
@@ -145,7 +151,8 @@ static unsigned collect(const Frame& frame, std::vector<Vertex>& out) {
         // The game submits both the marker and its glyphs as camera-
         // facing quads. Their Q is also used to group name and shadow.
         // Leave this uniform-depth pass together at native cadence.
-        if (racing && frame.pose.panel && cttr::render::billboard(packet,n)) continue;
+        const bool road=racing && surface.tireMark(packet,n);
+        if (racing && !road && cttr::render::billboard(packet,n)) continue;
         const auto first=out.size();
         for (unsigned j=0; j<n; j++) {
             const unsigned at = c.start+1+j*3;
@@ -159,11 +166,11 @@ static unsigned collect(const Frame& frame, std::vector<Vertex>& out) {
             const float x=float(p[2].half[0]&65535)-32768.f;
             const float y=float((p[2].half[0]>>32)&65535)-frame.pose.centerY();
             const unsigned z=unsigned(p[2].half[1]>>4)&0xffffff;
-            out.push_back({x,y,q,u,v,at,{0},z,(n<<16)|j,-1});
+            out.push_back({x,y,q,u,v,at,road?Vertex::road:0u,z,(n<<16)|j,-1});
         }
         // Race lists interleave the road, karts and more scenery. Group
         // only the decoded vertices, never change GS submission order.
-        if (racing && out.size()==first+n) {
+        if (racing && !road && out.size()==first+n) {
             if (const auto* actor=packetKart(frame.pose,out,first)) {
                 for (size_t k=first;k<out.size();++k) out[k].kart=actor->id;
                 karts.insert(karts.end(),out.begin()+first,out.end());
@@ -311,7 +318,7 @@ static bool sampleVertex(Frame& sample,const Vertex& b,float ax,float ay,float r
 // from the same projection as the receiver and preserve winding and ADC.
 struct VolumePath { Vertex v; float x,y,r; };
 static std::vector<VolumePath> volumes;
-// Online contact shadows follow the moving vehicle. Match whole winding
+// Vehicle contact shadows follow the moving vehicle. Match whole winding
 // packets to the same kart in the previous local view. Clipping can
 // change their topology, in which case retain the native mask intact.
 static void raceVolumes() {
@@ -427,9 +434,10 @@ static void movingAttachments(unsigned oldEnd,unsigned newEnd,float t) {
     static cttr::render::StripIndex nearby;
     nearby.clear();
     visitStrips(before,0,oldEnd,.04f,[](unsigned i,unsigned n){
-        nearby.add(i,n,before[i].x,before[i].y);
+        if (before[i].kart!=Vertex::road) nearby.add(i,n,before[i].x,before[i].y);
     });
     visitStrips(after,0,newEnd,.04f,[&](unsigned i,unsigned n){
+        if (after[i].kart==Vertex::road) return;
         const int match=nearby.match(before,after,i,n);
         if(match<0) return;
         for(unsigned k=0;k<n;++k) {
@@ -464,7 +472,7 @@ static void captureMaterials(const std::vector<int>& owners,unsigned oldBegin,un
         // flashes change the lighting on a whole strip, not its motion.
         // Keep verified geometric correspondences even when the colour
         // or alpha transition below cannot be interpolated.
-        if (current.pose.panel && after[i].kart && n>=6) {
+        if (current.pose.race && after[i].kart && n>=6) {
             bool same=true;
             for(unsigned k=0;k<n;++k) {
                 const auto& a=before[match+k];
@@ -601,12 +609,12 @@ static void drawSeries(const Frame& next,bool second,u32 field) {
     for (int i=second?split+1:1;i<=last;++i) {
         const auto begin=Clock::now();
         auto& frame=(i&1)?middle:other;
-        if (i+1<series) {
+        if (i<series && cadence.fraction(i+1)<1.f) {
             auto& out=(i&1)?other:middle;
-            motion.start([&out,&next,t=float(i+1)/series,reuse=i>1]{makeSample(out,next,t,reuse);});
+            motion.start([&out,&next,t=cadence.fraction(i+1),reuse=i>1]{makeSample(out,next,t,reuse);});
         }
         due=cadence.target(i);
-        (i==series ? next : frame).draw(true);
+        (cadence.fraction(i)>=1.f ? next : frame).draw(true);
         if (i<last) {
             GSvsync(field,true);
             cttr::render::pipeline.finish();
@@ -674,7 +682,7 @@ static const cttr::Actor* packetKart(const cttr::Pose& pose,const std::vector<Ve
         // Combined cars have a wider track and their hanging wheels
         // can extend below the solo car bound while airborne. During
         // assembly the physics wheel list can still be empty.
-        const bool large=pose.panel && (!actor.wheelCount || actor.wheelCount==cttr::Actor::maxWheels);
+        const bool large=!actor.wheelCount || actor.wheelCount==cttr::Actor::maxWheels;
         float score=0;
         for(unsigned j=0;j<n;++j) {
             const auto& v=vertices[first+j];
@@ -727,7 +735,7 @@ static bool interpolate() {
         useEarlier=hasReplay && series>=3;
         thirds=false;
         sceneryCount=unsigned(after.size());
-        sampleOrbit(middle,current,series ? 1.f/series : .5f);
+        sampleOrbit(middle,current,series ? cadence.fraction(1) : .5f);
         changed+=sceneryCount;
         ++orbitPairs;
         ++pairs;
@@ -805,7 +813,7 @@ static bool interpolate() {
     sceneryCount=newBegin;
     const bool full=direct && unlocked && cttr::display::interpolationLimit()==cttr::display::Interpolation::full;
     thirds=!series && full && budget.useThirds(hz);
-    const float t=series ? 1.f/series : thirds ? 1.f/3 : .5f;
+    const float t=series ? cadence.fraction(1) : thirds ? 1.f/3 : .5f;
     blendPose(middle,current.pose,t);
     if (foot && !rigid) return false;
     unsigned sceneryMoved=0;
@@ -877,7 +885,7 @@ static bool interpolate() {
                     if (!prior->kart || travel.dot(travel)>64 || actor->forward.dot(prior->forward)<.5f)
                         prior=nullptr;
                 }
-                if (prior && !clash && now.panel && actor->wheelCount==prior->wheelCount) {
+                if (prior && !clash && actor->wheelCount==prior->wheelCount) {
                     wheel=actor->wheelAt(actor->relative(now.position(b.x,b.y,b.q)));
                     for(size_t j=i+1;wheel>=0 && j<packetEnd;++j) {
                         const auto& p=after[j];
@@ -953,14 +961,14 @@ static bool interpolate() {
         sampleVertex(middle,b,ax,ay,r,t);
     }
     motion.wait();
-    if(kartTransforms && current.pose.panel && !clash) movingAttachments(oldBegin,newBegin,t);
+    if(kartTransforms && !clash) movingAttachments(oldBegin,newBegin,t);
     moved+=sceneryMoved;
     if (moved<10) return false;
     volumes.clear();
     // Race masks travel with the cars. The scenery transform makes
     // their shadows jump away from the wheels on alternate pictures.
     if (rigid && !race) captureVolumes(camera);
-    if (kartTransforms && !clash && current.pose.panel) raceVolumes();
+    if (kartTransforms && !clash) raceVolumes();
     shadeVolumes(middle,t,current);
     shadeMaterials(middle,t);
     changed+=moved;
@@ -1036,7 +1044,7 @@ void transfer(int path, const std::uint8_t* data, std::uint32_t count) {
     using namespace geometry;
     if (bufferFrames() && !bypass) {
         const unsigned start=unsigned(current.data.size());
-        if (count<=1048576-start && current.commands.size()<65536) {
+        if (count<=Frame::maxQuads-start && current.commands.size()<Frame::maxCommands) {
             current.commands.push_back({path,start,count});
             current.data.resize(start+count);
             std::memcpy(current.data.data()+start,data,size_t(count)*16);
@@ -1048,7 +1056,7 @@ void transfer(int path, const std::uint8_t* data, std::uint32_t count) {
 }
 void end_packet(int path) {
     if (geometry::bufferFrames() && !geometry::bypass) {
-        if (geometry::current.commands.size()<65536) {
+        if (geometry::current.commands.size()<geometry::Frame::maxCommands) {
             geometry::current.commands.push_back({path,0,0});
             return;
         }

@@ -188,6 +188,20 @@ static void multiplayerBoard(std::vector<std::uint8_t>& ram) {
         auto pair=menu.game_page(v);
         assert(pair.text[0]=="1ST  PLAYER01" && pair.text[1]=="8TH  PLAYER00" && pair.seat==-1);
         assert(menu.back() && menu.on_lobby() && !menu.showing_results());
+        race.standings=0x65432178;
+        race.cpuDrivers=0x56743800;
+        race.drop(1);
+        menu.show_results(race);
+        const auto solo=menu.game_page(v);
+        assert(solo.standings && solo.seat==7 && solo.roster[0]=="1ST  CPU Von Clutch");
+        assert(solo.roster[6]=="7TH  AI - PLAYER01" && solo.roster[7]=="8TH  PLAYER00");
+        assert(menu.game_page(v).standings && menu.back() && !menu.showing_results());
+        race.standings=0x87654321;
+        menu.show_results(race);
+        const auto winner=menu.game_page(v);
+        assert(winner.standings && winner.seat==0 && winner.text[4]=="PLAYER00 - YOU PLACED 1ST");
+        assert(winner.roster[1]=="2ND  AI - PLAYER01" && winner.roster[7]=="8TH  CPU Coco");
+        assert(menu.choose()==C::none && menu.on_lobby() && !menu.showing_results());
         race.standings=0;
         menu.show_results(race);
         assert(menu.game_page(v).text[4]=="READY UP");
@@ -271,6 +285,8 @@ static void raceSetup(std::vector<std::uint8_t>& ram) {
     setup.apply(pads,false);
     assert(pads[0].buttons==cancel);
 
+    assert(std::u16string_view(setup.observe(0,0,u"\xb9 Start Now"))==u" ");
+    assert(!setup.observe(0,0,u"Start"));
     setup.observe(0xeb1b20,0xbabfdd3d,u"PRESS \xb9 TO JOIN");
     assert(game->stage==Race::loading);
     setup.apply(pads,false);

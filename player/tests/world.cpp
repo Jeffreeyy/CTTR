@@ -74,15 +74,17 @@ static void combinedVehicle() {
     ActorRegistry registry;
     Pose frame{};
     frame.race=true;
-    frame.panel=2;
-    registry.capture(ram.data(),frame);
-    assert(frame.count==2);
-    word(0x610000+28,car+0x1000);
-    registry.capture(ram.data(),frame);
-    assert(frame.count==1 && frame.find(car+0x1000) && !frame.find(car));
-    word(0x610000+28,car);
-    registry.capture(ram.data(),frame);
-    assert(frame.count==2);
+    for (unsigned panel : {0u,1u,2u}) {
+        frame.panel=panel;
+        registry.capture(ram.data(),frame);
+        assert(frame.count==2);
+        word(0x610000+28,car+0x1000);
+        registry.capture(ram.data(),frame);
+        assert(frame.count==1 && frame.find(car+0x1000) && !frame.find(car));
+        word(0x610000+28,car);
+        registry.capture(ram.data(),frame);
+        assert(frame.count==2);
+    }
 }
 
 static void wheelMotion() {

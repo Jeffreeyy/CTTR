@@ -3,6 +3,29 @@
 #include <vector>
 
 namespace cttr::render {
+// Skid ribbons start within the chassis bounds, then grow rearwards.
+// Keep them on the road from the first short strip to the last. Track
+// TEX0_1 only in validated packed A+D writes, never in texture data.
+struct RaceSurface {
+    bool small=false;
+    template<class Quad>
+    void registers(const Quad* p,unsigned count) {
+        if (count<2 || p->half[1]!=0xe || p->half[0]>>60!=1 ||
+            (p->half[0]&0x7fff)!=count-1 || ((p->half[0]>>58)&3)) return;
+        for (unsigned i=1;i<count;++i)
+            if (p[i].half[1]==6) small=((p[i].half[0]>>26)&255)==0x44;
+    }
+    template<class Quad>
+    bool tireMark(const Quad* p,unsigned n) const {
+        if (!small || n<4) return false;
+        for (unsigned i=0;i<n;++i) {
+            const auto& color=p[2+3*i];
+            if ((color.half[0]&0xff000000ffull) || (color.half[1]&255)) return false;
+        }
+        return true;
+    }
+};
+
 template<class Quad>
 inline bool billboard(const Quad* packet,unsigned n) {
     if (n!=4 && (!n || n%6)) return false;

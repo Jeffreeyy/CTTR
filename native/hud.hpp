@@ -164,6 +164,24 @@ struct HudScale {
     }
 };
 
+// The two curved fly-over mattes slide in from opposite edges. Each is
+// one wide mesh of six or eight quads on the HUD plane, with ~20 pixels
+// of horizontal overscan. Leave the entire mesh on the full canvas.
+template<class Vertex>
+inline bool raceMatte(const Vertex* vertices,unsigned count,int left,int top) {
+    if ((count!=36 && count!=48) || !input::driving(input::current.load(std::memory_order_relaxed)))
+        return false;
+    int x0=65535,x1=0,y0=65535,y1=0;
+    for (unsigned i=0;i<count;++i) {
+        const auto& v=vertices[i];
+        if (v.XYZ.Z!=0x2edb03 || v.RGBAQ.Q!=2.f) return false;
+        const int x=int(v.XYZ.X)-left, y=int(v.XYZ.Y)-top;
+        x0=std::min(x0,x); x1=std::max(x1,x);
+        y0=std::min(y0,y); y1=std::max(y1,y);
+    }
+    return x0<=-16*16 && x1>=656*16 && (y1<=120*16 || y0>=328*16);
+}
+
 // The glass is drawn directly into the scene, once with the world
 // XYOFFSET and once with zero offset for the shadow composite. Match
 // both scissors and use the same top-center anchor as the bezel.

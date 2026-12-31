@@ -34,6 +34,13 @@ struct ParkCadence {
     Clock::time_point next{},first{};
     Clock::duration interval{};
     int carry=0, count=0;
+    int startPhase=0, span=0;
+    // At 144 Hz a picture has about 4.8 slots. Round only the draw
+    // count. Sampling at i/count alternates 1/4 and 1/5 of a game
+    // step even on a perfectly paced display.
+    float fraction(int i) const {
+        return span ? (i*1000000-startPhase)/float(span) : float(i)/count;
+    }
     static bool supported(int hz) {return hz>=120 && hz<=150;}
     int plan(int hz,Clock::time_point now,int fieldUs,int limit=6) {
         using namespace std::chrono;
@@ -41,7 +48,9 @@ struct ParkCadence {
         const auto period=microseconds(2*fieldUs);
         if (next==Clock::time_point{} || next>now+period || now>next+period) next=now;
         const auto late=now-next;
-        const int slots=carry+hz*2*fieldUs;
+        startPhase=carry;
+        span=hz*2*fieldUs;
+        const int slots=carry+span;
         interval=duration_cast<Clock::duration>(seconds(1))/hz;
         // Leave half a slot for filling the next packet and matching.
         // Carry the fractional monitor interval across both fields.
@@ -55,7 +64,9 @@ struct ParkCadence {
         if (late>interval*3/2) --count;
         if (late>interval*3) --count;
         if (count<3 || count>6 || late>interval*4) { *this={}; return 0; }
+        if (count!=slots/1000000) span=0;
         if (count>limit) {
+            span=0;
             count=limit;
             // Spread a reduced series across the whole picture. Do not
             // rush the first few samples and then hold the endpoint.

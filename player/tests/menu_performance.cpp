@@ -63,6 +63,18 @@ static int reference(const Vertices &a, const Vertices &b, const std::vector<Str
 static void materials() {
     struct Quad { unsigned long long half[2]; } sprites[37]{};
     for(unsigned k=0;k<12;++k) sprites[1+3*k].half[1]=0x3d000000;
+    cttr::render::RaceSurface surface;
+    assert(!surface.tireMark(sprites,4));
+    sprites[0].half[0]=0x1000000000008001ull;
+    sprites[0].half[1]=0xe;
+    sprites[1].half[0]=0x44ull<<26;
+    sprites[1].half[1]=6;
+    surface.registers(sprites,2);
+    assert(surface.tireMark(sprites,4));
+    sprites[5].half[1]=0x100000001ull;
+    assert(!surface.tireMark(sprites,4));
+    sprites[5].half[1]=0;
+    sprites[1].half[1]=0x3d000000;
     using cttr::render::billboard;
     assert(billboard(sprites,4) && billboard(sprites,12));
     assert(!billboard(sprites,0) && !billboard(sprites,5));

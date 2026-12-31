@@ -154,11 +154,24 @@ void Menu::enter(Page next) {
 void Menu::show_results(const cttr::online::Race& race) {
     clear_results();
     const auto ranks=race.standings.load();
-    if (!cttr::online::Race::validPlaces(ranks,race.count,race.departed.load()) || race.seat>=race.count) return;
-    for (unsigned place=1;place<=cttr::online::capacity;++place) {
-        for (unsigned i=0;i<race.count;++i) {
-            if (race.active(i) && cttr::online::Race::place(ranks,i)==place)
-                results_.rows[results_.count++]={place,race.racers[i].name,i==race.seat};
+    using namespace cttr::online;
+    if (!race.validFinish(ranks) || race.seat>=race.count) return;
+    const bool full=race.fullField(ranks);
+    const auto driversBySeat=race.cpuDrivers.load();
+    for (unsigned place=1;place<=capacity;++place) {
+        for (unsigned i=0;i<(full?capacity:race.count);++i) {
+            if ((!full && !race.active(i)) || Race::place(ranks,i)!=place) continue;
+            std::string name;
+            if (i<race.count) {
+                if (!race.active(i)) name="AI - ";
+                name+=race.racers[i].name;
+            } else {
+                const auto id=Race::place(driversBySeat,i);
+                name="CPU ";
+                if (id && id<=std::size(drivers)) name+=drivers[id-1];
+                else name+=std::to_string(i+1);
+            }
+            results_.rows[results_.count++]={place,name,i==race.seat};
         }
     }
     if (!is_open()) return;
