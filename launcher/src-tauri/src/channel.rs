@@ -374,25 +374,56 @@ mod tests {
         }
         let (feed, source) = scan(local)?;
         let dir = tempfile::tempdir()?;
+        if let Some(previous) = std::env::var_os("CTTR_TEST_PREVIOUS_PACKAGE") {
+            let version = Version::parse(&std::env::var("CTTR_TEST_PREVIOUS_VERSION")?)?;
+            ensure!(version < feed.game.version, "Expected an older player");
+            crate::install::install(
+                dir.path(),
+                Path::new(&previous),
+                version,
+                serde_json::Value::Null,
+            )?;
+            let state = crate::status(dir.path(), &Some((feed.clone(), source.clone())))?;
+            assert_eq!(
+                state["installed"],
+                std::env::var("CTTR_TEST_PREVIOUS_VERSION")?
+            );
+            assert_eq!(state["available"], feed.game.version.to_string());
+        }
         let config: serde_json::Value = serde_json::from_str(CONFIG)?;
         let key = PublicKey::decode(&decode(
             config["plugins"]["updater"]["pubkey"].as_str().unwrap(),
         )?)?;
-        let launcher = feed.launcher.asset()?;
-        let sig = Signature::decode(&decode(&launcher.signature)?)?;
-        ensure!(
-            sig.trusted_comment()
-                .contains(&format!("version:{}", feed.launcher.version)),
-            "Wrong version"
-        );
         let paused = AtomicBool::new(false);
-        let installer = source.download(launcher, dir.path(), &paused, |_| {})?;
-        key.verify(&fs::read(installer)?, &sig, true)?;
+        let all_targets = std::env::var_os("CTTR_TEST_ALL_TARGETS").is_some();
+        for (target, launcher) in &feed.launcher.platforms {
+            if !all_targets && target != &platform() {
+                continue;
+            }
+            ensure!(valid_name(&launcher.name), "Invalid package name");
+            let sig = Signature::decode(&decode(&launcher.signature)?)?;
+            let version = format!("version:{}", feed.launcher.version);
+            ensure!(
+                sig.trusted_comment()
+                    .split_whitespace()
+                    .any(|field| field == version),
+                "Wrong version"
+            );
+            let installer = source.download(launcher, dir.path(), &paused, |_| {})?;
+            key.verify(&fs::read(installer)?, &sig, true)?;
+            println!("Verified {target} launcher");
+        }
         let archive = source.download(feed.game.asset()?, dir.path(), &paused, |_| {})?;
-        crate::install::install(dir.path(), &archive, feed.game.version, feed.game.notes)?;
-        crate::install::Installed::load(dir.path())?
-            .unwrap()
-            .verify(dir.path())?;
+        crate::install::install(
+            dir.path(),
+            &archive,
+            feed.game.version.clone(),
+            feed.game.notes,
+        )?;
+        let installed = crate::install::Installed::load(dir.path())?.unwrap();
+        assert_eq!(installed.version, feed.game.version);
+        installed.verify(dir.path())?;
+        println!("Installed and verified player {}", installed.version);
         Ok(())
     }
     #[test]

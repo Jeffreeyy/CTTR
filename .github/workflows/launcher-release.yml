@@ -81,6 +81,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CTTR_SOURCE_COMMIT: ${{ needs.source.outputs.revision }}
         run: node launcher/scripts/publish.mjs
+      - name: Check anonymous launcher and player downloads before deploying Pages
+        if: github.event.repository.visibility == 'public'
+        timeout-minutes: 8
+        run: node launcher/scripts/verify-public.mjs
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
         if: github.event.repository.visibility == 'public'
         with:

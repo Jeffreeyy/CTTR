@@ -42,6 +42,10 @@ The private signing key is stored in the repository secret `CTTR_LAUNCHER_SIGNIN
 
 For a local signed test, set `TAURI_SIGNING_PRIVATE_KEY_PATH` to the original key and run `node scripts/sign.mjs --local` after collection. Point `CTTR_TEST_CHANNEL` at the absolute path to `out/launcher/packages/channel.json` and run `cargo test --locked --manifest-path src-tauri/Cargo.toml signed_channel -- --ignored`. Unset `CTTR_TEST_CHANNEL` to test the live release instead. Both paths verify the installer and install the matching player under a temporary directory.
 
+To exercise an upgrade, set `CTTR_TEST_PREVIOUS_PACKAGE` to a previous native player archive and `CTTR_TEST_PREVIOUS_VERSION` to its version without the leading `v`. The same test installs that version first, checks that the launcher detects the update, then installs and verifies the new player. Set `CTTR_TEST_ALL_TARGETS=1` to verify every launcher installer signature from one machine. This downloads all launcher packages when testing the live channel.
+
+After publication, `node scripts/verify-public.mjs` fetches the signed list anonymously and compares it byte for byte with the one just built. It streams all eight downloads through SHA-256 and checks their sizes. The check retries while GitHub propagates the new assets. Pages deployment waits for it to pass.
+
 ## Static page
 
 Run `npm run site` and open `../out/launcher/site/index.html`. The generator reads both versions and the prepared channel, copying only the site files and required branding. Without signed packages a local preview links to the channel release. Set `CTTR_PUBLIC=false` to preview private testing instructions.
