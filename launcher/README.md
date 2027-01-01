@@ -4,6 +4,8 @@ The [Tauri 2](https://v2.tauri.app/start/prerequisites/) desktop app shares one 
 
 ## Play
 
+Get the installer or archive from [Launcher downloads](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel). Run the Windows setup program, extract the Mac app into Applications or mark the Linux AppImage executable. The [download page](https://github.com/Jeffreeyy/CTTR/releases/download/launcher-channel/download-page.zip) also works after extracting the ZIP and opening `index.html`.
+
 Open the launcher and choose **Install**. Select your own US SLUS-21191 disc image when prompted. The player validates the disc locally. Keep the ISO available for future launches. Windows prepares an accelerated player on first use. Linux and macOS use the experimental interpreter. Online and LAN rooms are Windows-only. See the [player controls](../docs/CONTROLS.md) and [save locations](../docs/SAVES.md).
 
 While CTTR is private, repository members can install [GitHub CLI](https://cli.github.com/) and run `gh auth login --hostname github.com`. Restart the launcher after installing the CLI. The app first tries the public release URL. On a 404 it uses `gh api` to read only CTTR release metadata and assets. It never asks for a password or embeds a GitHub token. The public route works without the CLI when the repo opens.
@@ -14,7 +16,7 @@ On startup and every 15 minutes while idle the app checks for both kinds of upda
 
 ## Build and test
 
-Install Node 24, stable Rust and the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/). For the player follow [Building CTTR](../docs/BUILDING.md). Run from this directory. Use `$env:CARGO_TARGET_DIR = "$PWD/../build/launcher"` in PowerShell or `export CARGO_TARGET_DIR="$PWD/../build/launcher"` on Unix.
+Install Node 24, stable Rust and the [Tauri system prerequisites](https://v2.tauri.app/start/prerequisites/). For the player follow [Building CTTR](../docs/BUILDING.md). Run from this directory. Cargo writes to `../build/launcher` unless you override `CARGO_TARGET_DIR`.
 
 ```sh
 npm ci
@@ -29,3 +31,19 @@ Substitute `app` on macOS and `appimage` on Linux. Use a writable AppImage locat
 The [native workflow](../.github/workflows/launcher-build.yml) builds and tests all four combinations. Release signing authenticates updates. Windows publisher signing and Apple notarization are separate and have not been configured.
 
 The approved final brand pack supplies all app icons, the crest and favicons. Trackside uses the 17 approved, finished WebP headers and one thumbnail. Keep originals, raw captures and all private data out of builds. See [font and icon licenses](ui/assets/NOTICE.txt) and the [project license](../LICENSE).
+
+## Release a launcher or player update
+
+1. Change the relevant version, update [release highlights](notes.json) and test. Each game entry has a title, a one-line summary and three pairs of headings and details. Keep player and launcher versions increasing independently.
+2. Publish a stable GitHub release from that commit with the tag `launcher-vX.Y.Z` for the launcher or `vX.Y.Z` for the player. A combined update only needs one release event. The [distribution workflow](../.github/workflows/launcher-release.yml) runs for both. You can also run **Update launcher downloads and site** from main. Supply a successful **Build and test launcher packages** run ID to reuse tested packages of the same versions. Leave it empty to build all targets.
+3. Check **Launcher downloads**. The workflow signs the launcher packages with their version and signs a combined update list covering both products, file sizes and SHA-256 digests. It verifies all eight uploaded files before replacing the list. The rolling prerelease does not change GitHub's latest stable release. Use the source link in its notes for the exact build revision.
+
+The private signing key is stored in the repository secret `CTTR_LAUNCHER_SIGNING_KEY`. The corresponding public key is in [tauri.conf.json](src-tauri/tauri.conf.json). Keep a secure backup of the original key outside Git. Existing installations trust that public key. Changing it without a transition release prevents them from updating automatically.
+
+For a local signed test, set `TAURI_SIGNING_PRIVATE_KEY_PATH` to the original key and run `node scripts/sign.mjs --local` after collection. Point `CTTR_TEST_CHANNEL` at the absolute path to `out/launcher/packages/channel.json` and run `cargo test --locked --manifest-path src-tauri/Cargo.toml signed_channel -- --ignored`. Unset `CTTR_TEST_CHANNEL` to test the live release instead. Both paths verify the installer and install the matching player under a temporary directory.
+
+## Static page
+
+Run `npm run site` and open `../out/launcher/site/index.html`. The generator reads both versions and the prepared channel, copying only the site files and required branding. Without signed packages a local preview links to the channel release. During private testing the release includes `download-page.zip` and Actions stores the site as an artifact. No Pages deployment runs for a private repo.
+
+When opening the repository to the public, set [Pages → Build and deployment → Source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) to **GitHub Actions** and allow the release refs in the `github-pages` environment. Run the distribution workflow once. Subsequent stable releases rebuild and deploy the public page automatically.

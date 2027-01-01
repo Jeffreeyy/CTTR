@@ -11,6 +11,8 @@ Choose **Save Game** from the pause menu or let the game autosave. The five posi
 
 ### Updating and moving progress
 
+CTTR Reimagined uses the direct player's profile on each OS. Reinstalling or updating through the desktop launcher leaves that profile and your original ISO in place. The Windows source shortcut has a separate profile.
+
 Start the updated player the same way you started the previous version. The first launch imports previous progress from that profile, leaving the original untouched. Existing PC files take priority. You can keep playing on the new files alone.
 
 To move progress, close both players, back up both profiles and copy the `saves/` folder. Copy an individual file to the same numbered position if you want to move just one game. Check for an existing file before replacing it.

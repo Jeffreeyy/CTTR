@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#080f1d" />
+    <meta
+      name="description"
+      content="Get the CTTR Reimagined launcher for Windows, macOS or Linux. Install the player, manage updates and play using your own US disc image."
+    />
+    <title>Download CTTR Reimagined</title>
+    <link rel="icon" href="favicon.ico" sizes="any" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="stylesheet" href="download.css" />
+    <script defer src="download.js"></script>
+  </head>
+  <body>
+    <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="download" viewBox="0 0 24 24">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="wrap">
+        <div class="brand">
+          <img src="icon.webp" alt="" width="44" height="44" />CTTR Reimagined <span>Launcher</span>
+        </div>
+        <button data-help>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 13 12 14m0 3h.01" /></svg
+          >Install guide
+        </button>
+      </div>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="wrap">
+          <div class="lead">
+            <h1><img src="crest.webp" alt="CTTR Reimagined" fetchpriority="high" /></h1>
+            <p>Install, update and play from one place.</p>
+            <a href="#platforms" id="primary" class="gold"
+              ><svg><use href="#download" /></svg><span>Get the launcher</span></a
+            >
+            <div class="versions">Launcher v{{launcher}} <i></i> Player v{{game}}</div>
+          </div>
+        </div>
+      </section>
+      <section class="platforms" id="platforms">
+        <div class="wrap">
+          <h2><i></i><i></i>All platforms</h2>
+          <div class="choices">
+            <a href="{{windows-x86_64}}" id="win"
+              ><img src="win.svg" alt="" /><span>Windows<small>x64 · Installer</small></span
+              ><svg><use href="#download" /></svg
+            ></a>
+            <div class="mac">
+              <img src="mac.svg" alt="" /><span
+                >macOS<small
+                  ><a href="{{macos-aarch64}}">Apple silicon</a> <b>·</b>
+                  <a href="{{macos-x86_64}}">Intel</a></small
+                ></span
+              ><button aria-label="Choose a Mac download" data-mac>
+                <svg><use href="#download" /></svg>
+              </button>
+            </div>
+            <a href="{{linux-x86_64}}" id="linux"
+              ><img src="linux.svg" alt="" /><span>Linux<small>x64 · AppImage</small></span
+              ><svg><use href="#download" /></svg
+            ></a>
+          </div>
+          <p class="disc">
+            <svg viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <circle cx="12" cy="12" r="2" />
+              <path d="M6 12a6 6 0 0 1 6-6m6 6a6 6 0 0 1-6 6" /></svg
+            ><span
+              >Requires your own US PlayStation 2 disc image (SLUS-21191). No game data is
+              included.</span
+            >
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap">
+      <span>Unofficial fan project. Unaffiliated with the original publishers.</span
+      ><a href="NOTICE.txt">Credits</a>
+    </footer>
+    <dialog id="mac" aria-labelledby="mac-title">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2 id="mac-title">Download for macOS</h2>
+      <p>In the Apple menu, open About This Mac. Check the chip or processor.</p>
+      <a class="option" href="{{macos-aarch64}}"
+        >Apple silicon <svg><use href="#download" /></svg
+      ></a>
+      <a class="option" href="{{macos-x86_64}}"
+        >Intel <svg><use href="#download" /></svg
+      ></a>
+    </dialog>
+    <dialog id="guide" aria-labelledby="guide-title">
+      <form method="dialog"><button aria-label="Close">×</button></form>
+      <h2 id="guide-title">Install the launcher</h2>
+      {{members}}
+      <h3>Windows</h3>
+      <p>
+        Run the x64 installer. The player requires SSE4.1. Allow a few minutes for offline setup on the
+        first launch.
+      </p>
+      <h3>macOS</h3>
+      <p>
+        Choose your processor, extract the archive and move CTTR Reimagined to Applications. This build
+        is ad hoc signed and has not been notarized.
+      </p>
+      <h3>Linux</h3>
+      <p>
+        Save the AppImage in a writable folder and make it executable in file properties. Use a current
+        x64 distribution with FUSE 2 support.
+      </p>
+      <h3>Ready to race</h3>
+      <p>
+        Open the launcher, choose Install and select your US ISO. Keep the image on your computer. The
+        Mac and Linux players are experimental. Online racing requires Windows.
+      </p>
+    </dialog>
+  </body>
+</html>

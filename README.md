@@ -6,7 +6,7 @@ CTTR is an unofficial desktop player for the US PlayStation 2 edition of *Crash 
 
 ## CTTR Reimagined launcher
 
-The [desktop launcher](launcher/) installs the player, checks for signed updates and validates your own US ISO. Windows x64, Linux x64 and macOS on Apple silicon and Intel share the same interface. See [launcher setup and builds](launcher/README.md) for private downloads, offline use and platform limitations. The existing source shortcut and direct player builds remain available.
+[Download the launcher](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel) to install the player, check for signed updates and validate your own US ISO. Windows x64, Linux x64 and macOS on Apple silicon and Intel share the same interface. See [launcher setup and builds](launcher/README.md) for private downloads, offline use and platform limitations. The existing source shortcut and direct player builds remain available.
 
 ## Play on Windows
 

@@ -1,0 +1,102 @@
+name: Update launcher downloads and site
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Optional successful Build and test launcher packages run ID from main
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: launcher-channel
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'Jeffreeyy/CTTR' && (github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease && github.event.release.tag_name != 'launcher-channel'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      revision: ${{ steps.validate.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: validate
+        env:
+          BUILD_RUN: ${{ inputs.build_run }}
+          GH_TOKEN: ${{ github.token }}
+        run: node launcher/scripts/check-release.mjs
+
+  packages:
+    needs: source
+    if: inputs.build_run == ''
+    uses: ./.github/workflows/launcher-build.yml
+
+  distribute:
+    needs: [source, packages]
+    if: always() && needs.source.result == 'success' && !cancelled() && (needs.packages.result == 'success' || (inputs.build_run != '' && needs.packages.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    env:
+      CTTR_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || github.run_id }}
+          pattern: native-*
+          merge-multiple: true
+          path: out/launcher/packages
+      - run: |
+          mkdir -p build
+          npm ci --prefix launcher --no-audit --no-fund
+      - name: Sign versioned launcher packages and the combined channel
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.CTTR_LAUNCHER_SIGNING_KEY }}
+        run: node launcher/scripts/sign.mjs
+      - name: Rebuild the static download page
+        run: |
+          npm run site --prefix launcher
+          CI_DISTRIBUTION=true npm test --prefix launcher
+          cd out/launcher/site
+          zip -qr ../packages/download-page.zip .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: download-page
+          path: out/launcher/site
+          if-no-files-found: error
+      - name: Update the distribution prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CTTR_SOURCE_COMMIT: ${{ needs.source.outputs.revision }}
+        run: node launcher/scripts/publish.mjs
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        if: github.event.repository.visibility == 'public'
+        with:
+          path: out/launcher/site
+
+  pages:
+    needs: distribute
+    if: github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish the download page
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

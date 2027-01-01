@@ -364,6 +364,38 @@ fn transfer(
 mod tests {
     use super::*;
     #[test]
+    #[ignore = "requires a signed channel and both native packages"]
+    fn signed_channel() -> Result<()> {
+        let local = std::env::var_os("CTTR_TEST_CHANNEL").map(PathBuf::from);
+        if let Some(ref path) = local {
+            let mut bad: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
+            bad["payload"] = format!("{} ", bad["payload"].as_str().unwrap()).into();
+            assert!(parse(&serde_json::to_vec(&bad)?).is_err());
+        }
+        let (feed, source) = scan(local)?;
+        let dir = tempfile::tempdir()?;
+        let config: serde_json::Value = serde_json::from_str(CONFIG)?;
+        let key = PublicKey::decode(&decode(
+            config["plugins"]["updater"]["pubkey"].as_str().unwrap(),
+        )?)?;
+        let launcher = feed.launcher.asset()?;
+        let sig = Signature::decode(&decode(&launcher.signature)?)?;
+        ensure!(
+            sig.trusted_comment()
+                .contains(&format!("version:{}", feed.launcher.version)),
+            "Wrong version"
+        );
+        let paused = AtomicBool::new(false);
+        let installer = source.download(launcher, dir.path(), &paused, |_| {})?;
+        key.verify(&fs::read(installer)?, &sig, true)?;
+        let archive = source.download(feed.game.asset()?, dir.path(), &paused, |_| {})?;
+        crate::install::install(dir.path(), &archive, feed.game.version, feed.game.notes)?;
+        crate::install::Installed::load(dir.path())?
+            .unwrap()
+            .verify(dir.path())?;
+        Ok(())
+    }
+    #[test]
     fn bounded_download_and_resume() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("partial");
