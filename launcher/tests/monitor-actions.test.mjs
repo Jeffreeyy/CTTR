@@ -224,33 +224,46 @@ test("a started signing job or previously executed dependent blocks a publicatio
   assert.deepEqual(unsafe.writes, [])
 })
 
-test("a backup runner handles only confirmed shortages before the controller starts", async () => {
-  for (const [attempt, firstStarted, foreign, expected] of [
-    [1, false, false, 30000],
-    [2, false, false, 90000],
-    [3, false, false, 0],
-    [2, true, false, 0],
-    [1, false, true, 0],
+test("one backup listener retries only controllers that never started, even if the second event is suppressed", async () => {
+  for (const [scenario, expected] of [
+    ["two shortages", [30000, 20000, 90000]],
+    ["second started", [30000, 20000]],
+    ["cancelled", [30000, 20000]],
+    ["started", []],
+    ["foreign", []],
+    ["manual rerun", []],
+    ["duplicate listener", [30000]],
   ]) {
     const writes = [],
       delays = []
     async function request(path, body) {
       if (body) return writes.push(path)
-      if (path === "/actions/runs/99")
+      if (path === "/actions/runs/99") {
+        const active = writes.length && scenario === "second started"
+        const concurrent =
+          scenario === "manual rerun" || (delays.length && scenario === "duplicate listener")
         return {
-          head_repository: { full_name: foreign ? "other/CTTR" : "Jeffreeyy/CTTR" },
           html_url: "https://github.com/Jeffreeyy/CTTR/actions/runs/99",
+          head_repository: { full_name: scenario === "foreign" ? "other/CTTR" : "Jeffreeyy/CTTR" },
           path: ".github/workflows/launcher-release.yml",
           event: "release",
-          run_attempt: attempt,
-          conclusion: "failure",
+          run_attempt: concurrent ? 2 : writes.length + 1,
+          status: active ? "in_progress" : "completed",
+          conclusion: active
+            ? null
+            : writes.length && scenario === "cancelled"
+              ? "cancelled"
+              : "failure",
         }
+      }
       if (path.includes("/check-runs/")) return [shortage]
       const n = Number(path.split("/").at(-2))
-      return { jobs: [{ id: n, ...unavailable, runner_id: firstStarted && n === 1 ? 55 : 0 }] }
+      const assigned = scenario === "started" || (n === 2 && scenario === "second started")
+      return { jobs: [{ id: n, ...unavailable, runner_id: assigned ? 55 : 0 }] }
     }
-    await recoverController(99, attempt, request, async (ms) => delays.push(ms))
-    assert.deepEqual(delays, expected ? [expected] : [])
-    assert.deepEqual(writes, expected ? ["/actions/jobs/" + attempt + "/rerun"] : [])
+    await recoverController(99, request, async (ms) => delays.push(ms))
+    assert.deepEqual(delays, expected)
+    const retries = expected.includes(90000) ? 2 : expected.includes(20000) ? 1 : 0
+    assert.deepEqual(writes, ["/actions/jobs/1/rerun", "/actions/jobs/2/rerun"].slice(0, retries))
   }
 })

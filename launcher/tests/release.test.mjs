@@ -60,6 +60,51 @@ test("only the correct player or launcher release tags can start distribution", 
   await assert.rejects(check("main", { CTTR_PARENT_RUN: "" }, manual), /Expected a release controller/)
 })
 
+test("only a successful main build matching the requested run can supply release packages", async () => {
+  const request = {
+    GITHUB_REPOSITORY: "Jeffreeyy/CTTR",
+    GITHUB_REF_NAME: "main",
+    GITHUB_SHA: "a".repeat(64),
+    CTTR_PARENT_RUN: "77",
+    BUILD_RUN: "88",
+    CTTR_PUBLIC: "true",
+    VERIFY_ONLY: "false",
+  }
+  const mainRun = {
+    head_repository: { full_name: request.GITHUB_REPOSITORY },
+    head_branch: "main",
+    event: "workflow_dispatch",
+  }
+  const controller = {
+    ...mainRun,
+    path: ".github/workflows/launcher-release.yml",
+    status: "in_progress",
+    head_sha: request.GITHUB_SHA,
+    display_title: "Launcher · Publish downloads and site · main · Build 88",
+  }
+  const build = {
+    ...mainRun,
+    path: ".github/workflows/launcher-build.yml",
+    conclusion: "success",
+    head_sha: "b".repeat(64),
+  }
+  function check(env = {}, change = {}) {
+    return checkRelease({ ...request, ...env }, (id) => {
+      if (id === "77") return controller
+      assert.equal(id, "88")
+      return { ...build, ...change }
+    })
+  }
+  assert.deepEqual(await check(), { revision: build.head_sha, testLauncher: true })
+  await assert.rejects(check({ BUILD_RUN: "89" }), /Mismatch/)
+  for (const invalid of [
+    { conclusion: "failure" },
+    { head_branch: "topic" },
+    { path: ".github/workflows/build-platforms.yml" },
+  ])
+    await assert.rejects(check({}, invalid), /successful native package run/)
+})
+
 test("launcher, combined and manual releases test the updater, player-only releases skip it", async () => {
   const game = "v" + versions.game
   const channel = (version) => async () => ({

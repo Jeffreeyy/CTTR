@@ -189,8 +189,8 @@ export async function monitor(
 
 // The controller cannot retry its own initial runner. A workflow_run listener
 // on a different OS handles just this case, never running the target's code.
-export async function recoverController(id, attempt, request = api, wait = sleep) {
-  if (!Number.isSafeInteger(id) || id < 1 || ![1, 2].includes(attempt)) return
+export async function recoverController(id, request = api, wait = sleep) {
+  if (!Number.isSafeInteger(id) || id < 1) return
   const path = "/actions/runs/" + id
   const run = await request(path)
   if (
@@ -200,22 +200,35 @@ export async function recoverController(id, attempt, request = api, wait = sleep
     ) ||
     !["workflow_dispatch", "release"].includes(run.event) ||
     run.conclusion !== "failure" ||
-    run.run_attempt !== attempt
+    run.run_attempt !== 1
   )
     return
-  // Check every previous attempt too. A manual rerun of an already-started
-  // controller must never dispatch a second worker through this listener.
-  let job
-  for (let n = 1; n <= attempt; n++) {
-    const { jobs } = await request(path + "/attempts/" + n + "/jobs")
+
+  // Keep the first listener alive through the next assignment. Do not rely
+  // on another workflow_run event following a GITHUB_TOKEN-initiated retry.
+  for (let attempt = 1; attempt <= backoff.length; attempt++) {
+    const { jobs } = await request(path + "/attempts/" + attempt + "/jobs")
     if (jobs.length !== 1 || !(await capacityFailure(jobs[0], request))) return
-    job = jobs[0]
-  }
-  await wait(backoff[attempt - 1])
-  const latest = await request(path)
-  if (latest.run_attempt === attempt && latest.conclusion === "failure") {
+    await wait(backoff[attempt - 1])
+    const latest = await request(path)
+    if (latest.run_attempt !== attempt || latest.conclusion !== "failure") return
     console.log("Retrying unassigned controller for " + run.html_url)
-    await request("/actions/jobs/" + job.id + "/rerun", {})
+    await request("/actions/jobs/" + jobs[0].id + "/rerun", {})
+    if (attempt === backoff.length) return
+    for (;;) {
+      await wait(20_000)
+      const current = await request(path)
+      if (current.run_attempt > attempt + 1) return
+      if (current.run_attempt !== attempt + 1) continue
+      if (current.status === "completed") {
+        if (current.conclusion !== "failure") return
+        break
+      }
+      if (current.status === "in_progress") {
+        const { jobs: active } = await request(path + "/attempts/" + (attempt + 1) + "/jobs")
+        if (active.some((job) => job.runner_id || job.runner_name || job.steps?.length)) return
+      }
+    }
   }
 }
 
@@ -227,8 +240,7 @@ function report(message, failed = false) {
 async function main(task) {
   if (process.env.GITHUB_REPOSITORY !== repo || !process.env.GH_TOKEN)
     throw Error("Expected a CTTR Actions run")
-  if (task === "recover")
-    return recoverController(Number(process.env.CTTR_RUN_ID), Number(process.env.CTTR_ATTEMPT))
+  if (task === "recover") return recoverController(Number(process.env.CTTR_RUN_ID))
   if (!Object.hasOwn(workers, task)) throw Error("Unknown workflow task")
   const verifyOnly = process.env.VERIFY_ONLY === "true"
   const inputs = { parent_run: process.env.GITHUB_RUN_ID, source_revision: process.env.GITHUB_SHA }
