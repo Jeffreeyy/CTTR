@@ -15,6 +15,17 @@ on:
       channel_sha256:
         type: string
         required: true
+  workflow_call:
+    inputs:
+      source_revision:
+        type: string
+        required: true
+      launcher_version:
+        type: string
+        required: true
+      channel_sha256:
+        type: string
+        required: true
 permissions:
   contents: read
 

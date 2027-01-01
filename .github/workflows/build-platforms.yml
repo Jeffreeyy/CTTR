@@ -1,0 +1,239 @@
+name: Build · Run native jobs
+run-name: Build · ${{ inputs.task }} · Parent run ${{ inputs.parent_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      parent_run:
+        type: string
+        required: true
+      source_revision:
+        type: string
+        required: true
+      task:
+        type: choice
+        options: [packages, player, windows]
+        required: true
+      source:
+        type: string
+      runner:
+        type: string
+  workflow_call:
+    inputs:
+      source_revision:
+        type: string
+        required: true
+      task:
+        type: string
+        default: packages
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    if: github.repository == 'Jeffreeyy/CTTR' && github.actor == 'github-actions[bot]' && inputs.task == 'packages'
+    name: ${{ matrix.platform }} · Build packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            bundle: nsis
+            platform: Windows x64
+          - os: ubuntu-24.04
+            bundle: appimage
+            platform: Linux x64
+          - os: macos-15
+            bundle: app
+            platform: macOS (Apple silicon)
+          - os: macos-15-intel
+            bundle: app
+            platform: macOS (Intel)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/build/launcher
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+    steps:
+      - name: Check out launcher and player source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libasound2-dev libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libwayland-dev libxkbcommon-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64
+      - name: Cache Rust dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/launcher/release
+          key: launcher-${{ matrix.os }}-${{ hashFiles('launcher/src-tauri/Cargo.lock') }}
+      - name: Prepare desktop tooling
+        working-directory: launcher
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Test native launcher code
+        working-directory: launcher
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Bundle the launcher
+        working-directory: launcher
+        env:
+          NO_STRIP: "true"
+        run: npm run build -- --ci --bundles ${{ matrix.bundle }}
+      - name: Test and package the portable Windows player
+        if: runner.os == 'Windows'
+        run: ./build-player.ps1 -Jobs 4
+      - name: Test and package the native player
+        if: runner.os != 'Windows'
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          python3 -B player/package.py --generic --jobs 3
+          tar -xzf out/CTTR-*-interpreter.tar.gz -C out
+          test -s out/CTTR/LICENSES.txt
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 player/tests/launch.py out/CTTR/CTTR
+            python3 -c 'import ctypes; ctypes.CDLL("./out/CTTR/lib/libshaderc_shared.so.1")'
+          else
+            python3 player/tests/launch.py out/CTTR/CTTR.app/Contents/MacOS/CTTR
+          fi
+      - name: Select only the two distribution packages
+        run: node launcher/scripts/collect.mjs
+      - name: Install, verify and repair using the real native package
+        shell: bash
+        run: |
+          export CTTR_TEST_PACKAGE="$(echo out/launcher/packages/CTTR-game-*)"
+          export CTTR_TEST_PACKAGE="$GITHUB_WORKSPACE/$CTTR_TEST_PACKAGE"
+          cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml packaged_player -- --ignored
+      - name: Save tested native packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.os }}
+          path: out/launcher/packages/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: ${{ inputs.parent_run && 1 || 0 }}
+
+  player:
+    if: github.repository == 'Jeffreeyy/CTTR' && github.actor == 'github-actions[bot]' && inputs.task == 'player'
+    name: ${{ matrix.platform }} · Test player
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            platform: macOS (Apple silicon)
+          - os: ubuntu-24.04
+            platform: Linux x64
+    runs-on: ${{ matrix.os }}
+    env:
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: Check out player source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libasound2-dev libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libwayland-dev libxkbcommon-dev
+      - name: Build, test and unpack the interpreter
+        run: |
+          python3 -B player/package.py --generic --jobs 3
+          tar -xzf out/CTTR-*-interpreter.tar.gz -C out
+          test -s out/CTTR/LICENSES.txt
+      - name: Check installed Linux player
+        if: runner.os == 'Linux'
+        run: |
+          python3 player/tests/launch.py out/CTTR/CTTR
+          python3 -c 'import ctypes; ctypes.CDLL("./out/CTTR/lib/libshaderc_shared.so.1")'
+      - name: Check installed macOS player
+        if: runner.os == 'macOS'
+        run: python3 player/tests/launch.py out/CTTR/CTTR.app/Contents/MacOS/CTTR
+      - name: Save tested interpreter package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: out/CTTR-*-interpreter.tar.gz
+          name: tested-${{ matrix.os }}
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    if: github.repository == 'Jeffreeyy/CTTR' && github.actor == 'github-actions[bot]' && inputs.task == 'windows'
+    name: Windows x64 · Build player
+    runs-on: ${{ inputs.runner == 'windows-2022' && 'windows-2022' || 'windows-2025' }}
+    timeout-minutes: 60
+    steps:
+      - name: Check out player source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+
+      - name: Resolve latest stable release
+        if: inputs.source == 'Latest published release'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $uri = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/latest"
+          $release = Invoke-RestMethod $uri -Headers @{Authorization="Bearer $env:GH_TOKEN"} -SkipHttpErrorCheck -StatusCodeVariable status
+          if ($status -eq 200) {
+            $tag = $release.tag_name
+          } elseif ($status -eq 404) {
+            $tag = git tag --sort=-version:refname | Where-Object { $_ -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
+          } else {
+            throw "Could not read the latest release (HTTP $status)."
+          }
+          if (!$tag -or $tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Expected a stable vX.Y.Z tag.' }
+          git archive --format=zip --output=release.zip "refs/tags/$tag"
+          if ($LASTEXITCODE) { throw "Cannot export $tag." }
+          New-Item -ItemType Directory -Path release-source | Out-Null
+          tar.exe -xf release.zip -C release-source
+          if ($LASTEXITCODE) { throw 'Release extraction failed.' }
+          "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          "Building $tag" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Build and test without a disc
+        shell: pwsh
+        run: |
+          if ($env:RELEASE_TAG) {
+            ./build-player.ps1 -Source release-source -Jobs 4
+          } else {
+            ./build-player.ps1 -Jobs 4
+          }
+
+      - name: Verify the release archive
+        id: package
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem out -File -Filter 'CTTR-v*-windows-x64*.zip')
+          if ($files.Count -ne 1) { throw 'Expected exactly one public package.' }
+          $zip = $files[0]
+          if ($env:RELEASE_TAG -and !$zip.Name.StartsWith("CTTR-$env:RELEASE_TAG-")) {
+            throw 'The tag and CMake project versions differ.'
+          }
+          $hash = (Get-FileHash -LiteralPath $zip.FullName).Hash
+          "$($zip.Name)  SHA256 $hash" >> $env:GITHUB_STEP_SUMMARY
+          "path=$($zip.FullName)" >> $env:GITHUB_OUTPUT
+
+      - name: Save tested Windows package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.path }}
+          name: tested-windows
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error

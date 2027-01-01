@@ -1,0 +1,167 @@
+name: Launcher · Run release jobs
+run-name: Launcher · ${{ inputs.verify_only && 'Verify downloads' || 'Publish downloads' }} · Parent run ${{ inputs.parent_run }}
+on:
+  workflow_dispatch:
+    inputs:
+      parent_run:
+        type: string
+        required: true
+      source_revision:
+        type: string
+        required: true
+      build_run:
+        type: string
+      verify_only:
+        type: boolean
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: launcher-publication-worker
+  cancel-in-progress: false
+
+jobs:
+  source:
+    name: Release · Validate source
+    if: >-
+      github.repository == 'Jeffreeyy/CTTR' && github.actor == 'github-actions[bot]' &&
+      github.sha == inputs.source_revision &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/launcher-v') ||
+       startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      revision: ${{ steps.validate.outputs.revision }}
+      test_launcher: ${{ steps.validate.outputs.test_launcher }}
+      launcher_version: ${{ steps.validate.outputs.launcher_version }}
+      channel_sha256: ${{ steps.live.outputs.channel_sha256 }}
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Validate release and select update tests
+        id: validate
+        env:
+          CTTR_PARENT_RUN: ${{ inputs.parent_run }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          CTTR_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
+          GH_TOKEN: ${{ github.token }}
+        run: node launcher/scripts/check-release.mjs
+      - name: Verify the current public release without publishing
+        id: live
+        if: inputs.verify_only
+        timeout-minutes: 8
+        run: |
+          mkdir -p out/launcher/packages
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' \
+            https://github.com/Jeffreeyy/CTTR/releases/download/launcher-channel/channel.json \
+            --output out/launcher/packages/channel.json
+          node launcher/scripts/verify-public.mjs
+
+  packages:
+    name: Release · Build packages
+    needs: source
+    if: ${{ !inputs.verify_only && inputs.build_run == '' }}
+    uses: ./.github/workflows/build-platforms.yml
+    with:
+      source_revision: ${{ inputs.source_revision }}
+
+  distribute:
+    name: Release · Publish signed downloads
+    needs: [source, packages]
+    if: always() && !cancelled() && !inputs.verify_only && needs.source.result == 'success' && (needs.packages.result == 'success' || (inputs.build_run != '' && needs.packages.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    outputs:
+      channel_sha256: ${{ steps.verify.outputs.channel_sha256 }}
+    permissions:
+      actions: read
+      contents: write
+    env:
+      CTTR_PUBLIC: ${{ github.event.repository.visibility == 'public' }}
+    steps:
+      - name: Check out release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.source_revision }}
+          persist-credentials: false
+      - name: Download tested native packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || github.run_id }}
+          pattern: native-*
+          merge-multiple: true
+          path: out/launcher/packages
+      - name: Install release tools
+        run: |
+          mkdir -p build
+          npm ci --prefix launcher --no-audit --no-fund --ignore-scripts
+      - name: Sign versioned launcher packages and the combined channel
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.CTTR_LAUNCHER_SIGNING_KEY }}
+        run: node launcher/scripts/sign.mjs
+      - name: Rebuild the static download page
+        run: |
+          npm run site --prefix launcher
+          CI_DISTRIBUTION=true npm test --prefix launcher
+          cd out/launcher/site
+          zip -qr ../packages/download-page.zip .
+      - name: Save download page
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: download-page
+          path: out/launcher/site
+          if-no-files-found: error
+      - name: Update the distribution prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CTTR_SOURCE_COMMIT: ${{ needs.source.outputs.revision }}
+        run: node launcher/scripts/publish.mjs
+      - name: Check anonymous launcher and player downloads before deploying Pages
+        id: verify
+        if: github.event.repository.visibility == 'public'
+        timeout-minutes: 8
+        run: node launcher/scripts/verify-public.mjs
+      - name: Stage GitHub Pages deployment
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        if: github.event.repository.visibility == 'public'
+        with:
+          path: out/launcher/site
+
+  self_update:
+    name: Release · Test self-update
+    needs: [source, distribute]
+    # A reused build skips packages. The read-only rehearsal also skips distribution.
+    if: >-
+      always() && !cancelled() && github.event.repository.visibility == 'public' &&
+      needs.source.result == 'success' && needs.source.outputs.test_launcher == 'true' &&
+      (needs.distribute.result == 'success' || (inputs.verify_only && needs.distribute.result == 'skipped'))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/launcher-platform-tests.yml
+    with:
+      source_revision: ${{ inputs.source_revision }}
+      launcher_version: ${{ needs.source.outputs.launcher_version }}
+      channel_sha256: ${{ needs.distribute.outputs.channel_sha256 || needs.source.outputs.channel_sha256 }}
+
+  pages:
+    name: Release · Deploy GitHub Pages
+    needs: distribute
+    # A reused build skips the packages job. Still deploy after a successful distribution.
+    if: always() && !cancelled() && needs.distribute.result == 'success' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish the download page
+        id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

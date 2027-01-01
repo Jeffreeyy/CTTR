@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { monitor } from "../scripts/monitor-self-update.mjs"
+import { monitor, recoverController } from "../scripts/monitor-actions.mjs"
 
 const platforms = ["windows-2025", "ubuntu-24.04", "macos-15", "macos-15-intel"]
 const shortage = {
@@ -11,7 +11,7 @@ const unavailable = { runner_id: 0, runner_name: "", steps: [], conclusion: "can
 
 // Each row models one completed attempt. GitHub renumbers all four job IDs
 // even when only one job ran. No test makes network requests or sleeps.
-function fixture(rows) {
+function fixture(rows, task = "self-update", targets = platforms) {
   let index = 0
   const writes = [],
     delays = [],
@@ -28,13 +28,14 @@ function fixture(rows) {
       return {
         status: "completed",
         run_attempt: index + 1,
-        conclusion: row.cancelled ? "cancelled" : row.jobs ? "failure" : "success",
+        conclusion: row.cancelled ? "cancelled" : row.jobs && !row.success ? "failure" : "success",
       }
     if (path === `/actions/runs/77/attempts/${index + 1}/jobs`)
       return {
-        jobs: platforms.map((os, i) => ({
+        jobs: targets.map((os, i) => ({
           id: 100 * (index + 1) + i,
           labels: [os],
+          name: os === "windows-2025" ? "Windows x64" : os === "macos-15" ? "macOS (Apple silicon)" : os,
           status: "completed",
           conclusion: "success",
           runner_id: 12,
@@ -56,6 +57,7 @@ function fixture(rows) {
     checks,
     run: () =>
       monitor(77, {
+        task,
         request,
         wait: async (ms) => delays.push(ms),
         report: (message, failed) => {
@@ -97,6 +99,7 @@ test("an empty 201 and a stale run status after requeue never cause a duplicate 
       jobs: platforms.map((os, i) => ({
         id: 100 + i,
         labels: [os],
+        name: os === "windows-2025" ? "Windows x64" : os === "macos-15" ? "macOS (Apple silicon)" : os,
         status: "completed",
         conclusion: "success",
         ...(polls === 1 && os === "macos-15" ? unavailable : {}),
@@ -152,5 +155,102 @@ test("no retry for a started job, a cancellation, a capacity notice alone or an 
     const f = fixture([row])
     await assert.rejects(f.run(), /self-update checks failed|workflow cancelled/)
     assert.deepEqual(f.writes, [])
+  }
+})
+test("Windows packages and both standalone player platforms recover independently", async () => {
+  for (const [task, targets] of [
+    ["windows", ["windows-2025"]],
+    ["player", ["ubuntu-24.04", "macos-15"]],
+    ["packages", platforms],
+  ]) {
+    const f = fixture([{ jobs: { [targets[0]]: unavailable } }, {}], task, targets)
+    await f.run()
+    assert.deepEqual(f.writes, ["/actions/jobs/100/rerun"])
+  }
+  await assert.rejects(fixture([{}], "packages", ["ubuntu-24.04"]).run(), /Missing required/)
+})
+
+const validation = "Release · Validate source"
+const packaging = "Release · Build packages / Linux x64 · Build packages"
+const signing = "Release · Publish signed downloads"
+const pages = "Release · Deploy GitHub Pages"
+const stages = [validation, packaging, signing, pages]
+const skipped = { conclusion: "skipped" }
+
+test("four consecutive Ubuntu shortages are tracked by release job, including newly unblocked jobs", async () => {
+  const rows = stages.map((stage, i) => ({
+    jobs: Object.fromEntries(
+      stages.map((name, j) => [
+        name,
+        {
+          labels: ["ubuntu-24.04"],
+          ...(j > i ? skipped : j === i ? unavailable : {}),
+        },
+      ]),
+    ),
+  }))
+  const f = fixture([...rows, {}], "publish", stages)
+  await f.run()
+  assert.deepEqual(f.delays, [30000, 30000, 30000, 30000])
+  assert.deepEqual(
+    f.writes,
+    stages.map((_, i) => "/actions/jobs/" + (100 + i * 101) + "/rerun"),
+  )
+})
+
+test("reused packages stay skipped when a Pages runner is retried after publication", async () => {
+  const f = fixture(
+    [
+      { jobs: { [packaging]: skipped, [pages]: unavailable } },
+      { jobs: { [packaging]: skipped }, success: true },
+    ],
+    "publish",
+    stages,
+  )
+  await f.run()
+  assert.deepEqual(f.writes, ["/actions/jobs/103/rerun"])
+})
+
+test("a started signing job or previously executed dependent blocks a publication retry", async () => {
+  const started = fixture(
+    [{ jobs: { [signing]: { conclusion: "failure" }, [pages]: skipped } }],
+    "publish",
+    stages,
+  )
+  await assert.rejects(started.run(), /publish checks failed/)
+  assert.deepEqual(started.writes, [])
+  const unsafe = fixture([{ jobs: { [packaging]: unavailable } }], "publish", stages)
+  await assert.rejects(unsafe.run(), /Refusing to repeat/)
+  assert.deepEqual(unsafe.writes, [])
+})
+
+test("a backup runner handles only confirmed shortages before the controller starts", async () => {
+  for (const [attempt, firstStarted, foreign, expected] of [
+    [1, false, false, 30000],
+    [2, false, false, 90000],
+    [3, false, false, 0],
+    [2, true, false, 0],
+    [1, false, true, 0],
+  ]) {
+    const writes = [],
+      delays = []
+    async function request(path, body) {
+      if (body) return writes.push(path)
+      if (path === "/actions/runs/99")
+        return {
+          head_repository: { full_name: foreign ? "other/CTTR" : "Jeffreeyy/CTTR" },
+          html_url: "https://github.com/Jeffreeyy/CTTR/actions/runs/99",
+          path: ".github/workflows/launcher-release.yml",
+          event: "release",
+          run_attempt: attempt,
+          conclusion: "failure",
+        }
+      if (path.includes("/check-runs/")) return [shortage]
+      const n = Number(path.split("/").at(-2))
+      return { jobs: [{ id: n, ...unavailable, runner_id: firstStarted && n === 1 ? 55 : 0 }] }
+    }
+    await recoverController(99, attempt, request, async (ms) => delays.push(ms))
+    assert.deepEqual(delays, expected ? [expected] : [])
+    assert.deepEqual(writes, expected ? ["/actions/jobs/" + attempt + "/rerun"] : [])
   }
 })

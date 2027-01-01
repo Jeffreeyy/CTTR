@@ -1,0 +1,38 @@
+name: Actions · Recover unassigned controllers
+on:
+  workflow_run:
+    workflows:
+      - Launcher · Build packages
+      - Launcher · Publish downloads and site
+      - Launcher · Test self-update
+      - Player · Test Linux and macOS
+      - Player · Build Windows package
+    types: [completed]
+permissions:
+  contents: read
+  actions: write
+  checks: read
+
+jobs:
+  recover:
+    name: Actions · Check controller capacity
+    if: >-
+      github.repository == 'Jeffreeyy/CTTR' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt <= 2 &&
+      (github.event.workflow_run.event == 'workflow_dispatch' || github.event.workflow_run.event == 'release')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      # workflow_run supplies the default branch SHA. Never check out a failed run's code.
+      - name: Check out trusted recovery logic
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Retry only a controller that never started
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CTTR_RUN_ID: ${{ github.event.workflow_run.id }}
+          CTTR_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: node launcher/scripts/monitor-actions.mjs recover

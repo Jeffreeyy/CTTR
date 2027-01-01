@@ -1,14 +1,6 @@
 name: Launcher · Test self-update
 on:
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      launcher_version:
-        type: string
-        required: true
-      channel_sha256:
-        type: string
-        required: true
 permissions:
   contents: read
   actions: write
@@ -16,22 +8,17 @@ permissions:
 
 jobs:
   monitor:
-    if: >-
-      github.repository == 'Jeffreeyy/CTTR' && github.event.repository.visibility == 'public' &&
-      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-       (github.event_name == 'release' && !github.event.release.prerelease &&
-        (startsWith(github.ref, 'refs/tags/launcher-v') || startsWith(github.ref, 'refs/tags/v'))))
     name: Launcher · Monitor self-update results
+    if: github.repository == 'Jeffreeyy/CTTR' && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 340
+    timeout-minutes: 355
     steps:
-      - name: Check out test controller
+      - name: Check out workflow controller
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Run platform tests and retry hosted runner shortages
+      - name: Monitor jobs and retry hosted runner shortages
+        id: monitor
         env:
           GH_TOKEN: ${{ github.token }}
-          CTTR_EXPECTED_LAUNCHER: ${{ inputs.launcher_version }}
-          CTTR_CHANNEL_SHA256: ${{ inputs.channel_sha256 }}
-        run: node launcher/scripts/monitor-self-update.mjs
+        run: node launcher/scripts/monitor-actions.mjs self-update

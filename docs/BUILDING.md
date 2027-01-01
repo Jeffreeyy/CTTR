@@ -11,9 +11,20 @@ The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds 
 | [Launcher · Build packages](../.github/workflows/launcher-build.yml) | Build and test the four launcher and player pairs without publishing. |
 | [Launcher · Publish downloads and site](../.github/workflows/launcher-release.yml) | Publish signed updates, verify downloads, deploy the site and run desktop update tests for launcher releases. |
 | [Launcher · Test self-update](../.github/workflows/launcher-self-update.yml) | Start and monitor desktop tests. Retry only confirmed hosted runner shortages. |
+| [Build · Run native jobs](../.github/workflows/build-platforms.yml) | Internal builds for the launcher, player and release workflows. |
+| [Launcher · Run release jobs](../.github/workflows/launcher-publication.yml) | Internal release validation, builds, signing, publication, deployment and update checks. |
+| [Actions · Recover unassigned controllers](../.github/workflows/runner-recovery.yml) | Check whether a workflow failed before GitHub assigned a runner to its controller. |
 | [Launcher · Run platform tests](../.github/workflows/launcher-platform-tests.yml) | Internal workflow started by GitHub Actions to install the public update and verify each restart. |
 | [Player · Build Windows package](../.github/workflows/release.yml) | Produce a standalone Windows ZIP. |
 | [Player · Test Linux and macOS](../.github/workflows/player.yml) | Test and archive the standalone interpreter builds. |
+
+### When GitHub has no runners
+
+Start the usual build, test or release workflow. Its Ubuntu controller links to the individual jobs and waits for the final outcome. The Actions bot runs the jobs so it can retry a confirmed [hosted runner shortage](../launcher/README.md#hosted-runner-retries) without starting the entire workflow again. The original build run still contains the downloadable packages. Use that run ID to reuse a package build.
+
+A separate Windows workflow can retry an unassigned controller twice. It reads only GitHub metadata and runs the recovery script from the default branch. GitHub may send a failure notification before this fallback starts. If both runner pools are unavailable, check the run in Actions when capacity returns.
+
+### Standalone Windows build
 
 Open **Actions → Player · Build Windows package → Run workflow** on the default branch. The Windows workflow has two source choices.
 
@@ -22,9 +33,9 @@ Open **Actions → Player · Build Windows package → Run workflow** on the def
 | Latest published release | Uses the tag of GitHub's latest stable release. If there is no published release, it selects the highest stable `vX.Y.Z` tag. |
 | Selected branch or tag | Builds the commit selected in the Run workflow menu, including unreleased changes. |
 
-Leave **Windows runner** on `windows-2025` for normal builds. If a job stays queued without a runner, you can retry with `windows-2022`. Both images use the same pinned compiler, build command and tests.
+Leave **Windows runner** on `windows-2025` for normal builds. The automatic retries keep the selected image. You can also start a separate build with `windows-2022`. Both images use the same pinned compiler, build command and tests.
 
-The runner checks out the source, builds in Release mode, runs CTest, checks the installed program and uploads a single ZIP under **Artifacts**. The summary shows its SHA-256 digest. The workflow has read-only repository access. It never tags commits, publishes releases or uploads a local profile. No game files or additional secrets are needed.
+The runner checks out the source, builds in Release mode, runs CTest, checks the installed program and uploads a single ZIP under **Artifacts**. The summary shows its SHA-256 digest. The build job has read-only repository access. It never tags commits, publishes releases or uploads a local profile. No game files or additional secrets are needed.
 
 The portable Windows edition starts with `v0.1.6`. For `v0.1.5`, the build applies the built-in relay change to a working copy of the tagged interpreter and produces a filename ending in `-interpreter.zip`.
 
