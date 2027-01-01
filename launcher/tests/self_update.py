@@ -142,11 +142,12 @@ def main():
         subprocess.run(["codesign", "--verify", "--deep", "--strict", path.parents[2]], check=True)
     if windows(path) != visible:
         raise RuntimeError("Replacement window did not survive the final check")
-    message = (f"{TARGET} | v{START} → v{expected} | original PID {first.pid} exited | "
+    message = (f"{TARGET} | v{START} to v{expected} | original PID {first.pid} exited | "
                f"new PID {next(iter(visible))} kept its window open for at least 15 seconds")
     print(message)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-        summary.write(f"### Passed on {TARGET}\n\n{message}\n\nInstalled SHA-256 \x60{after}\x60\n")
+        summary.write(f"### Passed on {TARGET}\n\n{message}\n\n")
+        summary.write(f"Original SHA-256 `{before}`\n\nInstalled SHA-256 `{after}`\n")
 
 
 if __name__ == "__main__":

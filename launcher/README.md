@@ -50,7 +50,7 @@ After publication, `node scripts/verify-public.mjs` fetches the signed list anon
 
 Run [Test launcher self-update and restart](https://github.com/Jeffreeyy/CTTR/actions/workflows/launcher-self-update.yml) from **main** after publishing. Each fresh GitHub-hosted desktop builds a test copy labeled v0.0.1. The workflow changes only the version in the runner's checkout. It starts the app once with automatic updates enabled and lets it download the signed public release. No signing secret or release write access is needed.
 
-The test waits for the original process to exit and a different process to keep a visible launcher window open for at least 15 seconds. It checks that the installed executable changed, verifies the Windows product version or Mac bundle version and signature, and compares the Linux AppImage with the public package digest. Linux uses an Xvfb desktop. The run summary records both process IDs and the installed digest. The runner is disposable. Do not run this installation test on a personal desktop.
+The test waits for the original process to exit and a different process to keep a visible launcher window open for at least 15 seconds. It checks that the installed executable changed, verifies the Windows product version or Mac bundle version and signature, and compares the Linux AppImage with the public package digest. Linux uses an Xvfb desktop. The run summary records both process IDs and both SHA-256 digests so you can compare the original and updated executables. The runner is disposable. Do not run this installation test on a personal desktop.
 
 ## Static page
 
