@@ -73,6 +73,41 @@ test("only the unclaimed Apple silicon job retries and recovery leaves no failur
   assert.deepEqual(f.failures, [])
 })
 
+test("an empty 201 and a stale run status after requeue never cause a duplicate POST", async (t) => {
+  const writes = [],
+    delays = []
+  let polls = 0
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    const path = new URL(url).pathname.replace("/repos/Jeffreeyy/CTTR", "")
+    if (options.method === "POST") {
+      writes.push(path)
+      return new Response(null, { status: 201 })
+    }
+    if (path === "/actions/runs/77") {
+      const current = ++polls >= 3
+      return Response.json({
+        status: "completed",
+        run_attempt: current ? 2 : 1,
+        conclusion: current ? "success" : "failure",
+      })
+    }
+    if (path === "/check-runs/102/annotations") return Response.json([shortage])
+    assert.equal(path, `/actions/runs/77/attempts/${polls === 1 ? 1 : 2}/jobs`)
+    return Response.json({
+      jobs: platforms.map((os, i) => ({
+        id: 100 + i,
+        labels: [os],
+        status: "completed",
+        conclusion: "success",
+        ...(polls === 1 && os === "macos-15" ? unavailable : {}),
+      })),
+    })
+  })
+  await monitor(77, { wait: async (ms) => delays.push(ms), report: () => {} })
+  assert.deepEqual(writes, ["/actions/jobs/102/rerun"])
+  assert.deepEqual(delays, [30000, 20000])
+})
+
 test("a persistent shortage exhausts two retries per platform", async () => {
   const row = { jobs: { "windows-2025": unavailable } }
   const f = fixture([row, row, row])

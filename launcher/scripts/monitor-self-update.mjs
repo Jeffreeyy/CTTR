@@ -30,7 +30,9 @@ async function api(path, body) {
         signal: AbortSignal.timeout(30_000),
       })
       if (!result.ok) throw Error(method + " " + path + " returned HTTP " + result.status)
-      return await result.json()
+      // Re-running a job can return 201 with an empty body.
+      const text = await result.text()
+      return text ? JSON.parse(text) : null
     } catch (error) {
       // Never replay a write with an unknown outcome.
       if (method !== "GET" || attempt >= 3) throw error

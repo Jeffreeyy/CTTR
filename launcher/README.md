@@ -58,6 +58,8 @@ If GitHub assigns no runner, runs no steps and reports a hosted capacity failure
 
 The bot's attempts are visible in Actions. A recovered shortage leaves the parent green. A failed test or exhausted retry budget fails the parent and leaves published downloads live. [GitHub Actions notifications](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs) follow your account preferences. For failure alerts only, select **Only notify for failed workflows** under [Settings → Notifications → Actions](https://github.com/settings/notifications). No issue is opened.
 
+Run `npm test` to check the retry policy locally. The tests simulate capacity failures, cancellations, exhausted retries and a delayed GitHub status update without dispatching real jobs.
+
 To recheck the full handoff, run **Launcher · Publish downloads and site** on **main**, leave the build ID empty and select **Test the existing public downloads and self-update without publishing**. This mode expects the versions on main to match the live release and skips signing, uploads and Pages. To test only the desktop updates against the current channel, run **Launcher · Test self-update** on **main**.
 
 The test waits for the original process to exit and a different process to keep a visible launcher window open for at least 15 seconds. It checks that the installed executable changed, verifies the Windows product version or Mac bundle version and signature, and compares the Linux AppImage with the public package digest. Linux uses an Xvfb desktop. The run summary records both process IDs and both SHA-256 digests so you can compare the original and updated executables. The runner is disposable. Do not run this installation test on a personal desktop.
