@@ -19,6 +19,10 @@
 #endif
 #include <SDL.h>
 #include <SDL_syswm.h>
+// Xlib exports Status as a macro. Keep it out of the lobby and quick menu headers.
+#ifdef Status
+#undef Status
+#endif
 #include "match_surface.hpp"
 #ifdef __APPLE__
 #include <SDL_metal.h>
