@@ -121,7 +121,8 @@ def launch(exe, iso, profile, folder, args, *, interactive=False, **extra):
     folder.mkdir(parents=True, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CTTR_", "PS2_"))}
     env.update(CTTR_USER_DIR=str(profile), PS2_NO_LOG_COPY="1", PS2_NO_BEEP="1",
-               PS2_GS="pcsx2", PS2_GS_API="d3d12", CTTR_RENDER="1", CTTR_GEOMETRY="0",
+               PS2_GS="pcsx2", PS2_GS_API="vulkan" if sys.platform == "linux" else "d3d12",
+               CTTR_RENDER="1", CTTR_GEOMETRY="0",
                CTTR_VIEW="640x448", PS2_SCALE="1")
     if not interactive:
         env.update(PS2_PAD_NO_HARDWARE="1", PS2_WINDOW_HIDDEN="1")
@@ -130,7 +131,7 @@ def launch(exe, iso, profile, folder, args, *, interactive=False, **extra):
     command = [exe, "--game-dir", profile, "--disc", iso, "--no-record", *args]
     with log.open("wb") as out:
         result = subprocess.run(command, env=env, cwd=folder, stdout=out,
-                                stderr=subprocess.STDOUT, timeout=None if interactive else 300)
+                                stderr=subprocess.STDOUT, timeout=None if interactive else 1200 if "--optimize" in args else 300)
     text = log.read_text(errors="replace")
     if result.returncode or ("--frames" in args and "frame limit reached" not in text):
         raise RuntimeError(f"Player failed. See {log}")
@@ -168,17 +169,20 @@ def prepare(exe, iso):
     print(f"Check the progress and entrance captures in {FIXTURE}", flush=True)
 
 
-def prepare_race(exe, iso, slot, state):
+def race_presses():
     # Drive the Tracks -> Race -> Tiki Turbo, normal speed, first car.
     # Start on the same field as the park so both runs use the same clocks.
-    presses = (*MENU, "3150:down:6", *(f"{n}:cross:8" for n in range(3210, 3990, 110)),
-               "4090:right:7", "4150:cross:8", "4360:cross:13", "4490:cross:15",
-               "4580:cross:1021")
+    return (*MENU, "3150:down:6", *(f"{n}:cross:8" for n in range(3210, 3990, 110)),
+            "4090:right:7", "4150:cross:8", "4360:cross:13", "4490:cross:15",
+            "4580:cross:1021")
+
+
+def prepare_race(exe, iso, slot, state):
     with tempfile.TemporaryDirectory(dir=BASE) as tmp:
         tmp = Path(tmp)
         saves.atomic(tmp/SLOT, slot)
         launch(exe, iso, tmp, BASE/"race-start",
-               ["--frames", str(START+10), *switches("--press", presses),
+               ["--frames", str(START+10), *switches("--press", race_presses()),
                 "--frames-dir", tmp, "--frame-every", "100000", "--frame-at", str(START),
                 "--save-state", f"{START}:{tmp/state.name}"], PS2_NO_LIMIT="1")
         (tmp/f"frame_{START:05d}.ppm").replace(FIXTURE/"race.ppm")

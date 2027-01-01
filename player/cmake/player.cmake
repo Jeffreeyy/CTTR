@@ -11,9 +11,9 @@ if(WIN32)
     target_link_options(cttr_core INTERFACE -static)
 endif()
 
-option(CTTR_PORTABLE "Prepare a Windows player that compiles locally on first use" OFF)
-if(CTTR_PORTABLE AND (CTTR_ISO OR NOT WIN32 OR NOT CTTR_HARDWARE))
-    message(FATAL_ERROR "The portable package requires the Windows hardware player and no build-time ISO")
+option(CTTR_PORTABLE "Prepare a player that compiles locally on first use" OFF)
+if(CTTR_PORTABLE AND (CTTR_ISO OR NOT hardware_default OR NOT CTTR_HARDWARE))
+    message(FATAL_ERROR "The portable package requires Windows or Linux x64 hardware rendering and no build-time ISO")
 endif()
 if(CTTR_ISO OR CTTR_PORTABLE)
     find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
@@ -116,12 +116,16 @@ if(CTTR_PORTABLE)
     # Reuse the disc-free device implementations. Only these four translation
     # units differ between the interpreter and the accelerated player. Never
     # include cttr_code, generated objects, or any previous training data.
-    target_sources(CTTR PRIVATE host/optimize.cpp)
+    if(WIN32)
+        target_sources(CTTR PRIVATE host/optimize.cpp)
+    else()
+        target_sources(CTTR PRIVATE host/optimize_linux.cpp)
+    endif()
     set_property(SOURCE host/start.cpp APPEND PROPERTY COMPILE_DEFINITIONS
         "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,CTTR>:CTTR_PORTABLE>")
     add_library(cttr_offline STATIC ${disc_sources}
-        "$<FILTER:$<TARGET_OBJECTS:CTTR>,EXCLUDE,/(host/(start|optimize)|runtime/src/kernel)\\.cpp\\.obj$>"
-        "$<FILTER:$<TARGET_OBJECTS:cttr_execution>,EXCLUDE,/(ee_interpreter|ee_execute)\\.cpp\\.obj$>")
+        "$<FILTER:$<TARGET_OBJECTS:CTTR>,EXCLUDE,/(host/(start|optimize|optimize_linux)|runtime/src/kernel)\\.cpp\\.(o|obj)$>"
+        "$<FILTER:$<TARGET_OBJECTS:cttr_execution>,EXCLUDE,/(ee_interpreter|ee_execute)\\.cpp\\.(o|obj)$>")
     target_compile_definitions(cttr_offline PRIVATE SDL_MAIN_HANDLED PS2_GS_PCSX2 CTTR_VERSION="${PROJECT_VERSION}")
     target_link_libraries(cttr_offline PRIVATE cttr_config SDL2-static)
     install(TARGETS cttr_offline cttr_catalog SDL2-static cttr_prompts ps2pcsx2gs

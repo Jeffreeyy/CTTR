@@ -1,4 +1,4 @@
-"""Build the disc-free Windows first-run kit. Use only declared inputs."""
+"""Build the disc-free first-run kit. Use only declared inputs."""
 import hashlib
 from pathlib import Path
 import re
@@ -20,23 +20,25 @@ int main() { return 0; }
 '''
 LIBS = {"cttr_catalog.exe", "libcttr_offline.a", "libcttr_prompts.a",
         "libps2pcsx2gs.a", "libSDL2.a"}
+LINUX_LIBS = LIBS - {"cttr_catalog.exe"} | {"cttr_catalog"}
 
 
 def headers(root, tools):
-    result = subprocess.run([tools / "bin/clang++.exe", "-std=gnu++20", "-msse4.1", "-O3",
+    compiler = tools / "bin/clang++.exe" if tools else "clang++"
+    result = subprocess.run([compiler, "-std=gnu++20", "-msse4.1", "-O3",
                              "-DNDEBUG", "-I", root / "recomp", "-H", "-E", "-x", "c++", "-"],
                             input=PROBE.encode(), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     if result.returncode:
         raise RuntimeError(result.stderr.decode(errors="replace"))
     for name in sorted(set(re.findall(r"^\.+ (.+)$", result.stderr.decode(), re.M))):
         path = Path(name.strip()).resolve(strict=True)
-        if path.is_relative_to(tools):
+        if tools and path.is_relative_to(tools):
             yield "tools/" + path.relative_to(tools).as_posix(), path
         elif path.is_relative_to(root) and path.relative_to(root).parts[0] in ("native", "recomp", "player"):
             if path.suffix not in {".hpp", ".h", ".inc"}:
                 raise ValueError(f"Unexpected project dependency {path}")
             yield path.relative_to(root).as_posix(), path
-        else:
+        elif tools or not path.is_relative_to("/usr"):
             raise ValueError(f"Unexpected external header {path}")
 
 
@@ -73,18 +75,24 @@ def runtime(tools):
 
 def stage(folder, tools, root):
     files = dict(headers(root, tools))
-    for path in runtime(tools):
-        files["tools/" + path.relative_to(tools).as_posix()] = path
+    if tools:
+        for path in runtime(tools):
+            files["tools/" + path.relative_to(tools).as_posix()] = path
+    else:
+        files["__main__.py"] = root / "player/optimizer/linux.py"
     for name in ("player/generate.py", "recomp/translate.py", "recomp/operations.py",
                  "recomp/ee_opcodes.inc", "recomp/vectors.py", "recomp/vector_ops.py"):
         files[name] = root / name
     files["build.py"] = root / "player/optimizer/build.py"
-    for name in LIBS:
+    for name in LIBS if tools else LINUX_LIBS:
         files["lib/" + name] = folder / "optimizer/lib" / name
     digest = hashlib.sha256()
-    for name in ("CTTR.exe", "shaderc_shared.dll"):
+    for name in (("CTTR.exe", "shaderc_shared.dll") if tools else ("CTTR", "lib/libshaderc_shared.so.1")):
         digest.update(hashlib.sha256((folder / name).read_bytes()).digest())
-    with ZipFile(folder / "optimizer.pak", "w", ZIP_DEFLATED, compresslevel=5) as archive:
+    # Linux embeds a Python zip application after the ELF image. This keeps
+    # the kit inside the executable verified by existing launchers.
+    output = folder / ("optimizer.pak" if tools else "CTTR")
+    with ZipFile(output, "w" if tools else "a", ZIP_DEFLATED, compresslevel=5) as archive:
         for name, path in sorted(files.items()):
             data = path.read_bytes()
             archive.writestr(name, data)

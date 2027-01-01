@@ -2571,6 +2571,9 @@ static void fetch_memory() {
 void close_backend() {
     if (!g_backend_open) return;
     g_backend.load()->close();
+    // Vulkan can register exit handlers even after the initial shader build.
+    // Finish our logs and audio before driver teardown in single-thread runs.
+    os::end_before_driver_teardown();
     g_backend_open = false;
     g_backend.store(nullptr);
 }

@@ -1,4 +1,4 @@
-"""First-run Windows build. The only game input is the player's own US ISO."""
+"""First-run build. The only game input is the player's own US ISO."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout, redirect_stderr
 import os
@@ -11,7 +11,8 @@ import traceback
 
 KIT = Path(__file__).resolve().parent
 LIB = KIT / "lib"
-CLANG = KIT / "tools/bin/clang++.exe"
+WINDOWS = sys.platform == "win32"
+CLANG = KIT / "tools/bin/clang++.exe" if WINDOWS else Path("/usr/bin/clang++")
 
 
 def progress(message):
@@ -35,12 +36,13 @@ def build(disc, cache, work, base):
            if k not in ("CPATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH",
                         "C_INCLUDE_PATH", "INCLUDE", "LIB", "CCC_OVERRIDE_OPTIONS")
            and not k.startswith(("CTTR_", "PS2_"))}
-    env["PATH"] = os.pathsep.join([str(CLANG.parent), str(Path(env["SYSTEMROOT"]) / "System32")])
-    env["TEMP"] = env["TMP"] = str(work)
+    env["PATH"] = (os.pathsep.join([str(CLANG.parent), str(Path(env["SYSTEMROOT"]) / "System32")])
+                   if WINDOWS else "/usr/bin:/bin")
+    env["TEMP"] = env["TMP"] = env["TMPDIR"] = str(work)
 
     def run(*cmd):
         result = subprocess.run(cmd, cwd=work, env=env, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
         if result.stdout:
             print(result.stdout.decode(errors="replace"))
         result.check_returncode()
@@ -48,7 +50,7 @@ def build(disc, cache, work, base):
     # Keep narrow arguments to the C++ catalog ASCII even in a Unicode profile.
     progress("Checking the disc and preparing the CPU and vector programs...")
     generate(disc, work)
-    run(LIB / "cttr_catalog.exe", ".", "catalog.txt", "--disc-only")
+    run(LIB / ("cttr_catalog.exe" if WINDOWS else "cttr_catalog"), ".", "catalog.txt", "--disc-only")
     vectors.generate(work / "catalog.txt", work)
 
     def compile_unit(source):
@@ -74,15 +76,22 @@ def build(disc, cache, work, base):
 
     progress("Linking and checking the accelerated player...")
     # Use the same whole-archive order as ps2_link_pcsx2_gs (SSE4.1 first).
-    run(CLANG, "-static", "-mwindows", "-Wl,--stack,16777216", *objects,
-        "-Wl,--whole-archive", LIB / "libcttr_offline.a", LIB / "libps2pcsx2gs.a",
-        "-Wl,--no-whole-archive", LIB / "libcttr_prompts.a", LIB / "libSDL2.a",
-        *(f"-l{name}" for name in PLATFORM), "-o", "CTTR.exe")
-    shutil.copyfile(base / "shaderc_shared.dll", work / "shaderc_shared.dll")
-    run(work / "CTTR.exe", "--check-iso", "--disc", disc)
+    libraries = ["-Wl,--whole-archive", LIB / "libcttr_offline.a", LIB / "libps2pcsx2gs.a",
+                 "-Wl,--no-whole-archive", LIB / "libcttr_prompts.a", LIB / "libSDL2.a"]
+    if WINDOWS:
+        run(CLANG, "-static", "-mwindows", "-Wl,--stack,16777216", *objects, *libraries,
+            *(f"-l{name}" for name in PLATFORM), "-o", "CTTR.exe")
+        runtime, player = "shaderc_shared.dll", "CTTR.exe"
+    else:
+        run(CLANG, *objects, *libraries, "-ldl", "-lm", "-pthread", "-Wl,-rpath,$ORIGIN/lib", "-o", "CTTR")
+        runtime, player = "lib/libshaderc_shared.so.1", "CTTR"
+        (work / "lib").mkdir()
+        (cache / "lib").mkdir(exist_ok=True)
+    shutil.copyfile(base / runtime, work / runtime)
+    run(work / player, "--check-iso", "--disc", disc)
     # Publish the executable last. An interrupted or failed build must never
     # look like a warm start. Temporary disc data is removed on normal exit.
-    for name in ("shaderc_shared.dll", "CTTR.exe"):
+    for name in (runtime, player):
         (work / name).replace(cache / name)
 
 

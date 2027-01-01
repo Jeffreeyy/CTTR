@@ -24,7 +24,9 @@ if (system === "macos") {
 const player =
   system === "windows"
     ? "windows-x64.zip"
-    : system + "-" + (arch === "aarch64" ? "arm64" : arch) + "-interpreter.tar.gz"
+    : system === "linux"
+      ? "linux-x86_64.tar.gz"
+      : "macos-" + (arch === "aarch64" ? "arm64" : arch) + "-interpreter.tar.gz"
 copyFileSync(
   resolve(root, "out/CTTR-v" + versions.game + "-" + player),
   resolve(output, filename("game", platform)),

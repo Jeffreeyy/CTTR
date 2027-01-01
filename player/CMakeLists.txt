@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CTTR VERSION 0.2.4 LANGUAGES C CXX)
+project(CTTR VERSION 0.3.0 LANGUAGES C CXX)
 if(APPLE)
     # SDL uses Objective-C (.m), while the player uses Objective-C++ (.mm).
     enable_language(OBJC OBJCXX)

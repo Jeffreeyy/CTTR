@@ -10,6 +10,15 @@ Leave setup open until it finishes. Future launches reuse the private cache
 under %LOCALAPPDATA%\CTTR\Accelerated. Never share that cache or the ISO.
 The interpreter edition starts without setup and can run slowly.
 
+On Linux x64, keep CTTR and lib/ together. Use a Vulkan driver, Python
+3.10+ and Clang with C++ development files. On Ubuntu 24.04, run
+sudo apt install python3 clang build-essential
+The first launch prepares the accelerated player offline. Keep the setup
+window open. The private cache is under $XDG_CACHE_HOME/CTTR/Accelerated
+or ~/.cache/CTTR/Accelerated. Do not share that folder. If Python or
+clang++ is missing, the game uses the slower interpreter. To force it,
+start CTTR with --interpreter. Online and LAN rooms require Windows.
+
 Open Settings via pause, F1 or Guide. F11 toggles fullscreen. F3 releases
 the mouse. On foot, use WASD, Space to jump, E to interact and left click
 to spin. Race with W/S and A/D. Space clashes, E swaps roles and left

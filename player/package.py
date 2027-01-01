@@ -66,7 +66,7 @@ def notices(install, target, tools):
             print('=== ' + ' | '.join(names) + ' ===\n\n' + text + '\n', file=out)
 
 
-def stage(install, target, tools, root, hardware):
+def stage(install, target, tools, root, hardware, linux_portable=False):
     target.mkdir()
     notices(install, target, tools)
     files = ['PLAY.txt', APP.split('/')[0]]
@@ -74,9 +74,10 @@ def stage(install, target, tools, root, hardware):
         files.append('shaderc_shared.dll')
     elif SYSTEM == 'Linux' and (install / 'lib/libshaderc_shared.so.1').is_file():
         files.append('lib/libshaderc_shared.so.1')
-    if tools:
+    if tools or linux_portable:
         import portable
         portable.stage(install, tools, root)
+    if tools:
         files.append('optimizer.pak')
     for name in files:
         dest = target / name
@@ -105,6 +106,7 @@ def main():
     parser.add_argument('--no-launch', action='store_true', help='Skip player launch checks')
     parser.add_argument('--generic', action='store_true', help='Build the interpreter without a disc')
     parser.add_argument('--portable', type=Path, metavar='LLVM_MINGW', help='Bundle the offline Windows optimizer')
+    parser.add_argument('--linux', action='store_true', help='Embed the Linux x64 optimizer')
     parser.add_argument('--source', type=Path, default=ROOT, help='Release checkout to build')
     parser.add_argument('--build', type=Path, help='Override the intermediate build directory')
     parser.add_argument('--output', type=Path, default=ROOT / 'out')
@@ -115,8 +117,10 @@ def main():
     parser.add_argument('--software', action='store_true', help='Omit the hardware renderer')
     parser.add_argument('--recordings', type=Path, help='Optional private VU captures')
     args = parser.parse_args()
-    if sum(map(bool, (args.generic, args.portable, args.iso))) != 1 or (args.recordings and not args.iso):
-        parser.error('Choose an ISO, --generic or --portable. Only private builds accept recordings.')
+    if sum(map(bool, (args.generic, args.portable, args.linux, args.iso))) != 1 or (args.recordings and not args.iso):
+        parser.error('Choose an ISO, --generic, --linux or --portable. Only private builds accept recordings.')
+    if args.linux and (SYSTEM != 'Linux' or platform.machine() != 'x86_64' or args.software):
+        parser.error('--linux requires Linux x64 hardware rendering')
     if args.portable and (SYSTEM != 'Windows' or args.software):
         parser.error('--portable requires Windows hardware rendering')
     root = args.source.resolve(strict=True)
@@ -133,7 +137,8 @@ def main():
             parser.error('Missing portable launcher source')
         print(f'v{version} predates portable support. Building the interpreter.')
         tools = None
-    variant = 'private' if iso else 'portable' if tools else 'interpreter'
+    portable = bool(tools or args.linux)
+    variant = 'private' if iso else 'portable' if portable else 'interpreter'
     build = (args.build or ROOT / 'build' / (variant if root == ROOT else 'previous')).resolve()
     if SYSTEM == 'Windows' and root != ROOT and version == '0.1.5':
         source = legacy_player(root, build)
@@ -145,7 +150,7 @@ def main():
     config = ['cmake', '-S', source, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
               '-DBUILD_TESTING=ON', '-DCTTR_ISO=' + (str(iso) if iso else ''),
               '-DCTTR_RECORDINGS=' + (str(args.recordings.resolve(strict=True)) if args.recordings else ''),
-              '-DCTTR_PORTABLE=' + ('ON' if tools else 'OFF')]
+              '-DCTTR_PORTABLE=' + ('ON' if portable else 'OFF')]
     for option, path in [('FETCHCONTENT_SOURCE_DIR_SDL2', args.sdl), ('CTTR_SHADERC_ARCHIVE', args.shaderc),
                          ('CTTR_WGPU_ARCHIVE', args.wgpu)]:
         if path:
@@ -164,15 +169,17 @@ def main():
     with tempfile.TemporaryDirectory(dir=output, prefix='.stage-') as tmp:
         install, folder = Path(tmp) / 'install', Path(tmp) / 'CTTR'
         run('cmake', '--install', build, '--prefix', install, *(['--strip'] if SYSTEM == 'Windows' else []))
-        stage(install, folder, tools, root, not args.software)
+        stage(install, folder, tools, root, not args.software, args.linux)
         if not args.no_launch:
             run(sys.executable, source / 'tests/launch.py', folder / APP, *([iso] if iso else []))
             if tools:
                 run(sys.executable, ROOT / 'player/tests/portable_test.py', folder)
+            if args.linux:
+                run(sys.executable, ROOT / 'player/tests/linux_test.py', folder)
         if not iso:
             system = {'Windows': 'windows-x64', 'Darwin': 'macos-' + platform.machine(),
                       'Linux': 'linux-' + platform.machine()}[SYSTEM]
-            suffix = '' if tools else '-interpreter'
+            suffix = '' if portable else '-interpreter'
             result = archive(folder, Path(tmp) / f'CTTR-v{version}-{system}{suffix}')
             print('Archive:', result.replace(output / result.name))
         if SYSTEM == 'Windows' or iso:

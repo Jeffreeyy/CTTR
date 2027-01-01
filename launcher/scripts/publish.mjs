@@ -38,7 +38,7 @@ const notes = [
   info.private
     ? "This is a private test. Use your repository member account with [GitHub CLI](https://cli.github.com/) and run \x60gh auth login\x60 for automatic updates."
     : "[Download page and install guide](https://jeffreeyy.github.io/CTTR/) · The launcher checks for signed launcher and player updates automatically. No GitHub account is required.",
-  "Choose **Install**, then select your own US SLUS-21191 disc image. Windows supports online play. The macOS and Linux players are experimental.",
+  "Choose **Install**, then select your own US SLUS-21191 disc image. Linux uses Vulkan and needs Python 3.10+ and Clang with C++ development files for offline acceleration. Windows supports online play. The macOS player is experimental.",
   "### Offline installation",
   "Save [channel.json](" +
     releaseUrl +

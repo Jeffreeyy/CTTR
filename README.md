@@ -27,15 +27,15 @@
 
 1. **[Download CTTR Reimagined](https://jeffreeyy.github.io/CTTR/)** for your computer. The download page includes an install guide and links for every platform.
 2. Open the launcher and choose **Install** to download the player. Select your own **US PS2 ISO (SLUS-21191)** when prompted. Keep the image on your computer. The player reads it locally each time you play.
-3. Choose **Play**. On Windows, allow a few minutes for the first launch to prepare the accelerated player offline. Later launches reuse that cache.
+3. Choose **Play**. On Windows and Linux, allow a few minutes for the first launch to prepare the accelerated player offline. Later launches reuse that cache.
 
 | Platform | Install | Player |
 | --- | --- | --- |
 | Windows x64 | Run the installer. Your CPU needs SSE4.1. | Accelerated, with Direct3D 12 or Vulkan. Supports online and LAN rooms. |
 | macOS · Apple silicon or Intel | Extract the matching archive and move the app to Applications. | Experimental interpreter with Metal. The app is ad hoc signed and unnotarized. |
-| Linux x64 | Make the AppImage executable in a writable folder. Requires FUSE 2 support. | Experimental interpreter with Vulkan. |
+| Linux x64 | Make the AppImage executable in a writable folder. Requires FUSE 2 support. | Vulkan and SSE4.1. Install Python 3.10+ and Clang with C++ development files for [offline acceleration](docs/BUILDING.md#linux-and-macos). |
 
-The launcher checks for signed **launcher and player updates** on startup and every 15 minutes while idle. Use **Settings → Check now** to check manually. No GitHub account is required. See [offline installation, verification and repair](launcher/README.md#play) or get the [standalone Windows player](https://github.com/Jeffreeyy/CTTR/releases/latest).
+The launcher checks for signed **launcher and player updates** on startup and every 15 minutes while idle. Use **Settings → Check now** to check manually. No GitHub account is required. See [offline installation, verification and repair](launcher/README.md#play) or get the [standalone Windows and Linux players](https://github.com/Jeffreeyy/CTTR/releases/latest).
 
 ## Play together on Windows
 

@@ -15,4 +15,5 @@
 - Only package declared runtime files and required notices. Never distribute disc-derived code, caches, captures, profiles, test tools or local credentials. A Windows release must build from a clean checkout without an ISO.
 - Keep the default Windows relay in the executable. Use `CTTR_LOBBY_URL` for runtime overrides. Check that packaging and deployment keep server configuration files out of player folders and archives.
 - Run the applicable automated tests and check the documented commands and links. For packaging changes, build the release, check the archive contents and exercise offline setup with an isolated profile when a local disc is available. Report what passed, what remains unverified and any behavior changes.
+- On Linux, test the embedded optimizer and Vulkan with `bash player/tests/unix_package.sh` in a clean checkout. For both portable players, use the [private gameplay check](docs/BUILDING.md#verification-and-cleanup) with a local disc. Keep captures and compiled players out of Actions and releases.
 - Do not publish a release, push source or deploy the lobby without the user's authorization.

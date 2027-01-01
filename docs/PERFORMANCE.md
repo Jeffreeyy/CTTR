@@ -1,6 +1,12 @@
 # Performance and replay testing
 
-Use the [portable Windows build](BUILDING.md#portable-windows-package) and complete offline setup before measuring. A headless run without a prepared cache can fall back to the interpreter. In the log, look for a loaded program table and compiled vector programs. The tested US disc produces 258 CPU pages, 137 VU1 programs and four VU0 programs.
+Use the [portable Windows build](BUILDING.md#portable-windows-package) or [Linux x64 build](BUILDING.md#linux-x64) and complete offline setup before measuring. A headless run without a prepared cache can fall back to the interpreter. In the log, look for a loaded program table and compiled vector programs. The tested US disc produces 258 CPU pages, 137 VU1 programs and four VU0 programs.
+
+## Linux and Windows gameplay checks
+
+The [private disc test](BUILDING.md#verification-and-cleanup) checks a fresh installation, saving, racing and resuming a race. Compare the title, save confirmation and race captures in the test directory. Frame export runs on a single thread. The final replay uses the normal threaded player without frame export. Check the process exit code as well as the frame count to catch graphics driver failures during shutdown.
+
+The v0.3.0 Linux tests used Ubuntu 24.04 x64, X11 under Xvfb, Mesa llvmpipe Vulkan and dummy audio. A separate window run used keyboard input to create a save, then reloaded the Tiki Turbo checkpoint with enhanced graphics at 1280 × 720. Software Vulkan ran below real time with audio underruns. Physical Linux GPU performance, audio hardware and Wayland remain unverified. Windows checks used a GeForce RTX 3080 Ti with Direct3D 12 and Vulkan.
 
 ## Race rendering
 

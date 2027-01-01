@@ -4,12 +4,12 @@
     "summary": "Install CTTR, check your disc and get signed updates from one place."
   },
   "game": {
-    "title": "The Multiplayer Update",
-    "summary": "Race with up to 8 players on Windows, online or over LAN.",
+    "title": "Accelerated play on Linux",
+    "summary": "Prepare the Linux player from your own disc and race with Vulkan.",
     "items": [
-      ["Online and LAN races", "Create a room on Windows and share the eight-digit code with friends. Everyone needs the same player version."],
-      ["Four ways to compete", "Choose Race, Grand Prix, Battle Arena or Stunt Arena. Keep your driver and car between matches."],
-      ["Clearer racing at speed", "Boost leaves less ghosting. Track scenery stays visible farther ahead, and tire marks follow the road."]
+      ["First launch on Linux", "Install Python 3.10+ and Clang with C++ development files. Choose Play and leave the setup window open for a few minutes."],
+      ["Offline setup", "Windows and Linux prepare a private player on your computer. Later launches reuse it. Keep your US disc image available."],
+      ["Racing with friends", "Online and LAN rooms still require Windows. Make sure everyone updates to the same player version before joining."]
     ]
   }
 }

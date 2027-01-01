@@ -16,7 +16,7 @@ The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds 
 | [Actions · Recover unassigned controllers](../.github/workflows/runner-recovery.yml) | Check whether a workflow failed before GitHub assigned a runner to its controller. |
 | [Launcher · Run platform tests](../.github/workflows/launcher-platform-tests.yml) | Internal workflow started by GitHub Actions to install the public update and verify each restart. |
 | [Player · Build Windows package](../.github/workflows/release.yml) | Produce a standalone Windows ZIP. |
-| [Player · Test Linux and macOS](../.github/workflows/player.yml) | Test and archive the standalone interpreter builds. |
+| [Player · Test Linux and macOS](../.github/workflows/player.yml) | Test and archive the Linux portable player and macOS interpreter. |
 
 ### When GitHub has no runners
 
@@ -39,7 +39,7 @@ The runner checks out the source, builds in Release mode, runs CTest, checks the
 
 The portable Windows edition starts with `v0.1.6`. For `v0.1.5`, the build applies the built-in relay change to a working copy of the tagged interpreter and produces a filename ending in `-interpreter.zip`.
 
-To prepare a new release, set the version in `player/CMakeLists.txt`, push the commit and run **Selected branch or tag**. Verify the run's commit, ZIP contents and SHA-256 digest. Tag that exact commit as `vX.Y.Z` and attach the tested ZIP and `SHA256SUMS.txt` to the GitHub release. See [GitHub's workflow guide](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow) for manual dispatch requirements.
+To prepare a new release, set the version in `player/CMakeLists.txt` and update `launcher/notes.json`. Build both portable players, verify their contents and run the [private disc test](#verification-and-cleanup). Push the tested commit and tag it as `vX.Y.Z`. Attach the Windows ZIP, Linux tar.gz and `SHA256SUMS.txt` to the GitHub release. The signed launcher channel and site build automatically on publication. For standalone Actions builds, select the same revision in both workflows.
 
 ## Portable Windows package
 
@@ -111,15 +111,44 @@ Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64
 
 When modifying the window host, build with the SDL X11 backend enabled on Linux. Its system window header defines a `Status` macro that conflicts with the lobby type. Keep the macro local to the system headers.
 
-Run **Player · Test Linux and macOS** in Actions to download the tested interpreter archives from the run's **Artifacts** section. On macOS, enable Objective-C and Objective-C++ before configuring SDL. Keep the Objective-C++ standard on the player target so SDL's Objective-C sources compile with their own flags.
+Use Clang or AppleClang with C++20 support, Python 3.10+, CMake 3.24+ and Ninja. See the [native jobs](../.github/workflows/build-platforms.yml) for Linux development packages. **Player · Test Linux and macOS** provides standalone archives under **Artifacts**. The launcher and standalone jobs share [the same package checks](../player/tests/unix_package.sh).
 
-Use Clang or AppleClang with C++20 support, Python 3.10+, CMake 3.24+ and Ninja. See the [native checks](../.github/workflows/player.yml) for Linux development packages. Run `python3 player/package.py --generic` to test and package the interpreter under `out/`. The macOS application is unsigned. Both systems still need native playtesting.
+### Linux x64
+
+The portable player uses Vulkan. Keep the executable, `lib/libshaderc_shared.so.1`, `PLAY.txt` and `LICENSES.txt` together. For accelerated play install Python 3.10+, Clang and the C++ standard library development files. On Ubuntu 24.04 run `sudo apt install python3 clang build-essential` before choosing **Play**. The launcher AppImage also needs FUSE 2.
+
+The first launch runs a disc-free setup archive embedded in the player. It uses `/usr/bin/python3` and `/usr/bin/clang++` to build locally from your own ISO. Keep the progress window open. The private player, shader library and `build.log` live in `$XDG_CACHE_HOME/CTTR/Accelerated/<build ID>` or `~/.cache/CTTR/Accelerated/<build ID>`. This location needs execution permission. Keep the cache private. Rebuilding it leaves your profile and saves intact.
+
+If either tool is missing, an interactive launch warns you and uses the slower interpreter. Use `--interpreter` to select it explicitly. A cold `--frames` run skips compilation. Use `--optimize` to prepare or check the accelerated player first. These commands start from a clean Linux checkout with the build dependencies installed.
+
+```sh
+python3 -B player/package.py --linux --jobs 3
+tar -xzf out/CTTR-v*-linux-x86_64.tar.gz -C out
+out/CTTR/CTTR --optimize --disc "/path/to/your.iso"
+out/CTTR/CTTR --disc "/path/to/your.iso"
+```
+
+For CI without an ISO, install `mesa-vulkan-drivers xvfb xauth` and run `bash player/tests/unix_package.sh` in a clean checkout. The Linux probe links a disposable executable against the installed optimizer libraries and presents a frame in an X11 window. It also checks failed setup, interpreter selection and cache reuse. Use `python3 -B player/package.py --generic` for an interpreter-only archive.
+
+### macOS
+
+Run `python3 -B player/package.py --generic` to test and package the interpreter under `out/`. Enable Objective-C and Objective-C++ before configuring SDL. Keep the Objective-C++ standard on the player target so SDL's Objective-C sources compile with their own flags. This player still needs native disc playtesting.
 
 For local dependency archives, `player/package.py` accepts `--sdl` with an SDL 2.32.10 source tree, `--shaderc` with Silk.NET.Shaderc.Native 2.23.0 on Windows or Linux, and `--wgpu` with wgpu-native v29.0.1.1 on macOS. The Windows script also looks in `build/tools/` for `SDL2-2.32.10/` and `shaderc.zip`.
 
 ## Verification and cleanup
 
 Run `ctest --test-dir build/portable --output-on-failure` to repeat Windows unit tests. Use the full build command for installed package and setup checks. [Performance tests](PERFORMANCE.md) use a separate generated profile. The [multiplayer guide](MULTIPLAYER.md) covers local server checks.
+
+For a private end-to-end check, extract the release archive and run the matching command. The test creates a fresh compiler cache, profile, logs and frame captures under a unique `build/gameplay-*` directory. It verifies offline setup, accelerated execution, a new save, a Tiki Turbo checkpoint and a threaded race restart. The test uses dummy audio and a hidden window. Never upload the resulting directory.
+
+```powershell
+python -B player/tests/gameplay.py out/CTTR/CTTR.exe "ISO/Crash Tag Team Racing (USA).iso"
+```
+
+```sh
+xvfb-run -a python3 -B player/tests/gameplay.py out/CTTR/CTTR "/path/to/your.iso"
+```
 
 On Windows, the `match_surface` test starts a hidden SDL player and attaches two successive match surfaces. It checks Win32 parentage, client size after a resize, visibility during loading and host controls, and survival of the original window after each match. Keep the player linked with the pinned static SDL version and repeat the keyboard and mouse focus checks when updating SDL.
 
