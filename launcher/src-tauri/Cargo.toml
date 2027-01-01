@@ -1,0 +1,33 @@
+[package]
+name = "cttr-launcher"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-updater = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+semver = { version = "1", features = ["serde"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "blocking"] }
+base64 = "0.22"
+minisign-verify = "0.3"
+sha2 = "0.10"
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 1

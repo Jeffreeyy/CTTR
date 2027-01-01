@@ -4,6 +4,10 @@ CTTR is an unofficial desktop player for the US PlayStation 2 edition of *Crash 
 
 [Windows releases](https://github.com/Jeffreeyy/CTTR/releases/latest) · [Build guide](docs/BUILDING.md) · [Controls](docs/CONTROLS.md) · [Multiplayer](docs/MULTIPLAYER.md) · [Saves](docs/SAVES.md) · [Performance](docs/PERFORMANCE.md)
 
+## CTTR Reimagined launcher
+
+The [desktop launcher](launcher/) installs the player, checks for signed updates and validates your own US ISO. Windows x64, Linux x64 and macOS on Apple silicon and Intel share the same interface. See [launcher setup and builds](launcher/README.md) for private downloads, offline use and platform limitations. The existing source shortcut and direct player builds remain available.
+
 ## Play on Windows
 
 1. Download the Windows x64 ZIP and extract the whole `CTTR` folder. Choose the portable edition when available. Older releases marked `interpreter` may run slowly.

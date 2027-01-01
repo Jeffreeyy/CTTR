@@ -1,0 +1,15 @@
+{
+  "launcher": {
+    "title": "Welcome to Trackside",
+    "summary": "Install CTTR, check your disc and get signed updates from one place."
+  },
+  "game": {
+    "title": "The Multiplayer Update",
+    "summary": "Race with up to 8 players on Windows, online or over LAN.",
+    "items": [
+      ["Online and LAN races", "Create a room on Windows and share the eight-digit code with friends. Everyone needs the same player version."],
+      ["Four ways to compete", "Choose Race, Grand Prix, Battle Arena or Stunt Arena. Keep your driver and car between matches."],
+      ["Clearer racing at speed", "Boost leaves less ghosting. Track scenery stays visible farther ahead, and tire marks follow the road."]
+    ]
+  }
+}

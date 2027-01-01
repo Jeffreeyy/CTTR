@@ -1,0 +1,90 @@
+name: Build and test launcher packages
+on:
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: ${{ matrix.os }} / ${{ matrix.bundle }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            bundle: nsis
+          - os: ubuntu-24.04
+            bundle: appimage
+          - os: macos-15
+            bundle: app
+          - os: macos-15-intel
+            bundle: app
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/build/launcher
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build libasound2-dev libpulse-dev libudev-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libwayland-dev libxkbcommon-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64
+      - name: Cache Rust dependencies
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/launcher/release
+          key: launcher-${{ matrix.os }}-${{ hashFiles('launcher/src-tauri/Cargo.lock') }}
+      - name: Prepare desktop tooling
+        working-directory: launcher
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: Test native launcher code
+        working-directory: launcher
+        run: cargo test --release --locked --manifest-path src-tauri/Cargo.toml
+      - name: Bundle the launcher
+        working-directory: launcher
+        env:
+          NO_STRIP: "true"
+        run: npm run build -- --ci --bundles ${{ matrix.bundle }}
+      - name: Test and package the portable Windows player
+        if: runner.os == 'Windows'
+        run: ./build-player.ps1 -Jobs 4
+      - name: Test and package the native player
+        if: runner.os != 'Windows'
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          python3 -B player/package.py --generic --jobs 3
+          tar -xzf out/CTTR-*-interpreter.tar.gz -C out
+          test -s out/CTTR/LICENSES.txt
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 player/tests/launch.py out/CTTR/CTTR
+            python3 -c 'import ctypes; ctypes.CDLL("./out/CTTR/lib/libshaderc_shared.so.1")'
+          else
+            python3 player/tests/launch.py out/CTTR/CTTR.app/Contents/MacOS/CTTR
+          fi
+      - name: Select only the two distribution packages
+        run: node launcher/scripts/collect.mjs
+      - name: Install, verify and repair using the real native package
+        shell: bash
+        run: |
+          export CTTR_TEST_PACKAGE="$(echo out/launcher/packages/CTTR-game-*)"
+          export CTTR_TEST_PACKAGE="$GITHUB_WORKSPACE/$CTTR_TEST_PACKAGE"
+          cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml packaged_player -- --ignored
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.os }}
+          path: out/launcher/packages/
+          if-no-files-found: error
+          compression-level: 0

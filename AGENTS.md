@@ -8,6 +8,8 @@
 
 ## With every change
 
+- For the [desktop launcher](launcher/README.md), keep its independent version in `launcher/src-tauri/Cargo.toml`. Only the approved finished Trackside headers and update thumbnail under `launcher/ui/assets/` are cleared for inclusion. Keep all raw captures and signing keys private.
+
 - Always update the affected documentation in the same change. Keep commands, paths, defaults, controls and limitations accurate. Check the README, relevant guides, packaged quick start and these instructions. For an internal change with no visible behavior change, update the relevant testing or maintenance guidance.
 - Keep generated files in `build/` and finished players in `out/`. Maintain a single release version in `player/CMakeLists.txt`. Use the same build command locally and in Actions.
 - Only package declared runtime files and required notices. Never distribute disc-derived code, caches, captures, profiles, test tools or local credentials. A Windows release must build from a clean checkout without an ISO.
