@@ -10,7 +10,8 @@ The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds 
 | --- | --- |
 | [Launcher · Build packages](../.github/workflows/launcher-build.yml) | Build and test the four launcher and player pairs without publishing. |
 | [Launcher · Publish downloads and site](../.github/workflows/launcher-release.yml) | Publish signed updates, verify downloads, deploy the site and run desktop update tests for launcher releases. |
-| [Launcher · Test self-update](../.github/workflows/launcher-self-update.yml) | Install the live launcher update and check that it restarts on each platform. |
+| [Launcher · Test self-update](../.github/workflows/launcher-self-update.yml) | Start and monitor desktop tests. Retry only confirmed hosted runner shortages. |
+| [Launcher · Run platform tests](../.github/workflows/launcher-platform-tests.yml) | Internal workflow started by GitHub Actions to install the public update and verify each restart. |
 | [Player · Build Windows package](../.github/workflows/release.yml) | Produce a standalone Windows ZIP. |
 | [Player · Test Linux and macOS](../.github/workflows/player.yml) | Test and archive the standalone interpreter builds. |
 

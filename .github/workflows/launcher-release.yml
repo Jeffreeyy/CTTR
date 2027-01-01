@@ -132,6 +132,8 @@ jobs:
       needs.source.result == 'success' && needs.source.outputs.test_launcher == 'true' &&
       (needs.distribute.result == 'success' || (inputs.verify_only && needs.distribute.result == 'skipped'))
     permissions:
+      actions: write
+      checks: read
       contents: read
     uses: ./.github/workflows/launcher-self-update.yml
     with:
