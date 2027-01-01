@@ -6,13 +6,14 @@ import { root, read, versions, targets, releaseUrl } from "./versions.mjs"
 const site = resolve(root, "out/launcher/site")
 const channel = resolve(root, "out/launcher/packages/channel.json")
 const published = existsSync(channel) ? JSON.parse(JSON.parse(read(channel)).payload) : null
-const members = process.env.CTTR_PUBLIC !== "true"
+const members = process.env.CTTR_PUBLIC === "false"
 const files = [
   "apple-touch-icon.png",
   "favicon.ico",
   "win.svg",
   "mac.svg",
   "linux.svg",
+  "github.svg",
   "download.css",
   "download.js",
 ]

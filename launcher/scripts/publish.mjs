@@ -37,7 +37,7 @@ const notes = [
   "Download the launcher for your system. Windows uses a setup program. On macOS, extract the app and move it to Applications. On Linux, make the AppImage executable. The Windows and Mac builds do not have publisher certificates.",
   info.private
     ? "This is a private test. Use your repository member account with [GitHub CLI](https://cli.github.com/) and run \x60gh auth login\x60 for automatic updates."
-    : "The launcher checks for signed updates at startup.",
+    : "[Download page and install guide](https://jeffreeyy.github.io/CTTR/) · The launcher checks for signed launcher and player updates automatically. No GitHub account is required.",
   "Choose **Install**, then select your own US SLUS-21191 disc image. Windows supports online play. The macOS and Linux players are experimental.",
   "### Offline installation",
   "Save [channel.json](" +
@@ -48,7 +48,7 @@ const notes = [
     .join("  |  "),
   "[Launcher download page (ZIP)](" +
     releaseUrl +
-    "/download-page.zip) · [Source and licenses](https://github.com/" +
+    "/download-page.zip) · [Licenses](https://github.com/Jeffreeyy/CTTR/blob/main/LICENSING.md) · [Package source](https://github.com/" +
     repo +
     "/tree/" +
     commit +

@@ -25,12 +25,18 @@
         <div class="brand">
           <img src="icon.webp" alt="" width="44" height="44" />CTTR Reimagined <span>Launcher</span>
         </div>
-        <button data-help>
-          <svg viewBox="0 0 24 24">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 13 12 14m0 3h.01" /></svg
-          >Install guide
-        </button>
+        <nav aria-label="Resources">
+          <a href="https://github.com/Jeffreeyy/CTTR" aria-label="CTTR on GitHub">
+            <img src="github.svg" alt="" width="21" height="21" /><span>GitHub</span>
+          </a>
+          <button data-help aria-label="Install guide">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 13 12 14m0 3h.01" />
+            </svg>
+            <span>Install guide</span>
+          </button>
+        </nav>
       </div>
     </header>
     <main>
@@ -83,8 +89,11 @@
       </section>
     </main>
     <footer class="wrap">
-      <span>Unofficial fan project. Unaffiliated with the original publishers.</span
-      ><a href="NOTICE.txt">Credits</a>
+      <span>Unofficial fan project. Unaffiliated with the original publishers.</span>
+      <nav aria-label="Acknowledgements">
+        <a href="https://github.com/Jeffreeyy/CTTR/blob/main/LICENSING.md">Licenses</a>
+        <a href="NOTICE.txt">Credits</a>
+      </nav>
     </footer>
     <dialog id="mac" aria-labelledby="mac-title">
       <form method="dialog"><button aria-label="Close">×</button></form>

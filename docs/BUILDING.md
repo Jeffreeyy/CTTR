@@ -4,7 +4,7 @@
 
 ## Build with GitHub Actions
 
-The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds, private distribution channel and static download page. Publishing a stable game or launcher release rebuilds the matching downloads and page. The Windows-only workflow below is still available for standalone player builds.
+The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds and a signed [update channel](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel). Publishing a stable game or launcher release rebuilds the downloads and deploys the [download page](https://jeffreeyy.github.io/CTTR/) to GitHub Pages. The Windows-only workflow below is still available for standalone player builds.
 
 Open **Actions → Build Windows release → Run workflow** on the default branch. The [release workflow](../.github/workflows/release.yml) has two source choices.
 

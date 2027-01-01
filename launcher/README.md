@@ -4,11 +4,11 @@ The [Tauri 2](https://v2.tauri.app/start/prerequisites/) desktop app shares one 
 
 ## Play
 
-Get the installer or archive from [Launcher downloads](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel). Run the Windows setup program, extract the Mac app into Applications or mark the Linux AppImage executable. The [download page](https://github.com/Jeffreeyy/CTTR/releases/download/launcher-channel/download-page.zip) also works after extracting the ZIP and opening `index.html`.
+Start at the [download page](https://jeffreeyy.github.io/CTTR/) or [browse all packages](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel). Run the Windows setup program, extract the Mac app into Applications or mark the Linux AppImage executable. To view a saved copy of the page, extract the [site ZIP](https://github.com/Jeffreeyy/CTTR/releases/download/launcher-channel/download-page.zip) and open `index.html`.
 
 Open the launcher and choose **Install**. Select your own US SLUS-21191 disc image when prompted. The player validates the disc locally. Keep the ISO available for future launches. Windows prepares an accelerated player on first use. Linux and macOS use the experimental interpreter. Online and LAN rooms are Windows-only. See the [player controls](../docs/CONTROLS.md) and [save locations](../docs/SAVES.md).
 
-While CTTR is private, repository members can install [GitHub CLI](https://cli.github.com/) and run `gh auth login --hostname github.com`. Restart the launcher after installing the CLI. The app first tries the public release URL. On a 404 it uses `gh api` to read only CTTR release metadata and assets. It never asks for a password or embeds a GitHub token. The public route works without the CLI when the repo opens.
+Public downloads and automatic updates work without a GitHub account or CLI. The launcher checks the signed [update list](https://github.com/Jeffreeyy/CTTR/releases/download/launcher-channel/channel.json) and verifies downloaded packages before installation. If the public URL returns a 404, the launcher can also use an existing GitHub CLI login to read CTTR release metadata and assets for private testing.
 
 For offline setup, put the signed `channel.json` and the matching CTTR-game package together, then use **Settings → Import files** and **Install**. Include the matching launcher package to update the launcher offline. The ISO and saves stay outside the installation. Installed players can run offline.
 
@@ -44,6 +44,6 @@ For a local signed test, set `TAURI_SIGNING_PRIVATE_KEY_PATH` to the original ke
 
 ## Static page
 
-Run `npm run site` and open `../out/launcher/site/index.html`. The generator reads both versions and the prepared channel, copying only the site files and required branding. Without signed packages a local preview links to the channel release. During private testing the release includes `download-page.zip` and Actions stores the site as an artifact. No Pages deployment runs for a private repo.
+Run `npm run site` and open `../out/launcher/site/index.html`. The generator reads both versions and the prepared channel, copying only the site files and required branding. Without signed packages a local preview links to the channel release. Set `CTTR_PUBLIC=false` to preview private testing instructions.
 
-When opening the repository to the public, set [Pages → Build and deployment → Source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) to **GitHub Actions** and allow the release refs in the `github-pages` environment. Run the distribution workflow once. Subsequent stable releases rebuild and deploy the public page automatically.
+The [distribution workflow](../.github/workflows/launcher-release.yml) rebuilds the site with each stable launcher or player release. It publishes the verified packages and signed list before deploying to [GitHub Pages](https://jeffreeyy.github.io/CTTR/). Keep the Pages source set to **GitHub Actions** and allow main and the two release tag patterns in the `github-pages` environment. Private repositories skip the deployment. The workflow also stores the page as an Actions artifact and attaches `download-page.zip` to the channel release.

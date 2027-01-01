@@ -80,6 +80,8 @@ header {
   border-bottom: 1px solid #ffffff20;
 }
 header .wrap,
+nav,
+header nav a,
 .brand,
 button,
 footer,
@@ -113,7 +115,12 @@ header .wrap {
   color: var(--soft);
   letter-spacing: 1.6px;
 }
-header button {
+nav {
+  gap: 24px;
+}
+header button,
+header nav a {
+  min-height: 40px;
   font-size: 14px;
   font-weight: 650;
   gap: 9px;
@@ -391,9 +398,20 @@ dialog p {
   header .wrap {
     height: 60px;
   }
-  header button {
+  nav {
+    gap: 14px;
+  }
+  header button,
+  header nav a {
     font-size: 13px;
     gap: 5px;
+  }
+  header nav a span {
+    display: none;
+  }
+  footer {
+    flex-wrap: wrap;
+    gap: 12px;
   }
   .hero {
     background:
@@ -437,5 +455,18 @@ dialog p {
   }
   .platforms {
     padding: 24px 0;
+  }
+}
+@media (max-width: 410px) {
+  header nav {
+    gap: 2px;
+  }
+  header nav a,
+  header button {
+    width: 38px;
+    justify-content: center;
+  }
+  header button span {
+    display: none;
   }
 }

@@ -14,7 +14,9 @@ test("the download site includes only launcher packages and both release version
   const page = renderPage(feed, false)
   assert.ok(page.includes("Launcher v" + versions.launcher))
   assert.ok(page.includes("Player v" + versions.game))
-  assert.doesNotMatch(page, /Private testing|CTTR-game-|{{/)
+  assert.doesNotMatch(page, /Private testing|GitHub CLI|CTTR-game-|{{/)
+  assert.ok(page.includes('href="https://github.com/Jeffreeyy/CTTR"'))
+  assert.ok(page.includes('href="https://github.com/Jeffreeyy/CTTR/blob/main/LICENSING.md"'))
   for (const { name } of Object.values(platforms)) assert.ok(page.includes(releaseUrl + "/" + name))
   assert.match(renderPage(feed, true), /Private testing/)
   platforms["linux-x86_64"].name = '" onclick="bad'

@@ -60,7 +60,7 @@ jobs:
           path: out/launcher/packages
       - run: |
           mkdir -p build
-          npm ci --prefix launcher --no-audit --no-fund
+          npm ci --prefix launcher --no-audit --no-fund --ignore-scripts
       - name: Sign versioned launcher packages and the combined channel
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.CTTR_LAUNCHER_SIGNING_KEY }}
@@ -88,7 +88,8 @@ jobs:
 
   pages:
     needs: distribute
-    if: github.event.repository.visibility == 'public'
+    # A reused build skips the packages job. Still deploy after a successful distribution.
+    if: always() && !cancelled() && needs.distribute.result == 'success' && github.event.repository.visibility == 'public'
     runs-on: ubuntu-24.04
     permissions:
       pages: write
