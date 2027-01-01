@@ -1,9 +1,13 @@
-import { versions } from "./versions.mjs"
+import { needsSelfUpdateTest, versions } from "./versions.mjs"
 import { execFileSync } from "node:child_process"
 import { appendFileSync } from "node:fs"
 if (process.env.GITHUB_REPOSITORY !== "Jeffreeyy/CTTR") throw Error("Wrong repository")
 const event = process.env.GITHUB_EVENT_NAME
 const tag = process.env.GITHUB_REF_NAME
+const verifyOnly = process.env.VERIFY_ONLY === "true"
+const isPublic = process.env.CTTR_PUBLIC === "true"
+if (verifyOnly && (!isPublic || process.env.BUILD_RUN || event !== "workflow_dispatch"))
+  throw Error("Verify the live public channel from main without a build run ID.")
 if (event === "release" && !["v" + versions.game, "launcher-v" + versions.launcher].includes(tag))
   throw Error(
     "Publish from v" +
@@ -31,4 +35,9 @@ if (id) {
     throw Error("Use a successful native package run from main.")
   revision = run.head_sha
 }
-appendFileSync(process.env.GITHUB_OUTPUT, "revision=" + revision + "\n")
+const testLauncher = isPublic && (await needsSelfUpdateTest(tag))
+appendFileSync(
+  process.env.GITHUB_OUTPUT,
+  `revision=${revision}\nlauncher_version=${versions.launcher}\ntest_launcher=${testLauncher}\n`,
+)
+console.log("Launcher v" + versions.launcher + " self-update test: " + (testLauncher ? "run" : "skip"))

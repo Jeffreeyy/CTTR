@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { appendFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 import { read, releaseUrl, targets, versions } from "./versions.mjs"
 
@@ -34,15 +35,18 @@ async function check({ name, size, sha256 }) {
   throw Error("Public download unavailable or outdated: " + name)
 }
 
-// Compare the entire signed envelope with the one produced in this run.
+// Pin the desktop tests to the exact signed envelope checked by this run.
 const signed = read("out/launcher/packages/channel.json")
+const digest = createHash("sha256").update(signed).digest("hex")
 await check({
   name: "channel.json",
   size: Buffer.byteLength(signed),
-  sha256: createHash("sha256").update(signed).digest("hex"),
+  sha256: digest,
 })
 const feed = JSON.parse(JSON.parse(signed).payload)
 for (const kind of ["launcher", "game"]) {
   if (feed[kind].version !== versions[kind]) throw Error("Unexpected version for " + kind)
   await Promise.all(Object.keys(targets).map((id) => check(feed[kind].platforms[id])))
 }
+if (process.env.GITHUB_OUTPUT)
+  appendFileSync(process.env.GITHUB_OUTPUT, "channel_sha256=" + digest + "\n")

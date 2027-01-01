@@ -1,4 +1,4 @@
-name: Linux and macOS checks
+name: Player · Test Linux and macOS
 on:
   workflow_dispatch:
 permissions:
@@ -6,16 +6,22 @@ permissions:
 
 jobs:
   native:
+    name: ${{ matrix.platform }} · Test player
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, ubuntu-24.04]
+        include:
+          - os: macos-15
+            platform: macOS (Apple silicon)
+          - os: ubuntu-24.04
+            platform: Linux x64
     runs-on: ${{ matrix.os }}
     env:
       CC: clang
       CXX: clang++
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out player source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install Linux build dependencies

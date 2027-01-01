@@ -1,4 +1,4 @@
-name: Build and test launcher packages
+name: Launcher · Build packages
 on:
   workflow_call:
   workflow_dispatch:
@@ -7,19 +7,23 @@ permissions:
 
 jobs:
   native:
-    name: ${{ matrix.os }} / ${{ matrix.bundle }}
+    name: ${{ matrix.platform }} · Build packages
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-2025
             bundle: nsis
+            platform: Windows x64
           - os: ubuntu-24.04
             bundle: appimage
+            platform: Linux x64
           - os: macos-15
             bundle: app
+            platform: macOS (Apple silicon)
           - os: macos-15-intel
             bundle: app
+            platform: macOS (Intel)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 65
     env:
@@ -27,7 +31,8 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: "false"
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "8"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check out launcher and player source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Install Linux build dependencies
@@ -82,7 +87,8 @@ jobs:
           export CTTR_TEST_PACKAGE="$(echo out/launcher/packages/CTTR-game-*)"
           export CTTR_TEST_PACKAGE="$GITHUB_WORKSPACE/$CTTR_TEST_PACKAGE"
           cargo test --release --locked --manifest-path launcher/src-tauri/Cargo.toml packaged_player -- --ignored
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      - name: Save tested native packages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: native-${{ matrix.os }}
           path: out/launcher/packages/

@@ -85,14 +85,24 @@ def windows(path):
     return matches
 
 
+def expected_release(channel, expected_version, expected_digest):
+    if expected_version or expected_digest:
+        if not expected_version or hashlib.sha256(channel).hexdigest() != expected_digest:
+            raise RuntimeError("The live update list differs from the verified release")
+    release = json.loads(json.loads(channel)["payload"])["launcher"]
+    if expected_version and release["version"] != expected_version:
+        raise RuntimeError(f"Expected launcher v{expected_version}, got v{release['version']}")
+    return release
+
+
 def main():
     if os.getenv("GITHUB_ACTIONS") != "true" or os.getenv("CTTR_RUNNER") != "github-hosted":
         sys.exit("This installs software. Use the hosted self-update workflow.")
     WORK.mkdir(parents=True)
     # This request identifies the expected result only. The app performs its own
     # fetch, signature verification, installation and restart through the normal UI.
-    envelope = json.loads(output("curl", "-fsSL", "--retry", "3", CHANNEL))
-    release = json.loads(envelope["payload"])["launcher"]
+    channel = subprocess.check_output(["curl", "-fsSL", "--retry", "3", CHANNEL], timeout=60)
+    release = expected_release(channel, os.getenv("CTTR_EXPECTED_LAUNCHER"), os.getenv("CTTR_CHANNEL_SHA256"))
     expected = release["version"]
     package = release["platforms"][TARGET]
     path = install_baseline()

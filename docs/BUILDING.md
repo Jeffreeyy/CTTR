@@ -6,7 +6,15 @@
 
 The [CTTR Reimagined launcher](../launcher/README.md) has its own native builds and a signed [update channel](https://github.com/Jeffreeyy/CTTR/releases/tag/launcher-channel). Publishing a stable game or launcher release rebuilds the downloads and deploys the [download page](https://jeffreeyy.github.io/CTTR/) to GitHub Pages. The Windows-only workflow below is still available for standalone player builds.
 
-Open **Actions → Build Windows release → Run workflow** on the default branch. The [release workflow](../.github/workflows/release.yml) has two source choices.
+| GitHub Actions workflow | What it does |
+| --- | --- |
+| [Launcher · Build packages](../.github/workflows/launcher-build.yml) | Build and test the four launcher and player pairs without publishing. |
+| [Launcher · Publish downloads and site](../.github/workflows/launcher-release.yml) | Publish signed updates, verify downloads, deploy the site and run desktop update tests for launcher releases. |
+| [Launcher · Test self-update](../.github/workflows/launcher-self-update.yml) | Install the live launcher update and check that it restarts on each platform. |
+| [Player · Build Windows package](../.github/workflows/release.yml) | Produce a standalone Windows ZIP. |
+| [Player · Test Linux and macOS](../.github/workflows/player.yml) | Test and archive the standalone interpreter builds. |
+
+Open **Actions → Player · Build Windows package → Run workflow** on the default branch. The Windows workflow has two source choices.
 
 | Source | Result |
 | --- | --- |
@@ -91,7 +99,7 @@ Use `CTTR_USER_DIR` to override the direct launch profile. Windows and Linux x64
 
 When modifying the window host, build with the SDL X11 backend enabled on Linux. Its system window header defines a `Status` macro that conflicts with the lobby type. Keep the macro local to the system headers.
 
-Run **Linux and macOS checks** in Actions to download the tested interpreter archives from the run's **Artifacts** section. On macOS, enable Objective-C and Objective-C++ before configuring SDL. Keep the Objective-C++ standard on the player target so SDL's Objective-C sources compile with their own flags.
+Run **Player · Test Linux and macOS** in Actions to download the tested interpreter archives from the run's **Artifacts** section. On macOS, enable Objective-C and Objective-C++ before configuring SDL. Keep the Objective-C++ standard on the player target so SDL's Objective-C sources compile with their own flags.
 
 Use Clang or AppleClang with C++20 support, Python 3.10+, CMake 3.24+ and Ninja. See the [native checks](../.github/workflows/player.yml) for Linux development packages. Run `python3 player/package.py --generic` to test and package the interpreter under `out/`. The macOS application is unsigned. Both systems still need native playtesting.
 
