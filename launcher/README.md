@@ -46,6 +46,12 @@ To exercise an upgrade, set `CTTR_TEST_PREVIOUS_PACKAGE` to a previous native pl
 
 After publication, `node scripts/verify-public.mjs` fetches the signed list anonymously and compares it byte for byte with the one just built. It streams all eight downloads through SHA-256 and checks their sizes. The check retries while GitHub propagates the new assets. Pages deployment waits for it to pass.
 
+## Test a full self-update
+
+Run [Test launcher self-update and restart](https://github.com/Jeffreeyy/CTTR/actions/workflows/launcher-self-update.yml) from **main** after publishing. Each fresh GitHub-hosted desktop builds a test copy labeled v0.0.1. The workflow changes only the version in the runner's checkout. It starts the app once with automatic updates enabled and lets it download the signed public release. No signing secret or release write access is needed.
+
+The test waits for the original process to exit and a different process to keep a visible launcher window open for at least 15 seconds. It checks that the installed executable changed, verifies the Windows product version or Mac bundle version and signature, and compares the Linux AppImage with the public package digest. Linux uses an Xvfb desktop. The run summary records both process IDs and the installed digest. The runner is disposable. Do not run this installation test on a personal desktop.
+
 ## Static page
 
 Run `npm run site` and open `../out/launcher/site/index.html`. The generator reads both versions and the prepared channel, copying only the site files and required branding. Without signed packages a local preview links to the channel release. Set `CTTR_PUBLIC=false` to preview private testing instructions.
